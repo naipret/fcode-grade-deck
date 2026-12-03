@@ -2,12 +2,17 @@ import { RoomRulesSchema } from "../model/DomainSchemas";
 import type { IceServerConfig, RoomRules } from "../model/DomainTypes";
 
 /**
- * Default public Nostr relays used by Trystero WebRTC signaling.
+ * Default public Nostr relays used by Trystero WebRTC signaling. A wide set keeps peers able to meet when some relays reject or block connections.
  */
 export const DEFAULT_P2P_RELAYS: readonly string[] = [
-  "wss://relay.damus.io",
   "wss://nos.lol",
-  "wss://relay.nostr.band",
+  "wss://relay.damus.io",
+  "wss://bucket.coracle.social",
+  "wss://no.str.cr",
+  "wss://fanfares.nostr1.com",
+  "wss://relay.primal.net",
+  "wss://nostr.azzamo.net",
+  "wss://relay.nostr.net",
 ];
 
 /**
