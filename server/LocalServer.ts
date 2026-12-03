@@ -454,8 +454,17 @@ export class LocalServer {
           grade,
           locks: snapshot.locks,
         });
+        sendJson(response, 200, {
+          grade,
+          grades: snapshot.grades.filter((entry) => entry.itemId === itemId),
+          locks: snapshot.locks,
+        });
+      } else {
+        sendJson(response, 200, {
+          grades: snapshot.grades.filter((entry) => entry.itemId === itemId),
+          locks: snapshot.locks,
+        });
       }
-      sendJson(response, 200, { snapshot });
       return;
     }
     if (
@@ -464,15 +473,15 @@ export class LocalServer {
       actionTail.length === 2 &&
       actionTail[1] !== undefined
     ) {
-      const snapshot = this.repository.deleteGrade(
-        roomId,
-        itemId,
-        decodeURIComponent(actionTail[1]),
-      );
+      const gradeId = decodeURIComponent(actionTail[1]);
+      const snapshot = this.repository.deleteGrade(roomId, itemId, gradeId);
       this.broadcastEvent(roomId, "grade_delete", {
-        gradeId: decodeURIComponent(actionTail[1]),
+        gradeId,
       });
-      sendJson(response, 200, { snapshot });
+      sendJson(response, 200, {
+        gradeId,
+        grades: snapshot.grades.filter((entry) => entry.itemId === itemId),
+      });
       return;
     }
     if (method === "PUT" && action === "media" && actionTail.length === 1) {
@@ -519,7 +528,7 @@ export class LocalServer {
       body.judgeId,
     );
     this.broadcastEvent(roomId, "locks_delta", { locks: snapshot.locks });
-    sendJson(response, 200, { snapshot });
+    sendJson(response, 200, { locks: snapshot.locks });
   }
 
   private async handleMediaUpload(
@@ -766,22 +775,28 @@ async function readRawBodyBytes(
   request: IncomingMessage,
   maxBytes = MAX_JSON_BODY_BYTES,
 ): Promise<Uint8Array> {
+  const contentLength = request.headers["content-length"];
+  if (
+    typeof contentLength === "string" &&
+    Number.isSafeInteger(Number(contentLength)) &&
+    Number(contentLength) > maxBytes
+  ) {
+    request.resume();
+    throw new PayloadTooLargeError(maxBytes);
+  }
+
   const chunks: Buffer[] = [];
   let totalBytes = 0;
-  let tooLarge = false;
   for await (const chunk of request) {
     const bytes = Buffer.isBuffer(chunk)
       ? chunk
       : Buffer.from(chunk as Uint8Array);
     totalBytes += bytes.byteLength;
     if (totalBytes > maxBytes) {
-      tooLarge = true;
-      continue;
+      request.resume();
+      throw new PayloadTooLargeError(maxBytes);
     }
     chunks.push(bytes);
-  }
-  if (tooLarge) {
-    throw new PayloadTooLargeError(maxBytes);
   }
   return new Uint8Array(Buffer.concat(chunks));
 }
