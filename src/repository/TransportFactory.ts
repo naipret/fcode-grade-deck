@@ -1,0 +1,69 @@
+import type { TransportMode } from "../model/DomainTypes";
+import { HttpRoomTransport } from "./HttpRoomTransport";
+import type { IRoomTransport } from "./IRoomTransport";
+import { IndexedDBStore } from "./IndexedDBStore";
+import { P2PRoomTransport } from "./P2PRoomTransport";
+
+const DEFAULT_HEALTH_TIMEOUT_MS = 1200;
+
+/**
+ * Probes GET /api/health to detect whether a localhost Node.js server is serving the app.
+ *
+ * @param baseUrl optional origin prefix
+ * @param timeoutMs abort timeout in milliseconds
+ * @returns true when the HTTP server health endpoint responds ok
+ */
+export async function probeLocalServerHealth(
+  baseUrl = "",
+  timeoutMs = DEFAULT_HEALTH_TIMEOUT_MS,
+): Promise<boolean> {
+  if (typeof fetch !== "function") {
+    return false;
+  }
+  const normalizedBase = baseUrl.replace(/\/+$/, "");
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetch(`${normalizedBase}/api/health`, {
+      method: "GET",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return false;
+    }
+    const payload = (await response.json()) as { ok?: unknown };
+    return payload.ok === true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Selects and instantiates the appropriate IRoomTransport backend.
+ *
+ * @param preferredMode optional explicit mode override; auto-detects when omitted
+ * @param baseUrl optional HTTP base URL when using HttpRoomTransport
+ * @returns initialized TransportMode and IRoomTransport instance
+ */
+export async function createTransport(
+  preferredMode?: TransportMode,
+  baseUrl = "",
+): Promise<{ mode: TransportMode; transport: IRoomTransport }> {
+  const mode =
+    preferredMode ?? ((await probeLocalServerHealth(baseUrl)) ? "http" : "p2p");
+  if (mode === "http") {
+    return {
+      mode: "http",
+      transport: new HttpRoomTransport({ baseUrl }),
+    };
+  }
+  return {
+    mode: "p2p",
+    transport: new P2PRoomTransport({ store: new IndexedDBStore() }),
+  };
+}

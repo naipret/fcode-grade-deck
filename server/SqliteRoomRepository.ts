@@ -1,0 +1,727 @@
+import {
+  mkdirSync,
+  createReadStream,
+  createWriteStream,
+  statSync,
+} from "node:fs";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  acquireItemLock,
+  heartbeatItemLock,
+  pruneExpiredLocks,
+  releaseItemLock,
+} from "../src/controller/LockManager";
+import { computeGradeTotal } from "../src/controller/ScoringEngine";
+import {
+  RoomConfigSchema,
+  RoomRulesSchema,
+  SubmissionItemSchema,
+} from "../src/model/DomainSchemas";
+import type {
+  GradeRecord,
+  ItemLock,
+  RoomBackup,
+  RoomConfig,
+  RoomRules,
+  RoomSnapshot,
+  RoomSummary,
+  Rubric,
+  SubmissionItem,
+} from "../src/model/DomainTypes";
+import { constantTimeEqual } from "../src/util/CryptoHelper";
+import { detectMediaKind } from "../src/util/MediaHelper";
+
+/**
+ * Input required to create or replace a room record in SQLite.
+ */
+export interface CreateSqliteRoomInput {
+  roomId: string;
+  title: string;
+  hostName: string;
+  passwordHash: string;
+  rules: RoomRules;
+  rubric: Rubric;
+  items: SubmissionItem[];
+}
+
+/**
+ * Stored media descriptor pointing to a disk file inside the room media directory.
+ */
+export interface DiskMediaDescriptor {
+  filePath: string;
+  fileName: string;
+  mimeType: string;
+  byteLength: number;
+}
+
+interface RoomRow {
+  room_id: string;
+  title: string;
+  host_name: string;
+  password_hash: string;
+  created_at: number;
+  rules_json: string;
+  rubric_json: string;
+}
+
+interface ItemRow {
+  payload_json: string;
+}
+
+interface GradeRow {
+  grade_id: string;
+  item_id: string;
+  judge_name: string;
+  scores_json: string;
+  total_score: number;
+  comment: string;
+  submitted_at: number;
+  updated_at: number;
+}
+
+interface LockRow {
+  item_id: string;
+  judge_name: string;
+  acquired_at: number;
+  expires_at: number;
+  last_heartbeat_at: number;
+}
+
+interface MediaRow {
+  file_name: string;
+  stored_name: string;
+  mime_type: string;
+  byte_length: number;
+}
+
+interface RoomSummaryRow {
+  room_id: string;
+  title: string;
+  host_name: string;
+  created_at: number;
+  item_count: number;
+  grade_count: number;
+}
+
+/**
+ * Manages SQLite persistence (WAL mode) and disk-backed media storage for LocalServer.
+ */
+export class SqliteRoomRepository {
+  private readonly db: DatabaseSync;
+  private readonly dataDir: string;
+  private readonly nowProvider: () => number;
+
+  public constructor(
+    dataDir: string,
+    nowProvider: () => number = (): number => Date.now(),
+  ) {
+    this.dataDir = path.resolve(dataDir);
+    this.nowProvider = nowProvider;
+    mkdirSync(this.dataDir, { recursive: true });
+    const dbPath = path.join(this.dataDir, "rubric-grader.db");
+    this.db = new DatabaseSync(dbPath);
+    this.initializeSchema();
+  }
+
+  public close(): void {
+    this.db.close();
+  }
+
+  public createOrReplaceRoom(input: CreateSqliteRoomInput): RoomSnapshot {
+    const now = this.nowProvider();
+    const rulesJson = JSON.stringify(input.rules);
+    const rubricJson = JSON.stringify(input.rubric);
+
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO rooms (room_id, title, host_name, password_hash, created_at, rules_json, rubric_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(room_id) DO UPDATE SET
+             title = excluded.title,
+             host_name = excluded.host_name,
+             password_hash = excluded.password_hash,
+             rules_json = excluded.rules_json,
+             rubric_json = excluded.rubric_json`,
+        )
+        .run(
+          input.roomId,
+          input.title,
+          input.hostName,
+          input.passwordHash,
+          now,
+          rulesJson,
+          rubricJson,
+        );
+
+      this.replaceItemsInternal(input.roomId, input.items);
+    });
+
+    const snapshot = this.getSnapshot(input.roomId);
+    if (snapshot === null) {
+      throw new Error("Failed to load newly created room snapshot.");
+    }
+    return snapshot;
+  }
+
+  public verifyPasswordHash(roomId: string, candidateHash: string): boolean {
+    const row = this.db
+      .prepare("SELECT password_hash FROM rooms WHERE room_id = ?")
+      .get(roomId) as { password_hash: string } | undefined;
+    if (row === undefined) {
+      return false;
+    }
+    return constantTimeEqual(row.password_hash, candidateHash);
+  }
+
+  public roomExists(roomId: string): boolean {
+    const row = this.db
+      .prepare("SELECT 1 AS found FROM rooms WHERE room_id = ?")
+      .get(roomId) as { found: number } | undefined;
+    return row !== undefined;
+  }
+
+  public listRooms(): RoomSummary[] {
+    const rows = this.db
+      .prepare(
+        `SELECT r.room_id, r.title, r.host_name, r.created_at,
+                (SELECT COUNT(*) FROM items i WHERE i.room_id = r.room_id) AS item_count,
+                (SELECT COUNT(*) FROM grades g WHERE g.room_id = r.room_id) AS grade_count
+         FROM rooms r
+         ORDER BY r.created_at DESC`,
+      )
+      .all() as unknown as RoomSummaryRow[];
+
+    return rows.map((row) => ({
+      roomId: row.room_id,
+      title: row.title,
+      hostName: row.host_name,
+      createdAt: row.created_at,
+      itemCount: row.item_count,
+      gradeCount: row.grade_count,
+    }));
+  }
+
+  public getSnapshot(roomId: string): RoomSnapshot | null {
+    const roomRow = this.db
+      .prepare("SELECT * FROM rooms WHERE room_id = ?")
+      .get(roomId) as unknown as RoomRow | undefined;
+    if (roomRow === undefined) {
+      return null;
+    }
+
+    const config = this.parseRoomConfig(roomRow);
+    const items = this.loadItems(roomId);
+    const grades = this.loadGrades(roomId);
+    const locks = this.pruneAndLoadLocks(roomId);
+
+    return {
+      config,
+      items,
+      grades,
+      locks,
+      connectedPeers: 0,
+      hostOnline: true,
+    };
+  }
+
+  public updateRules(roomId: string, rules: RoomRules): RoomSnapshot {
+    const validated = RoomRulesSchema.parse(rules);
+    this.db
+      .prepare("UPDATE rooms SET rules_json = ? WHERE room_id = ?")
+      .run(JSON.stringify(validated), roomId);
+    const snapshot = this.getSnapshot(roomId);
+    if (snapshot === null) {
+      throw new Error(`Room ${roomId} not found.`);
+    }
+    return snapshot;
+  }
+
+  public updateItems(roomId: string, items: SubmissionItem[]): RoomSnapshot {
+    this.runInTransaction(() => {
+      this.replaceItemsInternal(roomId, items);
+    });
+    const snapshot = this.getSnapshot(roomId);
+    if (snapshot === null) {
+      throw new Error(`Room ${roomId} not found.`);
+    }
+    return snapshot;
+  }
+
+  public acquireLock(
+    roomId: string,
+    itemId: string,
+    judgeName: string,
+  ): { acquired: boolean; holder?: string; snapshot: RoomSnapshot } {
+    const snapshot = this.requireSnapshot(roomId);
+    const result = acquireItemLock(
+      snapshot.locks,
+      itemId,
+      judgeName,
+      snapshot.config.rules.lockTimeoutSeconds,
+      this.nowProvider(),
+    );
+    this.syncLocksTable(roomId, result.locks);
+    const updated = this.requireSnapshot(roomId);
+    return {
+      acquired: result.acquired,
+      ...(result.holder !== undefined ? { holder: result.holder } : {}),
+      snapshot: updated,
+    };
+  }
+
+  public heartbeatLock(
+    roomId: string,
+    itemId: string,
+    judgeName: string,
+  ): { acquired: boolean; holder?: string; snapshot: RoomSnapshot } {
+    const snapshot = this.requireSnapshot(roomId);
+    const result = heartbeatItemLock(
+      snapshot.locks,
+      itemId,
+      judgeName,
+      snapshot.config.rules.lockTimeoutSeconds,
+      this.nowProvider(),
+    );
+    this.syncLocksTable(roomId, result.locks);
+    const updated = this.requireSnapshot(roomId);
+    return {
+      acquired: result.acquired,
+      ...(result.holder !== undefined ? { holder: result.holder } : {}),
+      snapshot: updated,
+    };
+  }
+
+  public releaseLock(
+    roomId: string,
+    itemId: string,
+    judgeName: string,
+    forceHost = false,
+  ): RoomSnapshot {
+    const snapshot = this.requireSnapshot(roomId);
+    const nextLocks = releaseItemLock(
+      snapshot.locks,
+      itemId,
+      judgeName,
+      forceHost,
+    );
+    this.syncLocksTable(roomId, nextLocks);
+    return this.requireSnapshot(roomId);
+  }
+
+  public upsertGrade(
+    roomId: string,
+    itemId: string,
+    judgeName: string,
+    scores: Record<string, number>,
+    comment: string,
+  ): RoomSnapshot {
+    const snapshot = this.requireSnapshot(roomId);
+    const now = this.nowProvider();
+    const trimmedJudge = judgeName.trim();
+    const judgeKey = trimmedJudge.toLowerCase();
+    const gradeId = `${itemId}:${judgeKey}`;
+    const totalScore = computeGradeTotal(
+      scores,
+      snapshot.config.rubric,
+      snapshot.config.rules.allowNegativeScores,
+    );
+
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO grades (grade_id, room_id, item_id, judge_key, judge_name, scores_json, total_score, comment, submitted_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(room_id, item_id, judge_key) DO UPDATE SET
+             judge_name = excluded.judge_name,
+             scores_json = excluded.scores_json,
+             total_score = excluded.total_score,
+             comment = excluded.comment,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          gradeId,
+          roomId,
+          itemId,
+          judgeKey,
+          trimmedJudge,
+          JSON.stringify(scores),
+          totalScore,
+          comment,
+          now,
+          now,
+        );
+
+      this.db
+        .prepare(
+          "DELETE FROM locks WHERE room_id = ? AND item_id = ? AND LOWER(TRIM(judge_name)) = ?",
+        )
+        .run(roomId, itemId, judgeKey);
+    });
+
+    return this.requireSnapshot(roomId);
+  }
+
+  public deleteGrade(
+    roomId: string,
+    itemId: string,
+    gradeId: string,
+  ): RoomSnapshot {
+    this.db
+      .prepare(
+        "DELETE FROM grades WHERE room_id = ? AND item_id = ? AND grade_id = ?",
+      )
+      .run(roomId, itemId, gradeId);
+    return this.requireSnapshot(roomId);
+  }
+
+  public async saveMediaBytes(
+    roomId: string,
+    itemId: string,
+    fileName: string,
+    mimeType: string,
+    bytes: Uint8Array,
+  ): Promise<RoomSnapshot> {
+    const mediaDir = this.resolveRoomMediaDir(roomId);
+    mkdirSync(mediaDir, { recursive: true });
+    const safeStoredName = buildSafeStoredFileName(itemId, fileName);
+    const destinationPath = this.resolveSafeMediaFilePath(
+      mediaDir,
+      safeStoredName,
+    );
+
+    await writeFile(destinationPath, bytes);
+
+    const existingItem = this.loadSingleItem(roomId, itemId);
+    const kind = detectMediaKind(
+      fileName,
+      mimeType,
+      existingItem?.externalUrl ?? "",
+    );
+
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO media_files (room_id, item_id, file_name, stored_name, mime_type, byte_length)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(room_id, item_id) DO UPDATE SET
+             file_name = excluded.file_name,
+             stored_name = excluded.stored_name,
+             mime_type = excluded.mime_type,
+             byte_length = excluded.byte_length`,
+        )
+        .run(
+          roomId,
+          itemId,
+          fileName,
+          safeStoredName,
+          mimeType,
+          bytes.byteLength,
+        );
+
+      if (existingItem !== null) {
+        const updatedItem: SubmissionItem = {
+          ...existingItem,
+          media: {
+            fileName,
+            mimeType,
+            byteLength: bytes.byteLength,
+            kind,
+          },
+        };
+        this.db
+          .prepare(
+            "UPDATE items SET payload_json = ? WHERE room_id = ? AND item_id = ?",
+          )
+          .run(JSON.stringify(updatedItem), roomId, itemId);
+      }
+    });
+
+    return this.requireSnapshot(roomId);
+  }
+
+  public getMediaDescriptor(
+    roomId: string,
+    itemId: string,
+  ): DiskMediaDescriptor | null {
+    const row = this.db
+      .prepare(
+        "SELECT file_name, stored_name, mime_type, byte_length FROM media_files WHERE room_id = ? AND item_id = ?",
+      )
+      .get(roomId, itemId) as unknown as MediaRow | undefined;
+    if (row === undefined) {
+      return null;
+    }
+    const mediaDir = this.resolveRoomMediaDir(roomId);
+    const filePath = this.resolveSafeMediaFilePath(mediaDir, row.stored_name);
+    const stats = statSync(filePath, { throwIfNoEntry: false });
+    if (!stats?.isFile()) {
+      return null;
+    }
+    return {
+      filePath,
+      fileName: row.file_name,
+      mimeType: row.mime_type,
+      byteLength: stats.size,
+    };
+  }
+
+  public createMediaReadStream(
+    filePath: string,
+    start?: number,
+    end?: number,
+  ): ReturnType<typeof createReadStream> {
+    if (start !== undefined && end !== undefined) {
+      return createReadStream(filePath, { start, end });
+    }
+    return createReadStream(filePath);
+  }
+
+  public createMediaWriteStream(
+    filePath: string,
+  ): ReturnType<typeof createWriteStream> {
+    return createWriteStream(filePath);
+  }
+
+  public exportBackup(roomId: string): RoomBackup {
+    const snapshot = this.requireSnapshot(roomId);
+    return {
+      version: 1,
+      exportedAt: this.nowProvider(),
+      config: snapshot.config,
+      items: snapshot.items,
+      grades: snapshot.grades,
+    };
+  }
+
+  private initializeSchema(): void {
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 5000;
+      PRAGMA foreign_keys = ON;
+
+      CREATE TABLE IF NOT EXISTS rooms (
+        room_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        host_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        rules_json TEXT NOT NULL,
+        rubric_json TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS items (
+        room_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        sort_order INTEGER NOT NULL,
+        payload_json TEXT NOT NULL,
+        PRIMARY KEY (room_id, item_id),
+        FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS grades (
+        grade_id TEXT NOT NULL,
+        room_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        judge_key TEXT NOT NULL,
+        judge_name TEXT NOT NULL,
+        scores_json TEXT NOT NULL,
+        total_score REAL NOT NULL,
+        comment TEXT NOT NULL,
+        submitted_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (room_id, item_id, judge_key),
+        FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS locks (
+        room_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        judge_name TEXT NOT NULL,
+        acquired_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        last_heartbeat_at INTEGER NOT NULL,
+        PRIMARY KEY (room_id, item_id),
+        FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS media_files (
+        room_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        stored_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        byte_length INTEGER NOT NULL,
+        PRIMARY KEY (room_id, item_id),
+        FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+      );
+    `);
+  }
+
+  private runInTransaction(action: () => void): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      action();
+      this.db.exec("COMMIT");
+    } catch (error: unknown) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private replaceItemsInternal(
+    roomId: string,
+    items: readonly SubmissionItem[],
+  ): void {
+    this.db.prepare("DELETE FROM items WHERE room_id = ?").run(roomId);
+    const insert = this.db.prepare(
+      "INSERT INTO items (room_id, item_id, sort_order, payload_json) VALUES (?, ?, ?, ?)",
+    );
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      if (item !== undefined) {
+        insert.run(roomId, item.id, index, JSON.stringify(item));
+      }
+    }
+  }
+
+  private syncLocksTable(roomId: string, locks: readonly ItemLock[]): void {
+    this.runInTransaction(() => {
+      this.db.prepare("DELETE FROM locks WHERE room_id = ?").run(roomId);
+      const insert = this.db.prepare(
+        `INSERT INTO locks (room_id, item_id, judge_name, acquired_at, expires_at, last_heartbeat_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      );
+      for (const lock of locks) {
+        insert.run(
+          roomId,
+          lock.itemId,
+          lock.judgeName,
+          lock.acquiredAt,
+          lock.expiresAt,
+          lock.lastHeartbeatAt,
+        );
+      }
+    });
+  }
+
+  private parseRoomConfig(row: RoomRow): RoomConfig {
+    return RoomConfigSchema.parse({
+      roomId: row.room_id,
+      title: row.title,
+      hostName: row.host_name,
+      passwordHash: row.password_hash,
+      createdAt: row.created_at,
+      rules: JSON.parse(row.rules_json) as unknown,
+      rubric: JSON.parse(row.rubric_json) as unknown,
+    });
+  }
+
+  private loadItems(roomId: string): SubmissionItem[] {
+    const rows = this.db
+      .prepare(
+        "SELECT payload_json FROM items WHERE room_id = ? ORDER BY sort_order ASC",
+      )
+      .all(roomId) as unknown as ItemRow[];
+    return rows.map((row) =>
+      SubmissionItemSchema.parse(JSON.parse(row.payload_json) as unknown),
+    );
+  }
+
+  private loadSingleItem(
+    roomId: string,
+    itemId: string,
+  ): SubmissionItem | null {
+    const row = this.db
+      .prepare(
+        "SELECT payload_json FROM items WHERE room_id = ? AND item_id = ?",
+      )
+      .get(roomId, itemId) as unknown as ItemRow | undefined;
+    if (row === undefined) {
+      return null;
+    }
+    return SubmissionItemSchema.parse(JSON.parse(row.payload_json) as unknown);
+  }
+
+  private loadGrades(roomId: string): GradeRecord[] {
+    const rows = this.db
+      .prepare(
+        "SELECT grade_id, item_id, judge_name, scores_json, total_score, comment, submitted_at, updated_at FROM grades WHERE room_id = ? ORDER BY submitted_at ASC",
+      )
+      .all(roomId) as unknown as GradeRow[];
+    return rows.map((row) => ({
+      id: row.grade_id,
+      itemId: row.item_id,
+      judgeName: row.judge_name,
+      scores: JSON.parse(row.scores_json) as Record<string, number>,
+      totalScore: row.total_score,
+      comment: row.comment,
+      submittedAt: row.submitted_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  private pruneAndLoadLocks(roomId: string): ItemLock[] {
+    const now = this.nowProvider();
+    this.db
+      .prepare("DELETE FROM locks WHERE room_id = ? AND expires_at <= ?")
+      .run(roomId, now);
+    const rows = this.db
+      .prepare(
+        "SELECT item_id, judge_name, acquired_at, expires_at, last_heartbeat_at FROM locks WHERE room_id = ?",
+      )
+      .all(roomId) as unknown as LockRow[];
+    const mapped: ItemLock[] = rows.map((row) => ({
+      itemId: row.item_id,
+      judgeName: row.judge_name,
+      acquiredAt: row.acquired_at,
+      expiresAt: row.expires_at,
+      lastHeartbeatAt: row.last_heartbeat_at,
+    }));
+    return pruneExpiredLocks(mapped, now);
+  }
+
+  private requireSnapshot(roomId: string): RoomSnapshot {
+    const snapshot = this.getSnapshot(roomId);
+    if (snapshot === null) {
+      throw new Error(`Room ${roomId} not found.`);
+    }
+    return snapshot;
+  }
+
+  private resolveRoomMediaDir(roomId: string): string {
+    const safeRoomId = sanitizePathSegment(roomId);
+    const resolved = path.resolve(this.dataDir, safeRoomId, "media");
+    if (!resolved.startsWith(`${this.dataDir}${path.sep}`)) {
+      throw new Error("Invalid room media directory path.");
+    }
+    return resolved;
+  }
+
+  private resolveSafeMediaFilePath(
+    mediaDir: string,
+    storedFileName: string,
+  ): string {
+    const baseName = path.basename(storedFileName);
+    const resolved = path.resolve(mediaDir, baseName);
+    if (!resolved.startsWith(`${mediaDir}${path.sep}`)) {
+      throw new Error("Path traversal detected in media file name.");
+    }
+    return resolved;
+  }
+}
+
+function sanitizePathSegment(segment: string): string {
+  const cleaned = segment.replaceAll(/[^a-zA-Z0-9_-]/g, "_");
+  return cleaned.length > 0 ? cleaned : "room";
+}
+
+function buildSafeStoredFileName(itemId: string, fileName: string): string {
+  const safeId = sanitizePathSegment(itemId);
+  const ext = path
+    .extname(path.basename(fileName))
+    .replaceAll(/[^.a-zA-Z0-9]/g, "");
+  return `${safeId}${ext}`;
+}
