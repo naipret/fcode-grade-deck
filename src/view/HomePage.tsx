@@ -138,17 +138,14 @@ export function HomePage({
       return;
     }
     const targetId = deleteTarget.roomId;
-    if (controller.getMode() === "http" && deletePassword.trim().length === 0) {
+    if (deletePassword.trim().length === 0) {
       setDeleteError("Enter the Host Password to delete this room.");
       return;
     }
     setDeleteError(null);
     setIsBusy(true);
     try {
-      await controller.deleteStoredRoom(
-        targetId,
-        controller.getMode() === "http" ? deletePassword.trim() : undefined,
-      );
+      await controller.deleteStoredRoom(targetId, deletePassword.trim());
       setStoredRooms((prev) => prev.filter((room) => room.roomId !== targetId));
       setDeleteTarget(null);
       setDeletePassword("");
@@ -201,7 +198,12 @@ export function HomePage({
             <h3 className="text-base font-semibold">Join</h3>
             <div className="form-control">
               <label htmlFor="join-room-id" className="label py-1">
-                <span className="label-text text-xs font-medium">Room</span>
+                <span className="label-text text-xs font-medium">
+                  Room{" "}
+                  <span className="text-error" aria-hidden="true">
+                    *
+                  </span>
+                </span>
               </label>
               <input
                 id="join-room-id"
@@ -219,7 +221,10 @@ export function HomePage({
             <div className="form-control">
               <label htmlFor="join-room-password" className="label py-1">
                 <span className="label-text text-xs font-medium">
-                  Room Password
+                  Room Password{" "}
+                  <span className="text-error" aria-hidden="true">
+                    *
+                  </span>
                 </span>
               </label>
               <input
@@ -236,10 +241,10 @@ export function HomePage({
             </div>
 
             {controller.getMode() === "p2p" && (
-              <div className="form-control">
+              <div className="form-control gap-2">
                 <button
                   type="button"
-                  className="btn btn-xs btn-ghost self-start"
+                  className="btn btn-xs btn-outline self-start"
                   aria-expanded={networkExpanded}
                   onClick={() => {
                     setNetworkExpanded((expanded) => !expanded);
@@ -248,16 +253,23 @@ export function HomePage({
                   Network
                 </button>
                 {networkExpanded && (
-                  <textarea
-                    className="textarea textarea-bordered w-full font-mono text-xs"
-                    rows={3}
-                    aria-label="Network configuration"
-                    placeholder="Share link, cfg token, or JSON"
-                    value={networkConfigText}
-                    onChange={(event) => {
-                      setNetworkConfigText(event.target.value);
-                    }}
-                  />
+                  <div className="space-y-1.5">
+                    <p className="text-xs text-base-content/75">
+                      Leave empty for default relays. Only paste a share link
+                      containing ?cfg= or custom relay and ICE JSON when the
+                      host uses custom network settings.
+                    </p>
+                    <textarea
+                      className="textarea textarea-bordered w-full font-mono text-xs"
+                      rows={3}
+                      aria-label="Network configuration"
+                      placeholder="Share link, cfg token, or JSON"
+                      value={networkConfigText}
+                      onChange={(event) => {
+                        setNetworkConfigText(event.target.value);
+                      }}
+                    />
+                  </div>
                 )}
               </div>
             )}
@@ -324,7 +336,7 @@ export function HomePage({
                       </button>
                       <button
                         type="button"
-                        className="btn btn-xs btn-ghost text-error"
+                        className="btn btn-xs btn-outline btn-error"
                         onClick={() => {
                           setDeletePassword("");
                           setDeleteError(null);
@@ -363,7 +375,10 @@ export function HomePage({
             <div className="form-control">
               <label htmlFor="restore-room-password" className="label py-1">
                 <span className="label-text text-xs font-medium">
-                  Host Password
+                  Host Password{" "}
+                  <span className="text-error" aria-hidden="true">
+                    *
+                  </span>
                 </span>
               </label>
               <input
@@ -382,7 +397,7 @@ export function HomePage({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                className="btn btn-sm btn-ghost"
+                className="btn btn-sm btn-outline"
                 onClick={() => {
                   restoreDialogRef.current?.close();
                 }}
@@ -425,31 +440,32 @@ export function HomePage({
           setDeleteError(null);
         }}
       >
-        {controller.getMode() === "http" && (
-          <div className="form-control mt-4">
-            {deleteError !== null && (
-              <div role="alert" className="alert alert-error text-xs mb-2">
-                <span>{deleteError}</span>
-              </div>
-            )}
-            <label htmlFor="delete-host-password" className="label py-1">
-              <span className="label-text text-xs font-medium">
-                Host Password
+        <div className="form-control mt-4">
+          {deleteError !== null && (
+            <div role="alert" className="alert alert-error text-xs mb-2">
+              <span>{deleteError}</span>
+            </div>
+          )}
+          <label htmlFor="delete-host-password" className="label py-1">
+            <span className="label-text text-xs font-medium">
+              Host Password{" "}
+              <span className="text-error" aria-hidden="true">
+                *
               </span>
-            </label>
-            <input
-              id="delete-host-password"
-              type="password"
-              autoComplete="current-password"
-              className="input input-bordered w-full"
-              value={deletePassword}
-              onChange={(event) => {
-                setDeletePassword(event.target.value);
-                setDeleteError(null);
-              }}
-            />
-          </div>
-        )}
+            </span>
+          </label>
+          <input
+            id="delete-host-password"
+            type="password"
+            autoComplete="current-password"
+            className="input input-bordered w-full"
+            value={deletePassword}
+            onChange={(event) => {
+              setDeletePassword(event.target.value);
+              setDeleteError(null);
+            }}
+          />
+        </div>
       </ConfirmDialog>
     </div>
   );
