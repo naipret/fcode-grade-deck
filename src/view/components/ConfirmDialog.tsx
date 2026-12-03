@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -9,6 +9,7 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   destructive?: boolean;
   busy?: boolean;
+  children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -27,6 +28,7 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   destructive = false,
   busy = false,
+  children,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps): ReactElement {
@@ -58,6 +60,7 @@ export function ConfirmDialog({
       <div className="modal-box bg-base-100 border border-base-300 max-w-sm">
         <h3 className="text-base font-bold">{title}</h3>
         <p className="text-sm text-base-content/80 mt-2">{message}</p>
+        {children}
         <div className="modal-action mt-5">
           <button
             type="button"

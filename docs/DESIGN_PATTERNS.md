@@ -24,10 +24,10 @@ Host persistence is encapsulated behind dedicated storage repositories. `Indexed
 
 ## 4. Observer Subscription (`subscribe`, SSE, and DataChannel Broadcasts)
 
-`RoomWorkspacePage` subscribes to `RoomController.subscribe` for snapshot updates. In HTTP mode, `HttpRoomTransport` receives `snapshot` events over `EventSource` from `/api/rooms/:roomId/events`. In P2P mode, the host peer broadcasts `snapshot_sync` packets to all authenticated peers after every state mutation.
+`RoomWorkspacePage` subscribes to `RoomController.subscribe` for state updates. In HTTP mode, `HttpRoomTransport` receives an initial snapshot followed by typed delta events over `EventSource`. In P2P mode, the host peer sends typed state deltas to authenticated peers rather than retransmitting the full room after every mutation.
 
 ---
 
 ## 5. Idempotent Upsert and Draft Resilience
 
-Grade persistence keys every review by `(itemId, judgeName)` in both `P2PRoomTransport` and `SqliteRoomRepository`. Unsaved edits continuously persist to `localStorage` via `DraftStorage` keyed by `(roomId, itemId, judgeName)` so network disconnects, page reloads, and retry attempts never duplicate or discard a judge's evaluation.
+Grade persistence keys each review by `(itemId, judgeId)` and falls back to normalized `judgeName` for legacy records. Unsaved edits persist to `localStorage` via `DraftStorage` keyed by `(roomId, itemId, judgeId)` with a legacy name-key fallback so network disconnects, page reloads, and retries do not duplicate or discard a judge's evaluation.

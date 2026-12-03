@@ -1,4 +1,12 @@
-import { RoomBackupSchema, RoomSnapshotSchema } from "../model/DomainSchemas";
+import { z } from "zod";
+import {
+  GradeRecordSchema,
+  ItemLockSchema,
+  RoomBackupSchema,
+  RoomRulesSchema,
+  RoomSnapshotSchema,
+  SubmissionItemSchema,
+} from "../model/DomainSchemas";
 import type {
   MediaUploadEntry,
   RoomBackup,
@@ -8,6 +16,7 @@ import type {
   SubmissionItem,
 } from "../model/DomainTypes";
 import { hashRoomPassword } from "../util/CryptoHelper";
+import { readMediaUploadBytes } from "../util/MediaHelper";
 import type {
   CreateRoomRequest,
   IRoomTransport,
@@ -39,6 +48,7 @@ export class HttpRoomTransport implements IRoomTransport {
 
   private activeRoomId: string | null = null;
   private activePasswordHash: string | null = null;
+  private activeHostPasswordHash: string | null = null;
   private snapshot: RoomSnapshot | null = null;
   private eventSource: EventSource | null = null;
 
@@ -52,6 +62,10 @@ export class HttpRoomTransport implements IRoomTransport {
       request.roomId,
       request.password,
     );
+    const hostPasswordHash = await hashRoomPassword(
+      request.roomId,
+      request.hostPassword || request.password,
+    );
 
     const response = await this.fetchJson<{ snapshot: RoomSnapshot }>(
       "/api/rooms",
@@ -63,6 +77,7 @@ export class HttpRoomTransport implements IRoomTransport {
           title: request.title,
           hostName: request.hostName,
           passwordHash,
+          hostPasswordHash,
           rules: request.rules,
           rubric: request.rubric,
           items: request.items,
@@ -72,6 +87,7 @@ export class HttpRoomTransport implements IRoomTransport {
 
     this.activeRoomId = request.roomId;
     this.activePasswordHash = passwordHash;
+    this.activeHostPasswordHash = hostPasswordHash;
 
     for (const entry of request.mediaEntries) {
       await this.uploadMediaEntry(request.roomId, entry);
@@ -89,12 +105,17 @@ export class HttpRoomTransport implements IRoomTransport {
     password: string,
   ): Promise<RoomSnapshot> {
     await this.leaveRoom();
-    const passwordHash = await hashRoomPassword(roomId, password);
-    const snapshot = await this.authenticateRoom(roomId, passwordHash);
+    const hostPasswordHash = await hashRoomPassword(roomId, password);
+    const snapshot = await this.authenticateRoom(
+      roomId,
+      hostPasswordHash,
+      true,
+    );
     this.activeRoomId = roomId;
-    this.activePasswordHash = passwordHash;
+    this.activePasswordHash = hostPasswordHash;
+    this.activeHostPasswordHash = hostPasswordHash;
     this.snapshot = snapshot;
-    this.connectEventStream(roomId, passwordHash);
+    this.connectEventStream(roomId, hostPasswordHash);
     this.emitSnapshot();
     return this.getSnapshot();
   }
@@ -108,6 +129,7 @@ export class HttpRoomTransport implements IRoomTransport {
     const snapshot = await this.authenticateRoom(request.roomId, passwordHash);
     this.activeRoomId = request.roomId;
     this.activePasswordHash = passwordHash;
+    this.activeHostPasswordHash = null;
     this.snapshot = snapshot;
     this.connectEventStream(request.roomId, passwordHash);
     this.emitSnapshot();
@@ -122,6 +144,7 @@ export class HttpRoomTransport implements IRoomTransport {
     this.mediaCache.clear();
     this.activeRoomId = null;
     this.activePasswordHash = null;
+    this.activeHostPasswordHash = null;
     this.snapshot = null;
     return Promise.resolve();
   }
@@ -151,14 +174,29 @@ export class HttpRoomTransport implements IRoomTransport {
     return response.rooms;
   }
 
-  public async deleteStoredRoom(roomId: string): Promise<void> {
-    if (this.activeRoomId === roomId) {
-      await this.leaveRoom();
+  public async deleteStoredRoom(
+    roomId: string,
+    hostPassword?: string,
+  ): Promise<void> {
+    const hostPasswordHash =
+      hostPassword === undefined
+        ? this.activeRoomId === roomId
+          ? this.activeHostPasswordHash
+          : null
+        : await hashRoomPassword(roomId, hostPassword);
+    if (hostPasswordHash === null) {
+      throw new Error("Host password required to delete this room.");
     }
     await this.fetchJson<{ deleted: boolean }>(
       `/api/rooms/${encodeURIComponent(roomId)}`,
-      { method: "DELETE" },
+      {
+        method: "DELETE",
+        headers: { "X-Host-Password-Hash": hostPasswordHash },
+      },
     );
+    if (this.activeRoomId === roomId) {
+      await this.leaveRoom();
+    }
   }
 
   public async updateRules(rules: RoomRules): Promise<RoomSnapshot> {
@@ -167,7 +205,7 @@ export class HttpRoomTransport implements IRoomTransport {
       `/api/rooms/${encodeURIComponent(roomId)}/rules`,
       {
         method: "PATCH",
-        headers: this.buildAuthHeaders(passwordHash, "application/json"),
+        headers: this.buildHostAuthHeaders(passwordHash, "application/json"),
         body: JSON.stringify({ rules }),
       },
     );
@@ -185,7 +223,7 @@ export class HttpRoomTransport implements IRoomTransport {
       `/api/rooms/${encodeURIComponent(roomId)}/items`,
       {
         method: "PUT",
-        headers: this.buildAuthHeaders(passwordHash, "application/json"),
+        headers: this.buildHostAuthHeaders(passwordHash, "application/json"),
         body: JSON.stringify({ items }),
       },
     );
@@ -199,48 +237,58 @@ export class HttpRoomTransport implements IRoomTransport {
   public async acquireLock(
     itemId: string,
     judgeName: string,
+    judgeId?: string,
   ): Promise<LockActionResponse> {
     const { roomId, passwordHash } = this.requireSession();
     const response = await this.fetchJson<
-      Omit<LockMutationResult, "locks"> & { snapshot: RoomSnapshot }
+      Omit<LockMutationResult, "locks"> & { snapshot?: RoomSnapshot }
     >(
       `/api/rooms/${encodeURIComponent(roomId)}/items/${encodeURIComponent(itemId)}/lock`,
       {
         method: "POST",
         headers: this.buildAuthHeaders(passwordHash, "application/json"),
-        body: JSON.stringify({ judgeName }),
+        body: JSON.stringify({ judgeName, judgeId }),
       },
     );
-    this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
-    this.emitSnapshot();
+    if (response.snapshot !== undefined) {
+      this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
+      this.emitSnapshot();
+    }
     return {
       acquired: response.acquired,
       ...(response.holder !== undefined ? { holder: response.holder } : {}),
-      snapshot: structuredClone(this.snapshot),
+      ...(this.snapshot !== null
+        ? { snapshot: structuredClone(this.snapshot) }
+        : {}),
     };
   }
 
   public async heartbeatLock(
     itemId: string,
     judgeName: string,
+    judgeId?: string,
   ): Promise<LockActionResponse> {
     const { roomId, passwordHash } = this.requireSession();
     const response = await this.fetchJson<
-      Omit<LockMutationResult, "locks"> & { snapshot: RoomSnapshot }
+      Omit<LockMutationResult, "locks"> & { snapshot?: RoomSnapshot }
     >(
       `/api/rooms/${encodeURIComponent(roomId)}/items/${encodeURIComponent(itemId)}/heartbeat`,
       {
         method: "POST",
         headers: this.buildAuthHeaders(passwordHash, "application/json"),
-        body: JSON.stringify({ judgeName }),
+        body: JSON.stringify({ judgeName, judgeId }),
       },
     );
-    this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
-    this.emitSnapshot();
+    if (response.snapshot !== undefined) {
+      this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
+      this.emitSnapshot();
+    }
     return {
       acquired: response.acquired,
       ...(response.holder !== undefined ? { holder: response.holder } : {}),
-      snapshot: structuredClone(this.snapshot),
+      ...(this.snapshot !== null
+        ? { snapshot: structuredClone(this.snapshot) }
+        : {}),
     };
   }
 
@@ -248,14 +296,17 @@ export class HttpRoomTransport implements IRoomTransport {
     itemId: string,
     judgeName: string,
     forceHost = false,
+    judgeId?: string,
   ): Promise<RoomSnapshot> {
     const { roomId, passwordHash } = this.requireSession();
     const response = await this.fetchJson<{ snapshot: RoomSnapshot }>(
       `/api/rooms/${encodeURIComponent(roomId)}/items/${encodeURIComponent(itemId)}/unlock`,
       {
         method: "POST",
-        headers: this.buildAuthHeaders(passwordHash, "application/json"),
-        body: JSON.stringify({ judgeName, forceHost }),
+        headers: forceHost
+          ? this.buildHostAuthHeaders(passwordHash, "application/json")
+          : this.buildAuthHeaders(passwordHash, "application/json"),
+        body: JSON.stringify({ judgeName, judgeId, forceHost }),
       },
     );
     this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
@@ -263,13 +314,18 @@ export class HttpRoomTransport implements IRoomTransport {
     return structuredClone(this.snapshot);
   }
 
-  public releaseLockBeacon(itemId: string, judgeName: string): void {
+  public releaseLockBeacon(
+    itemId: string,
+    judgeName: string,
+    judgeId?: string,
+  ): void {
     if (this.activeRoomId === null || this.activePasswordHash === null) {
       return;
     }
     const url = `${this.baseUrl}/api/rooms/${encodeURIComponent(this.activeRoomId)}/items/${encodeURIComponent(itemId)}/unlock`;
     const body = JSON.stringify({
       judgeName,
+      judgeId,
       forceHost: false,
       passwordHash: this.activePasswordHash,
     });
@@ -298,6 +354,7 @@ export class HttpRoomTransport implements IRoomTransport {
         headers: this.buildAuthHeaders(passwordHash, "application/json"),
         body: JSON.stringify({
           judgeName: request.judgeName,
+          judgeId: request.judgeId,
           scores: request.scores,
           comment: request.comment,
         }),
@@ -317,7 +374,7 @@ export class HttpRoomTransport implements IRoomTransport {
       `/api/rooms/${encodeURIComponent(roomId)}/items/${encodeURIComponent(itemId)}/grades/${encodeURIComponent(gradeId)}`,
       {
         method: "DELETE",
-        headers: this.buildAuthHeaders(passwordHash),
+        headers: this.buildHostAuthHeaders(passwordHash),
       },
     );
     this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
@@ -377,7 +434,7 @@ export class HttpRoomTransport implements IRoomTransport {
       `/api/rooms/${encodeURIComponent(roomId)}/backup`,
       {
         method: "GET",
-        headers: this.buildAuthHeaders(passwordHash),
+        headers: this.buildHostAuthHeaders(passwordHash),
       },
     );
     return RoomBackupSchema.parse(response);
@@ -393,13 +450,17 @@ export class HttpRoomTransport implements IRoomTransport {
   private async authenticateRoom(
     roomId: string,
     passwordHash: string,
+    asHost = false,
   ): Promise<RoomSnapshot> {
     const response = await this.fetchJson<{ snapshot: RoomSnapshot }>(
       `/api/rooms/${encodeURIComponent(roomId)}/join`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passwordHash }),
+        body: JSON.stringify({
+          passwordHash,
+          ...(asHost ? { asHost: true } : {}),
+        }),
       },
     );
     return RoomSnapshotSchema.parse(response.snapshot);
@@ -425,12 +486,13 @@ export class HttpRoomTransport implements IRoomTransport {
   ): Promise<void> {
     const passwordHash = this.activePasswordHash ?? "";
     const url = `${this.baseUrl}/api/rooms/${encodeURIComponent(roomId)}/items/${encodeURIComponent(entry.itemId)}/media`;
-    const bodyCopy = new Uint8Array(entry.bytes.byteLength);
-    bodyCopy.set(entry.bytes);
+    const bytes = await readMediaUploadBytes(entry);
+    const bodyCopy = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(bodyCopy).set(bytes);
     const response = await fetch(url, {
       method: "PUT",
       headers: {
-        ...this.buildAuthHeaders(passwordHash, entry.mimeType),
+        ...this.buildHostAuthHeaders(passwordHash, entry.mimeType),
         "X-Media-Filename": encodeURIComponent(entry.fileName),
       },
       body: bodyCopy,
@@ -453,6 +515,77 @@ export class HttpRoomTransport implements IRoomTransport {
       const valid = RoomSnapshotSchema.safeParse(parsed);
       if (valid.success) {
         this.snapshot = valid.data;
+        this.emitSnapshot();
+      }
+    });
+    source.addEventListener("locks_delta", (event) => {
+      const payload = parseSsePayload(
+        event,
+        z.object({ locks: z.array(ItemLockSchema) }),
+      );
+      if (payload !== null && this.snapshot !== null) {
+        this.snapshot.locks = payload.locks;
+        this.emitSnapshot();
+      }
+    });
+    source.addEventListener("grade_upsert", (event) => {
+      const payload = parseSsePayload(
+        event,
+        z.object({
+          grade: GradeRecordSchema,
+          locks: z.array(ItemLockSchema),
+        }),
+      );
+      if (payload !== null && this.snapshot !== null) {
+        this.snapshot.grades = [
+          ...this.snapshot.grades.filter(
+            (grade) => grade.id !== payload.grade.id,
+          ),
+          payload.grade,
+        ];
+        this.snapshot.locks = payload.locks;
+        this.emitSnapshot();
+      }
+    });
+    source.addEventListener("grade_delete", (event) => {
+      const payload = parseSsePayload(
+        event,
+        z.object({ gradeId: z.string().min(1) }),
+      );
+      if (payload !== null && this.snapshot !== null) {
+        this.snapshot.grades = this.snapshot.grades.filter(
+          (grade) => grade.id !== payload.gradeId,
+        );
+        this.emitSnapshot();
+      }
+    });
+    source.addEventListener("rules_update", (event) => {
+      const payload = parseSsePayload(
+        event,
+        z.object({ rules: RoomRulesSchema }),
+      );
+      if (payload !== null && this.snapshot !== null) {
+        this.snapshot.config.rules = payload.rules;
+        this.emitSnapshot();
+      }
+    });
+    source.addEventListener("items_update", (event) => {
+      const payload = parseSsePayload(
+        event,
+        z.object({ items: z.array(SubmissionItemSchema) }),
+      );
+      if (payload !== null && this.snapshot !== null) {
+        this.snapshot.items = payload.items;
+        this.emitSnapshot();
+      }
+    });
+    source.addEventListener("peers_update", (event) => {
+      const payload = parseSsePayload(
+        event,
+        z.object({ connectedPeers: z.number().int().nonnegative() }),
+      );
+      if (payload !== null && this.snapshot !== null) {
+        this.snapshot.connectedPeers = payload.connectedPeers;
         this.emitSnapshot();
       }
     });
@@ -489,6 +622,21 @@ export class HttpRoomTransport implements IRoomTransport {
     return headers;
   }
 
+  private buildHostAuthHeaders(
+    fallbackPasswordHash: string,
+    contentType?: string,
+  ): Record<string, string> {
+    const hostPasswordHash =
+      this.activeHostPasswordHash ?? fallbackPasswordHash;
+    const headers: Record<string, string> = {
+      "X-Host-Password-Hash": hostPasswordHash,
+    };
+    if (contentType !== undefined) {
+      headers["Content-Type"] = contentType;
+    }
+    return headers;
+  }
+
   private requireSession(): { roomId: string; passwordHash: string } {
     if (this.activeRoomId === null || this.activePasswordHash === null) {
       throw new Error("No active HTTP room session.");
@@ -507,6 +655,17 @@ export class HttpRoomTransport implements IRoomTransport {
     for (const listener of this.listeners) {
       listener(copy);
     }
+  }
+}
+
+function parseSsePayload<T>(event: Event, schema: z.ZodType<T>): T | null {
+  try {
+    const message = event as MessageEvent<string>;
+    const parsed: unknown = JSON.parse(message.data);
+    const result = schema.safeParse(parsed);
+    return result.success ? result.data : null;
+  } catch {
+    return null;
   }
 }
 

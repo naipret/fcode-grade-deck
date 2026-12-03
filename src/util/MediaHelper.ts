@@ -1,4 +1,4 @@
-import type { MediaKind } from "../model/DomainTypes";
+import type { MediaKind, MediaUploadEntry } from "../model/DomainTypes";
 
 const IMAGE_EXTENSIONS: readonly string[] = [
   ".png",
@@ -9,6 +9,25 @@ const IMAGE_EXTENSIONS: readonly string[] = [
 ];
 
 const VIDEO_EXTENSIONS: readonly string[] = [".mp4", ".webm", ".mov"];
+
+/**
+ * Reads a media entry's file payload only when the transport is ready to persist or send it.
+ *
+ * @param entry media metadata and optional file or byte payload
+ * @returns media bytes
+ * @throws Error when the entry contains no payload
+ */
+export async function readMediaUploadBytes(
+  entry: MediaUploadEntry,
+): Promise<Uint8Array> {
+  if (entry.bytes !== undefined) {
+    return entry.bytes;
+  }
+  if (entry.file !== undefined) {
+    return new Uint8Array(await entry.file.arrayBuffer());
+  }
+  throw new Error(`Media payload missing for item ${entry.itemId}.`);
+}
 
 /**
  * Classifies a submission's media type from file name, MIME type, and external URL.

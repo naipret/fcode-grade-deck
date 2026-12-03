@@ -7,7 +7,6 @@ import {
   RubricSchema,
   SubmissionItemSchema,
 } from "../src/model/DomainSchemas";
-import type { RoomSnapshot } from "../src/model/DomainTypes";
 import { toErrorMessage } from "../src/util/GuardHelper";
 import { SqliteRoomRepository } from "./SqliteRoomRepository";
 
@@ -24,11 +23,15 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   ".ico": "image/x-icon",
 };
 
+const MAX_JSON_BODY_BYTES = 10 * 1024 * 1024;
+const MAX_MEDIA_BODY_BYTES = 50 * 1024 * 1024;
+
 const CreateRoomBodySchema = z.object({
   roomId: z.string().min(1),
   title: z.string().min(1),
   hostName: z.string().min(1),
   passwordHash: z.string().min(1),
+  hostPasswordHash: z.string().min(1).optional(),
   rules: RoomRulesSchema,
   rubric: RubricSchema,
   items: z.array(SubmissionItemSchema),
@@ -36,6 +39,7 @@ const CreateRoomBodySchema = z.object({
 
 const JoinRoomBodySchema = z.object({
   passwordHash: z.string().min(1),
+  asHost: z.boolean().optional(),
 });
 
 const UpdateRulesBodySchema = z.object({
@@ -48,16 +52,20 @@ const UpdateItemsBodySchema = z.object({
 
 const LockBodySchema = z.object({
   judgeName: z.string().min(1),
+  judgeId: z.string().min(1).optional(),
 });
 
 const UnlockBodySchema = z.object({
   judgeName: z.string().min(1),
   forceHost: z.boolean().optional(),
   passwordHash: z.string().optional(),
+  hostPasswordHash: z.string().optional(),
+  judgeId: z.string().min(1).optional(),
 });
 
 const SubmitGradeBodySchema = z.object({
   judgeName: z.string().min(1),
+  judgeId: z.string().min(1).optional(),
   scores: z.record(z.string(), z.number()),
   comment: z.string(),
 });
@@ -177,7 +185,11 @@ export class LocalServer {
       }
       this.serveStaticAsset(pathname, response);
     } catch (error: unknown) {
-      sendJsonError(response, 400, toErrorMessage(error));
+      sendJsonError(
+        response,
+        error instanceof PayloadTooLargeError ? 413 : 400,
+        toErrorMessage(error),
+      );
     }
   }
 
@@ -201,8 +213,14 @@ export class LocalServer {
 
     if (method === "POST" && pathname === "/api/rooms") {
       const body = CreateRoomBodySchema.parse(await readJsonBody(request));
-      const snapshot = this.repository.createOrReplaceRoom(body);
-      this.broadcastSnapshot(body.roomId, snapshot);
+      if (this.repository.roomExists(body.roomId)) {
+        sendJsonError(response, 409, `Room ${body.roomId} already exists.`);
+        return;
+      }
+      const snapshot = this.repository.createOrReplaceRoom({
+        ...body,
+        hostPasswordHash: body.hostPasswordHash ?? body.passwordHash,
+      });
       sendJson(response, 201, { snapshot });
       return;
     }
@@ -242,6 +260,14 @@ export class LocalServer {
 
     const method = request.method ?? "GET";
     if (method === "DELETE" && tail.length === 0) {
+      const hostHash = resolveHostAuthHash(request);
+      if (
+        hostHash === null ||
+        !this.repository.verifyHostPasswordHash(roomId, hostHash)
+      ) {
+        sendJsonError(response, 401, "Host password required.");
+        return;
+      }
       this.repository.deleteRoom(roomId);
       const clients = this.sseClientsByRoom.get(roomId);
       if (clients !== undefined) {
@@ -256,8 +282,18 @@ export class LocalServer {
 
     if (method === "POST" && tail.length === 1 && tail[0] === "join") {
       const body = JoinRoomBodySchema.parse(await readJsonBody(request));
-      if (!this.repository.verifyPasswordHash(roomId, body.passwordHash)) {
-        sendJsonError(response, 401, "Incorrect room password.");
+      const authenticated =
+        body.asHost === true
+          ? this.repository.verifyHostPasswordHash(roomId, body.passwordHash)
+          : this.repository.verifyPasswordHash(roomId, body.passwordHash);
+      if (!authenticated) {
+        sendJsonError(
+          response,
+          401,
+          body.asHost === true
+            ? "Incorrect host password."
+            : "Incorrect room password.",
+        );
         return;
       }
       const snapshot = this.repository.getSnapshot(roomId);
@@ -283,12 +319,20 @@ export class LocalServer {
     const authHash = resolveAuthHash(request, parsedUrl);
     if (
       authHash === null ||
-      !this.repository.verifyPasswordHash(roomId, authHash)
+      !this.repository.verifyRoomOrHostPasswordHash(roomId, authHash)
     ) {
       sendJsonError(response, 401, "Unauthorized room access.");
       return;
     }
 
+    const hostOnlyRoute = isHostOnlyRoute(method, tail);
+    if (
+      hostOnlyRoute &&
+      !this.repository.verifyHostPasswordHash(roomId, authHash)
+    ) {
+      sendJsonError(response, 401, "Host password required.");
+      return;
+    }
     await this.dispatchAuthenticatedRoomRoute(request, response, roomId, tail);
   }
 
@@ -316,14 +360,16 @@ export class LocalServer {
     if (method === "PATCH" && tail.length === 1 && tail[0] === "rules") {
       const body = UpdateRulesBodySchema.parse(await readJsonBody(request));
       const snapshot = this.repository.updateRules(roomId, body.rules);
-      this.broadcastSnapshot(roomId, snapshot);
+      this.broadcastEvent(roomId, "rules_update", {
+        rules: snapshot.config.rules,
+      });
       sendJson(response, 200, { snapshot });
       return;
     }
     if (method === "PUT" && tail.length === 1 && tail[0] === "items") {
       const body = UpdateItemsBodySchema.parse(await readJsonBody(request));
       const snapshot = this.repository.updateItems(roomId, body.items);
-      this.broadcastSnapshot(roomId, snapshot);
+      this.broadcastEvent(roomId, "items_update", { items: snapshot.items });
       sendJson(response, 200, { snapshot });
       return;
     }
@@ -356,9 +402,15 @@ export class LocalServer {
         roomId,
         itemId,
         body.judgeName,
+        body.judgeId,
       );
-      this.broadcastSnapshot(roomId, result.snapshot);
-      sendJson(response, 200, result);
+      this.broadcastEvent(roomId, "locks_delta", {
+        locks: result.snapshot.locks,
+      });
+      sendJson(response, 200, {
+        acquired: result.acquired,
+        ...(result.holder !== undefined ? { holder: result.holder } : {}),
+      });
       return;
     }
     if (
@@ -371,9 +423,12 @@ export class LocalServer {
         roomId,
         itemId,
         body.judgeName,
+        body.judgeId,
       );
-      this.broadcastSnapshot(roomId, result.snapshot);
-      sendJson(response, 200, result);
+      sendJson(response, 200, {
+        acquired: result.acquired,
+        ...(result.holder !== undefined ? { holder: result.holder } : {}),
+      });
       return;
     }
     if (method === "PUT" && action === "grades" && actionTail.length === 1) {
@@ -384,8 +439,22 @@ export class LocalServer {
         body.judgeName,
         body.scores,
         body.comment,
+        body.judgeId,
       );
-      this.broadcastSnapshot(roomId, snapshot);
+      const grade =
+        snapshot.grades.find(
+          (entry) => entry.itemId === itemId && entry.judgeId === body.judgeId,
+        ) ??
+        snapshot.grades.find(
+          (entry) =>
+            entry.itemId === itemId && entry.judgeName === body.judgeName,
+        );
+      if (grade !== undefined) {
+        this.broadcastEvent(roomId, "grade_upsert", {
+          grade,
+          locks: snapshot.locks,
+        });
+      }
       sendJson(response, 200, { snapshot });
       return;
     }
@@ -400,7 +469,9 @@ export class LocalServer {
         itemId,
         decodeURIComponent(actionTail[1]),
       );
-      this.broadcastSnapshot(roomId, snapshot);
+      this.broadcastEvent(roomId, "grade_delete", {
+        gradeId: decodeURIComponent(actionTail[1]),
+      });
       sendJson(response, 200, { snapshot });
       return;
     }
@@ -422,13 +493,21 @@ export class LocalServer {
     itemId: string,
   ): Promise<void> {
     const body = UnlockBodySchema.parse(await readJsonBody(request));
-    const headerHash = request.headers["x-room-password-hash"];
+    const hostHash =
+      resolveHostAuthHash(request) ?? body.hostPasswordHash ?? null;
+    const roomHash = request.headers["x-room-password-hash"];
     const candidateHash =
-      typeof headerHash === "string" ? headerHash : (body.passwordHash ?? null);
-    if (
-      candidateHash === null ||
-      !this.repository.verifyPasswordHash(roomId, candidateHash)
-    ) {
+      body.forceHost === true
+        ? hostHash
+        : typeof roomHash === "string"
+          ? roomHash
+          : (body.passwordHash ?? null);
+    const authorized =
+      candidateHash !== null &&
+      (body.forceHost === true
+        ? this.repository.verifyHostPasswordHash(roomId, candidateHash)
+        : this.repository.verifyRoomOrHostPasswordHash(roomId, candidateHash));
+    if (!authorized) {
       sendJsonError(response, 401, "Unauthorized unlock request.");
       return;
     }
@@ -437,8 +516,9 @@ export class LocalServer {
       itemId,
       body.judgeName,
       body.forceHost ?? false,
+      body.judgeId,
     );
-    this.broadcastSnapshot(roomId, snapshot);
+    this.broadcastEvent(roomId, "locks_delta", { locks: snapshot.locks });
     sendJson(response, 200, { snapshot });
   }
 
@@ -455,7 +535,7 @@ export class LocalServer {
         : `${itemId}.bin`;
     const mimeType =
       request.headers["content-type"] ?? "application/octet-stream";
-    const bytes = await readRawBodyBytes(request);
+    const bytes = await readRawBodyBytes(request, MAX_MEDIA_BODY_BYTES);
     const snapshot = await this.repository.saveMediaBytes(
       roomId,
       itemId,
@@ -463,7 +543,7 @@ export class LocalServer {
       mimeType,
       bytes,
     );
-    this.broadcastSnapshot(roomId, snapshot);
+    this.broadcastEvent(roomId, "items_update", { items: snapshot.items });
     sendJson(response, 200, { snapshot });
   }
 
@@ -542,25 +622,36 @@ export class LocalServer {
 
     const snapshot = this.repository.getSnapshot(roomId);
     if (snapshot !== null) {
+      snapshot.connectedPeers = clients.size;
       response.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
     }
+    this.broadcastEvent(roomId, "peers_update", {
+      connectedPeers: clients.size,
+    });
 
     request.on("close", () => {
       clients.delete(response);
+      this.broadcastEvent(roomId, "peers_update", {
+        connectedPeers: clients.size,
+      });
       if (clients.size === 0) {
         this.sseClientsByRoom.delete(roomId);
       }
     });
   }
 
-  private broadcastSnapshot(roomId: string, snapshot: RoomSnapshot): void {
+  private broadcastEvent(
+    roomId: string,
+    eventName: string,
+    payload: unknown,
+  ): void {
     const clients = this.sseClientsByRoom.get(roomId);
     if (clients === undefined || clients.size === 0) {
       return;
     }
-    const payload = `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`;
+    const serialized = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const client of clients) {
-      client.write(payload);
+      client.write(serialized);
     }
   }
 
@@ -609,7 +700,7 @@ function setCorsHeaders(response: ServerResponse): void {
   );
   response.setHeader(
     "Access-Control-Allow-Headers",
-    "Content-Type, X-Room-Password-Hash, X-Media-Filename, Range",
+    "Content-Type, X-Room-Password-Hash, X-Host-Password-Hash, X-Media-Filename, Range",
   );
 }
 
@@ -638,6 +729,10 @@ function resolveAuthHash(
   request: IncomingMessage,
   parsedUrl: URL,
 ): string | null {
+  const hostHeader = resolveHostAuthHash(request);
+  if (hostHeader !== null) {
+    return hostHeader;
+  }
   const header = request.headers["x-room-password-hash"];
   if (typeof header === "string" && header.length > 0) {
     return header;
@@ -646,18 +741,53 @@ function resolveAuthHash(
   return queryAuth !== null && queryAuth.length > 0 ? queryAuth : null;
 }
 
-async function readRawBodyBytes(request: IncomingMessage): Promise<Uint8Array> {
+function resolveHostAuthHash(request: IncomingMessage): string | null {
+  const header = request.headers["x-host-password-hash"];
+  return typeof header === "string" && header.length > 0 ? header : null;
+}
+
+function isHostOnlyRoute(method: string, tail: readonly string[]): boolean {
+  return (
+    (method === "GET" && tail.length === 1 && tail[0] === "backup") ||
+    (method === "PATCH" && tail.length === 1 && tail[0] === "rules") ||
+    (method === "PUT" && tail.length === 1 && tail[0] === "items") ||
+    (method === "PUT" && tail[0] === "items" && tail[2] === "media") ||
+    (method === "DELETE" && tail[0] === "items" && tail[2] === "grades")
+  );
+}
+
+class PayloadTooLargeError extends Error {
+  public constructor(maxBytes: number) {
+    super(`Request body exceeds the ${String(maxBytes)} byte limit.`);
+  }
+}
+
+async function readRawBodyBytes(
+  request: IncomingMessage,
+  maxBytes = MAX_JSON_BODY_BYTES,
+): Promise<Uint8Array> {
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  let tooLarge = false;
   for await (const chunk of request) {
-    chunks.push(
-      Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array),
-    );
+    const bytes = Buffer.isBuffer(chunk)
+      ? chunk
+      : Buffer.from(chunk as Uint8Array);
+    totalBytes += bytes.byteLength;
+    if (totalBytes > maxBytes) {
+      tooLarge = true;
+      continue;
+    }
+    chunks.push(bytes);
+  }
+  if (tooLarge) {
+    throw new PayloadTooLargeError(maxBytes);
   }
   return new Uint8Array(Buffer.concat(chunks));
 }
 
 async function readJsonBody(request: IncomingMessage): Promise<unknown> {
-  const bytes = await readRawBodyBytes(request);
+  const bytes = await readRawBodyBytes(request, MAX_JSON_BODY_BYTES);
   const text = new TextDecoder("utf-8").decode(bytes).trim();
   if (text.length === 0) {
     return {};

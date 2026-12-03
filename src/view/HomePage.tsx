@@ -5,11 +5,12 @@ import type { RoomSummary } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
-import { navigateToHash } from "./RouterHelper";
+import { navigateToHash, parseP2PNetworkConfigInput } from "./RouterHelper";
 
 interface HomePageProps {
   controller: RoomController;
   judgeName: string;
+  judgeId: string;
   onJudgeNameChange: (name: string) => void;
   onRoomJoined: (isHost: boolean) => void;
 }
@@ -23,14 +24,19 @@ interface HomePageProps {
 export function HomePage({
   controller,
   judgeName,
+  judgeId,
   onJudgeNameChange,
   onRoomJoined,
 }: HomePageProps): ReactElement {
   const [joinRoomId, setJoinRoomId] = useState<string>("");
   const [joinPassword, setJoinPassword] = useState<string>("");
+  const [networkExpanded, setNetworkExpanded] = useState<boolean>(false);
+  const [networkConfigText, setNetworkConfigText] = useState<string>("");
   const [restoreTarget, setRestoreTarget] = useState<RoomSummary | null>(null);
   const [restorePassword, setRestorePassword] = useState<string>("");
   const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
+  const [deletePassword, setDeletePassword] = useState<string>("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [storedRooms, setStoredRooms] = useState<RoomSummary[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState<boolean>(false);
@@ -57,13 +63,29 @@ export function HomePage({
       setErrorMessage("Set your display name in the top bar before joining.");
       return;
     }
+    const networkConfig = parseP2PNetworkConfigInput(networkConfigText);
+    if (
+      controller.getMode() === "p2p" &&
+      networkConfigText.trim().length > 0 &&
+      networkConfig === null
+    ) {
+      setErrorMessage("Network configuration is invalid.");
+      return;
+    }
     setIsBusy(true);
     try {
       saveJudgeName(trimmedJudge);
       await controller.joinRoom({
         roomId: joinRoomId.trim(),
         judgeName: trimmedJudge,
+        judgeId,
         password: joinPassword.trim(),
+        ...(controller.getMode() === "p2p" && networkConfig !== null
+          ? {
+              p2pRelays: networkConfig.p2pRelays,
+              iceServers: networkConfig.iceServers,
+            }
+          : {}),
       });
       onRoomJoined(false);
       navigateToHash(`/room/${encodeURIComponent(joinRoomId.trim())}`);
@@ -116,14 +138,22 @@ export function HomePage({
       return;
     }
     const targetId = deleteTarget.roomId;
-    setErrorMessage(null);
+    if (controller.getMode() === "http" && deletePassword.trim().length === 0) {
+      setDeleteError("Enter the Host Password to delete this room.");
+      return;
+    }
+    setDeleteError(null);
     setIsBusy(true);
     try {
-      await controller.deleteStoredRoom(targetId);
+      await controller.deleteStoredRoom(
+        targetId,
+        controller.getMode() === "http" ? deletePassword.trim() : undefined,
+      );
       setStoredRooms((prev) => prev.filter((room) => room.roomId !== targetId));
       setDeleteTarget(null);
+      setDeletePassword("");
     } catch (error: unknown) {
-      setErrorMessage(toErrorMessage(error));
+      setDeleteError(toErrorMessage(error));
     } finally {
       setIsBusy(false);
     }
@@ -188,7 +218,9 @@ export function HomePage({
 
             <div className="form-control">
               <label htmlFor="join-room-password" className="label py-1">
-                <span className="label-text text-xs font-medium">Password</span>
+                <span className="label-text text-xs font-medium">
+                  Room Password
+                </span>
               </label>
               <input
                 id="join-room-password"
@@ -202,6 +234,33 @@ export function HomePage({
                 }}
               />
             </div>
+
+            {controller.getMode() === "p2p" && (
+              <div className="form-control">
+                <button
+                  type="button"
+                  className="btn btn-xs btn-ghost self-start"
+                  aria-expanded={networkExpanded}
+                  onClick={() => {
+                    setNetworkExpanded((expanded) => !expanded);
+                  }}
+                >
+                  Network
+                </button>
+                {networkExpanded && (
+                  <textarea
+                    className="textarea textarea-bordered w-full font-mono text-xs"
+                    rows={3}
+                    aria-label="Network configuration"
+                    placeholder="Share link, cfg token, or JSON"
+                    value={networkConfigText}
+                    onChange={(event) => {
+                      setNetworkConfigText(event.target.value);
+                    }}
+                  />
+                )}
+              </div>
+            )}
 
             <div className="flex justify-end pt-1">
               <button
@@ -267,6 +326,9 @@ export function HomePage({
                         type="button"
                         className="btn btn-xs btn-ghost text-error"
                         onClick={() => {
+                          setDeletePassword("");
+                          setDeleteError(null);
+                          setErrorMessage(null);
                           setDeleteTarget(room);
                         }}
                       >
@@ -300,7 +362,9 @@ export function HomePage({
 
             <div className="form-control">
               <label htmlFor="restore-room-password" className="label py-1">
-                <span className="label-text text-xs font-medium">Password</span>
+                <span className="label-text text-xs font-medium">
+                  Host Password
+                </span>
               </label>
               <input
                 id="restore-room-password"
@@ -358,8 +422,35 @@ export function HomePage({
         }}
         onCancel={() => {
           setDeleteTarget(null);
+          setDeleteError(null);
         }}
-      />
+      >
+        {controller.getMode() === "http" && (
+          <div className="form-control mt-4">
+            {deleteError !== null && (
+              <div role="alert" className="alert alert-error text-xs mb-2">
+                <span>{deleteError}</span>
+              </div>
+            )}
+            <label htmlFor="delete-host-password" className="label py-1">
+              <span className="label-text text-xs font-medium">
+                Host Password
+              </span>
+            </label>
+            <input
+              id="delete-host-password"
+              type="password"
+              autoComplete="current-password"
+              className="input input-bordered w-full"
+              value={deletePassword}
+              onChange={(event) => {
+                setDeletePassword(event.target.value);
+                setDeleteError(null);
+              }}
+            />
+          </div>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

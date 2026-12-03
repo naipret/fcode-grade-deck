@@ -37,6 +37,7 @@ import { navigateToHash } from "./RouterHelper";
 interface HostSetupWizardProps {
   controller: RoomController;
   initialJudgeName: string;
+  judgeId: string;
   onJudgeNameChange: (name: string) => void;
   onRoomReady: (isHost: boolean) => void;
 }
@@ -127,6 +128,7 @@ export function HostSetupWizard({
   const [roomId, setRoomId] = useState<string>(() => generateRoomId());
   const [title, setTitle] = useState<string>("Grading Session");
   const [password, setPassword] = useState<string>("");
+  const [hostPassword, setHostPassword] = useState<string>("");
 
   const [rubric, setRubric] = useState<Rubric>(() => createInitialRubric());
   const [submissionRows, setSubmissionRows] = useState<EditableSubmissionRow[]>(
@@ -438,8 +440,8 @@ export function HostSetupWizard({
   ): Promise<void> => {
     event.preventDefault();
     setErrorMessage(null);
-    if (password.trim().length === 0) {
-      setErrorMessage("Enter a room password in Step 1 before launching.");
+    if (password.trim().length === 0 || hostPassword.trim().length === 0) {
+      setErrorMessage("Enter both passwords in Step 1 before launching.");
       setStep(1);
       return;
     }
@@ -461,10 +463,12 @@ export function HostSetupWizard({
         .split(",")
         .map((entry) => entry.trim())
         .filter((entry) => entry.length > 0);
+      const configuredRelays =
+        relaysText.trim().length === 0 ? rules.p2pRelays : customRelays;
       const nextRules = parseRoomRulesJson(
         JSON.stringify({
           ...rules,
-          p2pRelays: customRelays,
+          p2pRelays: configuredRelays,
           iceServers: parsedIceServers,
         }),
       );
@@ -473,7 +477,6 @@ export function HostSetupWizard({
       const hydratedItems: SubmissionItem[] = [];
       for (const row of submissionRows) {
         if (row.attachedFile !== null) {
-          const bytes = new Uint8Array(await row.attachedFile.arrayBuffer());
           const mimeType = resolveMimeType(
             row.attachedFile.name,
             row.attachedFile.type,
@@ -487,14 +490,14 @@ export function HostSetupWizard({
             itemId: row.item.id,
             fileName: row.attachedFile.name,
             mimeType,
-            bytes,
+            file: row.attachedFile,
           });
           hydratedItems.push({
             ...row.item,
             media: {
               fileName: row.attachedFile.name,
               mimeType,
-              byteLength: bytes.byteLength,
+              byteLength: row.attachedFile.size,
               kind,
             },
           });
@@ -512,6 +515,7 @@ export function HostSetupWizard({
         title: title.trim() || "Grading Session",
         hostName: trimmedHost,
         password: password.trim(),
+        hostPassword: hostPassword.trim(),
         rules: nextRules,
         rubric,
         items: hydratedItems,
@@ -649,7 +653,7 @@ export function HostSetupWizard({
       >
         {step === 1 && (
           <div className="bg-base-100 border border-base-300 rounded-xl p-5 space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="form-control">
                 <label htmlFor="host-room-title" className="label py-1">
                   <span className="label-text text-xs font-medium">Title</span>
@@ -669,7 +673,7 @@ export function HostSetupWizard({
               <div className="form-control">
                 <label htmlFor="host-room-password" className="label py-1">
                   <span className="label-text text-xs font-medium">
-                    Password
+                    Room Password
                   </span>
                 </label>
                 <input
@@ -682,6 +686,26 @@ export function HostSetupWizard({
                   value={password}
                   onChange={(event) => {
                     setPassword(event.target.value);
+                  }}
+                />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="host-host-password" className="label py-1">
+                  <span className="label-text text-xs font-medium">
+                    Host Password
+                  </span>
+                </label>
+                <input
+                  id="host-host-password"
+                  type="password"
+                  autoComplete="new-password"
+                  className="input input-bordered w-full"
+                  placeholder="Required"
+                  required
+                  value={hostPassword}
+                  onChange={(event) => {
+                    setHostPassword(event.target.value);
                   }}
                 />
               </div>

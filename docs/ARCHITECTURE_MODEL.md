@@ -37,15 +37,16 @@ On application startup, `TransportFactory.createTransport` sends `GET /api/healt
 
 ### Table `rooms`
 
-| Column          | SQLite Type | Constraints   | Description                          |
-| --------------- | ----------- | ------------- | ------------------------------------ |
-| `room_id`       | `TEXT`      | `PRIMARY KEY` | URL-safe room identifier             |
-| `title`         | `TEXT`      | `NOT NULL`    | Display title of the grading room    |
-| `host_name`     | `TEXT`      | `NOT NULL`    | Display name of the room host        |
-| `password_hash` | `TEXT`      | `NOT NULL`    | Room-scoped SHA-256 password digest  |
-| `created_at`    | `INTEGER`   | `NOT NULL`    | Unix epoch timestamp in milliseconds |
-| `rules_json`    | `TEXT`      | `NOT NULL`    | Serialized `RoomRules` JSON          |
-| `rubric_json`   | `TEXT`      | `NOT NULL`    | Serialized `Rubric` JSON             |
+| Column               | SQLite Type | Constraints   | Description                          |
+| -------------------- | ----------- | ------------- | ------------------------------------ |
+| `room_id`            | `TEXT`      | `PRIMARY KEY` | URL-safe room identifier             |
+| `title`              | `TEXT`      | `NOT NULL`    | Display title of the grading room    |
+| `host_name`          | `TEXT`      | `NOT NULL`    | Display name of the room host        |
+| `password_hash`      | `TEXT`      | `NOT NULL`    | Room-scoped SHA-256 password digest  |
+| `host_password_hash` | `TEXT`      | `NOT NULL`    | Host-scoped SHA-256 password digest  |
+| `created_at`         | `INTEGER`   | `NOT NULL`    | Unix epoch timestamp in milliseconds |
+| `rules_json`         | `TEXT`      | `NOT NULL`    | Serialized `RoomRules` JSON          |
+| `rubric_json`        | `TEXT`      | `NOT NULL`    | Serialized `Rubric` JSON             |
 
 ### Table `items`
 
@@ -65,6 +66,7 @@ On application startup, `TransportFactory.createTransport` sends `GET /api/healt
 | `item_id`      | `TEXT`      | `NOT NULL`  | Target submission identifier             |
 | `judge_key`    | `TEXT`      | `NOT NULL`  | Lowercase trimmed judge key for upsert   |
 | `judge_name`   | `TEXT`      | `NOT NULL`  | Judge display name                       |
+| `judge_id`     | `TEXT`      | `NOT NULL`  | Stable browser identity                  |
 | `scores_json`  | `TEXT`      | `NOT NULL`  | Map of criterion IDs to numeric scores   |
 | `total_score`  | `REAL`      | `NOT NULL`  | Computed grade total                     |
 | `comment`      | `TEXT`      | `NOT NULL`  | Optional judge feedback text             |
@@ -78,6 +80,7 @@ On application startup, `TransportFactory.createTransport` sends `GET /api/healt
 | `room_id`           | `TEXT`      | `NOT NULL`  | Foreign key referencing `rooms(room_id)` |
 | `item_id`           | `TEXT`      | `NOT NULL`  | Locked submission identifier             |
 | `judge_name`        | `TEXT`      | `NOT NULL`  | Judge holding the soft-lock              |
+| `judge_id`          | `TEXT`      | `NOT NULL`  | Stable browser identity                  |
 | `acquired_at`       | `INTEGER`   | `NOT NULL`  | Lock creation timestamp                  |
 | `expires_at`        | `INTEGER`   | `NOT NULL`  | Expiration deadline in milliseconds      |
 | `last_heartbeat_at` | `INTEGER`   | `NOT NULL`  | Latest heartbeat renewal timestamp       |
@@ -92,3 +95,5 @@ On application startup, `TransportFactory.createTransport` sends `GET /api/healt
 | `stored_name` | `TEXT`      | `NOT NULL`  | Sanitized file name inside media folder  |
 | `mime_type`   | `TEXT`      | `NOT NULL`  | Resolved MIME type                       |
 | `byte_length` | `INTEGER`   | `NOT NULL`  | File size in bytes                       |
+
+Schema initialization adds missing host password and judge identity columns to existing databases. Room and host password digests remain in storage and are excluded from public snapshots and backups.

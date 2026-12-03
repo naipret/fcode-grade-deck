@@ -15,8 +15,10 @@ import type {
   SubmissionItem,
 } from "../src/model/DomainTypes";
 import type { IRoomTransport } from "../src/repository/IRoomTransport";
+import { IndexedDBStore } from "../src/repository/IndexedDBStore";
 import {
   clearDraft,
+  loadOrCreateJudgeId,
   loadDraft,
   saveDraft,
   type KeyValueStorage,
@@ -80,6 +82,27 @@ describe("LockManager and Random Assignment", () => {
 
     const hostForced = releaseItemLock(refreshed.locks, "ITEM-1", "Host", true);
     expect(hostForced).toHaveLength(0);
+  });
+
+  it("does not treat judges with the same name as the same lock owner", () => {
+    const firstLock = acquireItemLock(
+      [],
+      "ITEM-1",
+      "Minh",
+      180,
+      1000,
+      "id-one",
+    );
+    const otherJudge = acquireItemLock(
+      firstLock.locks,
+      "ITEM-1",
+      "Minh",
+      180,
+      2000,
+      "id-two",
+    );
+    expect(otherJudge.acquired).toBe(false);
+    expect(otherJudge.holder).toBe("Minh");
   });
 
   it("selects items prioritizing fewest reviews, ungraded by current judge, and unlocked", () => {
@@ -156,6 +179,13 @@ describe("LockManager and Random Assignment", () => {
 });
 
 describe("DraftStorage and Retry Banner Flow", () => {
+  it("persists a stable judge ID in storage", () => {
+    const storage = createMemoryStorage();
+    const first = loadOrCreateJudgeId(storage);
+    expect(loadOrCreateJudgeId(storage)).toBe(first);
+    expect(first).toMatch(/^[0-9a-f-]{32,36}$/);
+  });
+
   it("persists and restores drafts keyed by roomId, itemId, and judgeName", () => {
     const storage = createMemoryStorage();
     saveDraft(
@@ -179,6 +209,26 @@ describe("DraftStorage and Retry Banner Flow", () => {
     expect(loadDraft("room-1", "ITEM-1", "Alice", storage)).toBeNull();
   });
 
+  it("loads legacy name-keyed drafts using the new judge identity", () => {
+    const storage = createMemoryStorage();
+    saveDraft(
+      {
+        roomId: "room-legacy",
+        itemId: "ITEM-1",
+        judgeName: "Minh",
+        scores: { c1: 10 },
+        comment: "Legacy draft",
+        updatedAt: 100,
+      },
+      storage,
+    );
+    expect(
+      loadDraft("room-legacy", "ITEM-1", "Minh", storage, "new-id")?.comment,
+    ).toBe("Legacy draft");
+    clearDraft("room-legacy", "ITEM-1", "Minh", storage, "new-id");
+    expect(loadDraft("room-legacy", "ITEM-1", "Minh", storage)).toBeNull();
+  });
+
   it("keeps draft intact on submission failure and clears draft when Retry succeeds", async () => {
     const memoryStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", memoryStorage);
@@ -188,7 +238,6 @@ describe("DraftStorage and Retry Banner Flow", () => {
         roomId: "room-retry",
         title: "Retry Test",
         hostName: "Host",
-        passwordHash: "hash",
         createdAt: 1,
         rules: createDefaultRoomRules(),
         rubric: cloneRubricPreset("blank-custom"),
@@ -284,5 +333,42 @@ describe("DraftStorage and Retry Banner Flow", () => {
       controller.loadLocalDraft("room-retry", "ITEM-9", "JudgeX"),
     ).toBeNull();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("IndexedDBStore migration and media handling", () => {
+  it("moves legacy config credentials out of public config and reads File media one entry at a time", async () => {
+    const store = new IndexedDBStore(null);
+    const config: RoomSnapshot["config"] = {
+      roomId: "legacy-room",
+      title: "Legacy Room",
+      hostName: "Host",
+      passwordHash: "legacy-room-hash",
+      createdAt: 10,
+      rules: createDefaultRoomRules(),
+      rubric: cloneRubricPreset("blank-custom"),
+    };
+    await store.saveRoomState({
+      roomId: "legacy-room",
+      config,
+      items: [],
+      grades: [],
+      updatedAt: 10,
+    });
+    const stored = await store.loadRoomState("legacy-room");
+    expect(stored?.passwordHash).toBe("legacy-room-hash");
+    expect(stored?.config).not.toHaveProperty("passwordHash");
+
+    await store.saveMediaEntries("legacy-room", [
+      {
+        itemId: "ITEM-1",
+        fileName: "ITEM-1.pdf",
+        mimeType: "application/pdf",
+        file: new Blob(["%PDF-1.7"]),
+      },
+    ]);
+    const media = await store.loadMediaEntry("legacy-room", "ITEM-1");
+    expect(media?.bytes).toBeInstanceOf(Uint8Array);
+    expect(new TextDecoder().decode(media?.bytes)).toBe("%PDF-1.7");
   });
 });

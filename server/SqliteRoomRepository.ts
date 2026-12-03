@@ -14,7 +14,10 @@ import {
   pruneExpiredLocks,
   releaseItemLock,
 } from "../src/controller/LockManager";
-import { computeGradeTotal } from "../src/controller/ScoringEngine";
+import {
+  computeGradeTotal,
+  resolveJudgeKey,
+} from "../src/controller/ScoringEngine";
 import {
   RoomConfigSchema,
   RoomRulesSchema,
@@ -42,6 +45,7 @@ export interface CreateSqliteRoomInput {
   title: string;
   hostName: string;
   passwordHash: string;
+  hostPasswordHash: string;
   rules: RoomRules;
   rubric: Rubric;
   items: SubmissionItem[];
@@ -62,6 +66,7 @@ interface RoomRow {
   title: string;
   host_name: string;
   password_hash: string;
+  host_password_hash: string;
   created_at: number;
   rules_json: string;
   rubric_json: string;
@@ -75,6 +80,7 @@ interface GradeRow {
   grade_id: string;
   item_id: string;
   judge_name: string;
+  judge_id: string;
   scores_json: string;
   total_score: number;
   comment: string;
@@ -85,6 +91,7 @@ interface GradeRow {
 interface LockRow {
   item_id: string;
   judge_name: string;
+  judge_id: string;
   acquired_at: number;
   expires_at: number;
   last_heartbeat_at: number;
@@ -138,12 +145,13 @@ export class SqliteRoomRepository {
     this.runInTransaction(() => {
       this.db
         .prepare(
-          `INSERT INTO rooms (room_id, title, host_name, password_hash, created_at, rules_json, rubric_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO rooms (room_id, title, host_name, password_hash, host_password_hash, created_at, rules_json, rubric_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(room_id) DO UPDATE SET
              title = excluded.title,
              host_name = excluded.host_name,
              password_hash = excluded.password_hash,
+             host_password_hash = excluded.host_password_hash,
              rules_json = excluded.rules_json,
              rubric_json = excluded.rubric_json`,
         )
@@ -152,6 +160,7 @@ export class SqliteRoomRepository {
           input.title,
           input.hostName,
           input.passwordHash,
+          input.hostPasswordHash,
           now,
           rulesJson,
           rubricJson,
@@ -175,6 +184,33 @@ export class SqliteRoomRepository {
       return false;
     }
     return constantTimeEqual(row.password_hash, candidateHash);
+  }
+
+  public verifyHostPasswordHash(
+    roomId: string,
+    candidateHash: string,
+  ): boolean {
+    const row = this.db
+      .prepare(
+        "SELECT password_hash, host_password_hash FROM rooms WHERE room_id = ?",
+      )
+      .get(roomId) as
+      { password_hash: string; host_password_hash: string } | undefined;
+    if (row === undefined) {
+      return false;
+    }
+    const expectedHash = row.host_password_hash || row.password_hash;
+    return constantTimeEqual(expectedHash, candidateHash);
+  }
+
+  public verifyRoomOrHostPasswordHash(
+    roomId: string,
+    candidateHash: string,
+  ): boolean {
+    return (
+      this.verifyPasswordHash(roomId, candidateHash) ||
+      this.verifyHostPasswordHash(roomId, candidateHash)
+    );
   }
 
   public roomExists(roomId: string): boolean {
@@ -255,6 +291,7 @@ export class SqliteRoomRepository {
     roomId: string,
     itemId: string,
     judgeName: string,
+    judgeId?: string,
   ): { acquired: boolean; holder?: string; snapshot: RoomSnapshot } {
     const snapshot = this.requireSnapshot(roomId);
     const result = acquireItemLock(
@@ -263,6 +300,7 @@ export class SqliteRoomRepository {
       judgeName,
       snapshot.config.rules.lockTimeoutSeconds,
       this.nowProvider(),
+      judgeId,
     );
     this.syncLocksTable(roomId, result.locks);
     const updated = this.requireSnapshot(roomId);
@@ -277,6 +315,7 @@ export class SqliteRoomRepository {
     roomId: string,
     itemId: string,
     judgeName: string,
+    judgeId?: string,
   ): { acquired: boolean; holder?: string; snapshot: RoomSnapshot } {
     const snapshot = this.requireSnapshot(roomId);
     const result = heartbeatItemLock(
@@ -285,6 +324,7 @@ export class SqliteRoomRepository {
       judgeName,
       snapshot.config.rules.lockTimeoutSeconds,
       this.nowProvider(),
+      judgeId,
     );
     this.syncLocksTable(roomId, result.locks);
     const updated = this.requireSnapshot(roomId);
@@ -300,6 +340,7 @@ export class SqliteRoomRepository {
     itemId: string,
     judgeName: string,
     forceHost = false,
+    judgeId?: string,
   ): RoomSnapshot {
     const snapshot = this.requireSnapshot(roomId);
     const nextLocks = releaseItemLock(
@@ -307,6 +348,7 @@ export class SqliteRoomRepository {
       itemId,
       judgeName,
       forceHost,
+      judgeId,
     );
     this.syncLocksTable(roomId, nextLocks);
     return this.requireSnapshot(roomId);
@@ -318,11 +360,12 @@ export class SqliteRoomRepository {
     judgeName: string,
     scores: Record<string, number>,
     comment: string,
+    judgeId?: string,
   ): RoomSnapshot {
     const snapshot = this.requireSnapshot(roomId);
     const now = this.nowProvider();
     const trimmedJudge = judgeName.trim();
-    const judgeKey = trimmedJudge.toLowerCase();
+    const judgeKey = resolveJudgeKey({ judgeId, judgeName: trimmedJudge });
     const gradeId = `${itemId}:${judgeKey}`;
     const totalScore = computeGradeTotal(
       scores,
@@ -333,10 +376,11 @@ export class SqliteRoomRepository {
     this.runInTransaction(() => {
       this.db
         .prepare(
-          `INSERT INTO grades (grade_id, room_id, item_id, judge_key, judge_name, scores_json, total_score, comment, submitted_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO grades (grade_id, room_id, item_id, judge_key, judge_name, judge_id, scores_json, total_score, comment, submitted_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(room_id, item_id, judge_key) DO UPDATE SET
              judge_name = excluded.judge_name,
+             judge_id = excluded.judge_id,
              scores_json = excluded.scores_json,
              total_score = excluded.total_score,
              comment = excluded.comment,
@@ -348,6 +392,7 @@ export class SqliteRoomRepository {
           itemId,
           judgeKey,
           trimmedJudge,
+          judgeId ?? "",
           JSON.stringify(scores),
           totalScore,
           comment,
@@ -357,7 +402,7 @@ export class SqliteRoomRepository {
 
       this.db
         .prepare(
-          "DELETE FROM locks WHERE room_id = ? AND item_id = ? AND LOWER(TRIM(judge_name)) = ?",
+          "DELETE FROM locks WHERE room_id = ? AND item_id = ? AND CASE WHEN judge_id <> '' THEN LOWER(TRIM(judge_id)) ELSE LOWER(TRIM(judge_name)) END = ?",
         )
         .run(roomId, itemId, judgeKey);
     });
@@ -526,6 +571,7 @@ export class SqliteRoomRepository {
         title TEXT NOT NULL,
         host_name TEXT NOT NULL,
         password_hash TEXT NOT NULL,
+        host_password_hash TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL,
         rules_json TEXT NOT NULL,
         rubric_json TEXT NOT NULL
@@ -546,6 +592,7 @@ export class SqliteRoomRepository {
         item_id TEXT NOT NULL,
         judge_key TEXT NOT NULL,
         judge_name TEXT NOT NULL,
+        judge_id TEXT NOT NULL DEFAULT '',
         scores_json TEXT NOT NULL,
         total_score REAL NOT NULL,
         comment TEXT NOT NULL,
@@ -559,6 +606,7 @@ export class SqliteRoomRepository {
         room_id TEXT NOT NULL,
         item_id TEXT NOT NULL,
         judge_name TEXT NOT NULL,
+        judge_id TEXT NOT NULL DEFAULT '',
         acquired_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL,
         last_heartbeat_at INTEGER NOT NULL,
@@ -577,6 +625,28 @@ export class SqliteRoomRepository {
         FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
       );
     `);
+    this.ensureColumn(
+      "rooms",
+      "host_password_hash",
+      "TEXT NOT NULL DEFAULT ''",
+    );
+    this.ensureColumn("grades", "judge_id", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("locks", "judge_id", "TEXT NOT NULL DEFAULT ''");
+  }
+
+  private ensureColumn(
+    tableName: string,
+    columnName: string,
+    definition: string,
+  ): void {
+    const columns = this.db
+      .prepare(`PRAGMA table_info(${tableName})`)
+      .all() as { name: string }[];
+    if (!columns.some((column) => column.name === columnName)) {
+      this.db.exec(
+        `ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`,
+      );
+    }
   }
 
   private runInTransaction(action: () => void): void {
@@ -610,14 +680,15 @@ export class SqliteRoomRepository {
     this.runInTransaction(() => {
       this.db.prepare("DELETE FROM locks WHERE room_id = ?").run(roomId);
       const insert = this.db.prepare(
-        `INSERT INTO locks (room_id, item_id, judge_name, acquired_at, expires_at, last_heartbeat_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO locks (room_id, item_id, judge_name, judge_id, acquired_at, expires_at, last_heartbeat_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const lock of locks) {
         insert.run(
           roomId,
           lock.itemId,
           lock.judgeName,
+          lock.judgeId ?? "",
           lock.acquiredAt,
           lock.expiresAt,
           lock.lastHeartbeatAt,
@@ -631,7 +702,6 @@ export class SqliteRoomRepository {
       roomId: row.room_id,
       title: row.title,
       hostName: row.host_name,
-      passwordHash: row.password_hash,
       createdAt: row.created_at,
       rules: JSON.parse(row.rules_json) as unknown,
       rubric: JSON.parse(row.rubric_json) as unknown,
@@ -667,13 +737,14 @@ export class SqliteRoomRepository {
   private loadGrades(roomId: string): GradeRecord[] {
     const rows = this.db
       .prepare(
-        "SELECT grade_id, item_id, judge_name, scores_json, total_score, comment, submitted_at, updated_at FROM grades WHERE room_id = ? ORDER BY submitted_at ASC",
+        "SELECT grade_id, item_id, judge_name, judge_id, scores_json, total_score, comment, submitted_at, updated_at FROM grades WHERE room_id = ? ORDER BY submitted_at ASC",
       )
       .all(roomId) as unknown as GradeRow[];
     return rows.map((row) => ({
       id: row.grade_id,
       itemId: row.item_id,
       judgeName: row.judge_name,
+      ...(row.judge_id.length > 0 ? { judgeId: row.judge_id } : {}),
       scores: JSON.parse(row.scores_json) as Record<string, number>,
       totalScore: row.total_score,
       comment: row.comment,
@@ -689,12 +760,13 @@ export class SqliteRoomRepository {
       .run(roomId, now);
     const rows = this.db
       .prepare(
-        "SELECT item_id, judge_name, acquired_at, expires_at, last_heartbeat_at FROM locks WHERE room_id = ?",
+        "SELECT item_id, judge_name, judge_id, acquired_at, expires_at, last_heartbeat_at FROM locks WHERE room_id = ?",
       )
       .all(roomId) as unknown as LockRow[];
     const mapped: ItemLock[] = rows.map((row) => ({
       itemId: row.item_id,
       judgeName: row.judge_name,
+      ...(row.judge_id.length > 0 ? { judgeId: row.judge_id } : {}),
       acquiredAt: row.acquired_at,
       expiresAt: row.expires_at,
       lastHeartbeatAt: row.last_heartbeat_at,

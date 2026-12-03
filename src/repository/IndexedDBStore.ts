@@ -5,6 +5,7 @@ import type {
   RoomSummary,
   SubmissionItem,
 } from "../model/DomainTypes";
+import { readMediaUploadBytes } from "../util/MediaHelper";
 
 const DB_NAME = "fcode-rubric-grader-db";
 const DB_VERSION = 1;
@@ -17,6 +18,8 @@ const MEDIA_STORE = "media";
 export interface StoredHostRoom {
   roomId: string;
   config: RoomConfig;
+  passwordHash?: string;
+  hostPasswordHash?: string;
   items: SubmissionItem[];
   grades: GradeRecord[];
   updatedAt: number;
@@ -171,34 +174,30 @@ export class IndexedDBStore {
     if (entries.length === 0) {
       return;
     }
-    const records: StoredMediaRecord[] = entries.map((entry) => {
-      const buffer = new ArrayBuffer(entry.bytes.byteLength);
-      new Uint8Array(buffer).set(entry.bytes);
-      const record: StoredMediaRecord = {
-        key: buildMediaKey(roomId, entry.itemId),
-        roomId,
-        itemId: entry.itemId,
-        fileName: entry.fileName,
-        mimeType: entry.mimeType,
-        bytes: buffer,
-      };
-      this.memoryMedia.set(record.key, record);
-      return record;
-    });
-
     const db = await this.openDatabase();
-    if (db === null) {
-      return;
-    }
     try {
-      await runIdbTransaction(db, [MEDIA_STORE], "readwrite", (tx) => {
-        const store = tx.objectStore(MEDIA_STORE);
-        for (const record of records) {
-          store.put(record);
+      for (const entry of entries) {
+        const bytes = await readMediaUploadBytes(entry);
+        const buffer = new ArrayBuffer(bytes.byteLength);
+        new Uint8Array(buffer).set(bytes);
+        const record: StoredMediaRecord = {
+          key: buildMediaKey(roomId, entry.itemId),
+          roomId,
+          itemId: entry.itemId,
+          fileName: entry.fileName,
+          mimeType: entry.mimeType,
+          bytes: buffer,
+        };
+        if (db === null) {
+          this.memoryMedia.set(record.key, record);
+          continue;
         }
-      });
+        await runIdbTransaction(db, [MEDIA_STORE], "readwrite", (tx) => {
+          tx.objectStore(MEDIA_STORE).put(record);
+        });
+      }
     } finally {
-      db.close();
+      db?.close();
     }
   }
 
@@ -226,7 +225,6 @@ export class IndexedDBStore {
         key,
       );
       if (record !== null) {
-        this.memoryMedia.set(key, record);
         return toMediaUploadEntry(record);
       }
       return cached !== undefined ? toMediaUploadEntry(cached) : null;
@@ -286,7 +284,13 @@ function toMediaUploadEntry(record: StoredMediaRecord): MediaUploadEntry {
 }
 
 function cloneStoredRoom(room: StoredHostRoom): StoredHostRoom {
-  return structuredClone(room);
+  const cloned = structuredClone(room);
+  const legacyPasswordHash = cloned.config.passwordHash;
+  if (legacyPasswordHash !== undefined) {
+    cloned.passwordHash ??= legacyPasswordHash;
+    delete cloned.config.passwordHash;
+  }
+  return cloned;
 }
 
 function runIdbTransaction(

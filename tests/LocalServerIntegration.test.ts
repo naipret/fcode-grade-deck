@@ -1,16 +1,36 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalServer } from "../server/LocalServer";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
 import { cloneRubricPreset } from "../src/config/RubricPresets";
+import {
+  RoomBackupSchema,
+  RoomSnapshotSchema,
+} from "../src/model/DomainSchemas";
 import { HttpRoomTransport } from "../src/repository/HttpRoomTransport";
 import { probeLocalServerHealth } from "../src/repository/TransportFactory";
 import { hashRoomPassword } from "../src/util/CryptoHelper";
 
 const tempDirs: string[] = [];
 const activeServers: LocalServer[] = [];
+
+async function readSseUntil(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  eventName: string,
+): Promise<string> {
+  let text = "";
+  while (!text.includes(`event: ${eventName}`)) {
+    const result = await reader.read();
+    if (result.done) {
+      break;
+    }
+    text += new TextDecoder().decode(result.value);
+  }
+  return text;
+}
 
 afterEach(async () => {
   while (activeServers.length > 0) {
@@ -59,6 +79,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       title: "Localhost Integration Room",
       hostName: "HostAdmin",
       password: "server-password",
+      hostPassword: "host-server-password",
       rules,
       rubric: cloneRubricPreset("blank-custom"),
       items: [
@@ -83,6 +104,37 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       ],
     });
     expect(created.items[0]?.media?.kind).toBe("pdf");
+    expect(created.config).not.toHaveProperty("passwordHash");
+
+    const passwordHash = await hashRoomPassword(
+      "http-room-1",
+      "server-password",
+    );
+    const hostPasswordHash = await hashRoomPassword(
+      "http-room-1",
+      "host-server-password",
+    );
+    const snapshotWithLegacyHash = RoomSnapshotSchema.parse({
+      ...created,
+      config: { ...created.config, passwordHash },
+    });
+    expect(snapshotWithLegacyHash.config).not.toHaveProperty("passwordHash");
+
+    const duplicateRoomResponse = await fetch(`${baseUrl}/api/rooms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        roomId: "http-room-1",
+        title: "Duplicate Room",
+        hostName: "HostAdmin",
+        passwordHash,
+        hostPasswordHash,
+        rules,
+        rubric: cloneRubricPreset("blank-custom"),
+        items: [],
+      }),
+    });
+    expect(duplicateRoomResponse.status).toBe(409);
 
     const judgeTransport = new HttpRoomTransport({ baseUrl });
     await expect(
@@ -92,6 +144,13 @@ describe("LocalServer and HttpRoomTransport integration", () => {
         password: "bad-password",
       }),
     ).rejects.toThrow();
+    await expect(
+      judgeTransport.joinRoom({
+        roomId: "http-room-1",
+        judgeName: "HostPasswordCannotJoin",
+        password: "host-server-password",
+      }),
+    ).rejects.toThrow();
 
     await judgeTransport.joinRoom({
       roomId: "http-room-1",
@@ -99,10 +158,63 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       password: "server-password",
     });
 
-    const passwordHash = await hashRoomPassword(
-      "http-room-1",
-      "server-password",
+    const roomOnlyRulesResponse = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/rules`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Room-Password-Hash": passwordHash,
+        },
+        body: JSON.stringify({ rules }),
+      },
     );
+    expect(roomOnlyRulesResponse.status).toBe(401);
+    const hostRulesResponse = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/rules`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Host-Password-Hash": hostPasswordHash,
+        },
+        body: JSON.stringify({ rules }),
+      },
+    );
+    expect(hostRulesResponse.status).toBe(200);
+    const roomBackupResponse = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/backup`,
+      { headers: { "X-Room-Password-Hash": passwordHash } },
+    );
+    expect(roomBackupResponse.status).toBe(401);
+    const hostBackupResponse = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/backup`,
+      { headers: { "X-Host-Password-Hash": hostPasswordHash } },
+    );
+    expect(hostBackupResponse.status).toBe(200);
+    expect(await hostBackupResponse.json()).not.toHaveProperty(
+      "config.passwordHash",
+    );
+
+    const asHostWithRoomPassword = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/join`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passwordHash, asHost: true }),
+      },
+    );
+    expect(asHostWithRoomPassword.status).toBe(401);
+    const asHostWithHostPassword = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/join`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passwordHash: hostPasswordHash, asHost: true }),
+      },
+    );
+    expect(asHostWithHostPassword.status).toBe(200);
+
     const rangeResponse = await fetch(
       `${baseUrl}/api/rooms/http-room-1/items/CAND-01/media`,
       {
@@ -131,10 +243,15 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       const firstText = new TextDecoder().decode(firstChunk.value);
       expect(firstText).toContain("event: snapshot");
     }
-    sseController.abort();
+    if (sseReader === undefined) {
+      throw new Error("SSE response body reader was unavailable.");
+    }
 
     const lockA = await judgeTransport.acquireLock("CAND-01", "JudgeAlpha");
     expect(lockA.acquired).toBe(true);
+    expect(await readSseUntil(sseReader, "locks_delta")).toContain(
+      "event: locks_delta",
+    );
 
     const heartbeat = await judgeTransport.heartbeatLock(
       "CAND-01",
@@ -179,6 +296,9 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       scores: { "criterion-1": 90 },
       comment: "Primary review",
     });
+    expect(await readSseUntil(sseReader, "grade_upsert")).toContain(
+      "event: grade_upsert",
+    );
 
     await judgeTransport.submitGrade({
       itemId: "CAND-01",
@@ -199,6 +319,30 @@ describe("LocalServer and HttpRoomTransport integration", () => {
         ?.totalScore,
     ).toBe(84);
 
+    const judgeDeleteGrade = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/items/CAND-01/grades/CAND-01%3Ajudgealpha`,
+      {
+        method: "DELETE",
+        headers: { "X-Room-Password-Hash": passwordHash },
+      },
+    );
+    expect(judgeDeleteGrade.status).toBe(401);
+    const judgeForceUnlock = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/items/CAND-01/unlock`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Room-Password-Hash": passwordHash,
+        },
+        body: JSON.stringify({
+          judgeName: "JudgeBeta",
+          forceHost: true,
+        }),
+      },
+    );
+    expect(judgeForceUnlock.status).toBe(401);
+
     const afterDelete = await hostTransport.deleteGrade(
       "CAND-01",
       "CAND-01:judgealpha",
@@ -208,10 +352,38 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     const backup = await hostTransport.exportBackup();
     expect(backup.config.roomId).toBe("http-room-1");
     expect(backup.grades).toHaveLength(1);
+    expect(backup.config).not.toHaveProperty("passwordHash");
+    const backupWithLegacyHash = RoomBackupSchema.parse({
+      ...backup,
+      config: { ...backup.config, passwordHash },
+    });
+    expect(backupWithLegacyHash.config).not.toHaveProperty("passwordHash");
 
     const fetchedMedia = await judgeTransport.fetchMedia("CAND-01");
     expect(fetchedMedia.bytes.byteLength).toBe(mediaPayload.byteLength);
 
+    const oversizedJsonResponse = await fetch(`${baseUrl}/api/rooms`, {
+      method: "POST",
+      body: " ".repeat(10 * 1024 * 1024 + 1),
+    });
+    expect(oversizedJsonResponse.status).toBe(413);
+    const oversizedMediaResponse = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/items/CAND-01/media`,
+      {
+        method: "PUT",
+        headers: { "X-Host-Password-Hash": hostPasswordHash },
+        body: new Blob(["x".repeat(50 * 1024 * 1024 + 1)]),
+      },
+    );
+    expect(oversizedMediaResponse.status).toBe(413);
+
+    const judgeDeleteRoom = await fetch(`${baseUrl}/api/rooms/http-room-1`, {
+      method: "DELETE",
+      headers: { "X-Room-Password-Hash": passwordHash },
+    });
+    expect(judgeDeleteRoom.status).toBe(401);
+
+    sseController.abort();
     await hostTransport.deleteStoredRoom("http-room-1");
     const roomsAfterDelete = await judgeTransport.listStoredRooms();
     expect(roomsAfterDelete).toHaveLength(0);
@@ -219,5 +391,162 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     await hostTransport.leaveRoom();
     await judgeTransport.leaveRoom();
     await judgeBeta.leaveRoom();
+  });
+
+  it("keeps grades from same-name judges separate by judgeId", async () => {
+    const dataDir = mkdtempSync(
+      path.join(os.tmpdir(), "fcode-rubric-identity-"),
+    );
+    tempDirs.push(dataDir);
+    const server = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+    const hostTransport = new HttpRoomTransport({ baseUrl });
+    await hostTransport.createRoom({
+      roomId: "http-identity-room",
+      title: "Identity Room",
+      hostName: "Host",
+      password: "room-pass",
+      hostPassword: "host-pass",
+      rules: createDefaultRoomRules(),
+      rubric: cloneRubricPreset("blank-custom"),
+      items: [
+        {
+          id: "ITEM-1",
+          name: "Synthetic Item",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+
+    const firstJudge = new HttpRoomTransport({ baseUrl });
+    const secondJudge = new HttpRoomTransport({ baseUrl });
+    await firstJudge.joinRoom({
+      roomId: "http-identity-room",
+      judgeName: "Minh",
+      judgeId: "judge-minh-a4f2",
+      password: "room-pass",
+    });
+    await secondJudge.joinRoom({
+      roomId: "http-identity-room",
+      judgeName: "Minh",
+      judgeId: "judge-minh-b7c9",
+      password: "room-pass",
+    });
+    await firstJudge.submitGrade({
+      itemId: "ITEM-1",
+      judgeName: "Minh",
+      judgeId: "judge-minh-a4f2",
+      scores: {},
+      comment: "First review",
+    });
+    const snapshot = await secondJudge.submitGrade({
+      itemId: "ITEM-1",
+      judgeName: "Minh",
+      judgeId: "judge-minh-b7c9",
+      scores: {},
+      comment: "Second review",
+    });
+    const sameNameGrades = snapshot.grades.filter(
+      (grade) => grade.judgeName === "Minh",
+    );
+    expect(sameNameGrades).toHaveLength(2);
+    expect(new Set(sameNameGrades.map((grade) => grade.id)).size).toBe(2);
+
+    await hostTransport.leaveRoom();
+    await firstJudge.leaveRoom();
+    await secondJudge.leaveRoom();
+  });
+
+  it("migrates existing SQLite rooms, grades, and locks tables safely", async () => {
+    const dataDir = mkdtempSync(
+      path.join(os.tmpdir(), "fcode-rubric-migration-"),
+    );
+    tempDirs.push(dataDir);
+    const database = new DatabaseSync(path.join(dataDir, "rubric-grader.db"));
+    database.exec(`
+      CREATE TABLE rooms (
+        room_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        host_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        rules_json TEXT NOT NULL,
+        rubric_json TEXT NOT NULL
+      );
+      CREATE TABLE items (
+        room_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        sort_order INTEGER NOT NULL,
+        payload_json TEXT NOT NULL,
+        PRIMARY KEY (room_id, item_id)
+      );
+      CREATE TABLE grades (
+        grade_id TEXT NOT NULL,
+        room_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        judge_key TEXT NOT NULL,
+        judge_name TEXT NOT NULL,
+        scores_json TEXT NOT NULL,
+        total_score REAL NOT NULL,
+        comment TEXT NOT NULL,
+        submitted_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (room_id, item_id, judge_key)
+      );
+      CREATE TABLE locks (
+        room_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        judge_name TEXT NOT NULL,
+        acquired_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        last_heartbeat_at INTEGER NOT NULL,
+        PRIMARY KEY (room_id, item_id)
+      );
+      CREATE TABLE media_files (
+        room_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        stored_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        byte_length INTEGER NOT NULL,
+        PRIMARY KEY (room_id, item_id)
+      );
+    `);
+    const passwordHash = await hashRoomPassword("legacy-room", "legacy-pass");
+    database
+      .prepare(
+        "INSERT INTO rooms (room_id, title, host_name, password_hash, created_at, rules_json, rubric_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        "legacy-room",
+        "Legacy Room",
+        "Legacy Host",
+        passwordHash,
+        1,
+        JSON.stringify(createDefaultRoomRules()),
+        JSON.stringify(cloneRubricPreset("blank-custom")),
+      );
+    database.close();
+
+    const server = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+    const hostJoin = await fetch(`${baseUrl}/api/rooms/legacy-room/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passwordHash, asHost: true }),
+    });
+    expect(hostJoin.status).toBe(200);
+    const responseBody = (await hostJoin.json()) as {
+      snapshot: { config: Record<string, unknown> };
+    };
+    expect(responseBody.snapshot.config).not.toHaveProperty("passwordHash");
   });
 });
