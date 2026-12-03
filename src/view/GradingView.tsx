@@ -9,6 +9,7 @@ import type { RoomController } from "../controller/RoomController";
 import {
   clampCriterionScore,
   computeGradeTotal,
+  resolveJudgeKey,
 } from "../controller/ScoringEngine";
 import type {
   Criterion,
@@ -24,6 +25,7 @@ interface GradingViewProps {
   snapshot: RoomSnapshot;
   item: SubmissionItem;
   judgeName: string;
+  judgeId: string;
   onFinished: (nextItem: SubmissionItem | null) => void;
   onCancel: () => void;
 }
@@ -33,9 +35,10 @@ function buildInitialScores(
   snapshot: RoomSnapshot,
   itemId: string,
   judgeName: string,
+  judgeId: string,
 ): { scores: Record<string, number>; comment: string; restoredDraft: boolean } {
   const roomId = snapshot.config.roomId;
-  const draft = controller.loadLocalDraft(roomId, itemId, judgeName);
+  const draft = controller.loadLocalDraft(roomId, itemId, judgeName, judgeId);
   if (draft !== null) {
     return {
       scores: { ...draft.scores },
@@ -43,11 +46,9 @@ function buildInitialScores(
       restoredDraft: true,
     };
   }
-  const normalizedJudge = judgeName.trim().toLowerCase();
+  const judgeKey = resolveJudgeKey({ judgeName, judgeId });
   const existingGrade = snapshot.grades.find(
-    (grade) =>
-      grade.itemId === itemId &&
-      grade.judgeName.trim().toLowerCase() === normalizedJudge,
+    (grade) => grade.itemId === itemId && resolveJudgeKey(grade) === judgeKey,
   );
   if (existingGrade !== undefined) {
     return {
@@ -91,12 +92,13 @@ export function GradingView({
   snapshot,
   item,
   judgeName,
+  judgeId,
   onFinished,
   onCancel,
 }: GradingViewProps): ReactElement {
   const initial = useMemo(
-    () => buildInitialScores(controller, snapshot, item.id, judgeName),
-    [controller, item.id, judgeName, snapshot],
+    () => buildInitialScores(controller, snapshot, item.id, judgeName, judgeId),
+    [controller, item.id, judgeId, judgeName, snapshot],
   );
 
   const [scores, setScores] = useState<Record<string, number>>(initial.scores);
@@ -143,7 +145,7 @@ export function GradingView({
     let active = true;
 
     void controller
-      .acquireLock(item.id, judgeName)
+      .acquireLock(item.id, judgeName, judgeId)
       .then((result) => {
         if (!active) {
           return;
@@ -173,11 +175,11 @@ export function GradingView({
       snapshot.config.rules.heartbeatIntervalSeconds * 1000,
     );
     const heartbeatTimer = setInterval(() => {
-      void controller.heartbeatLock(item.id, judgeName);
+      void controller.heartbeatLock(item.id, judgeName, judgeId);
     }, intervalMs);
 
     const handleUnload = (): void => {
-      controller.releaseLockBeacon(item.id, judgeName);
+      controller.releaseLockBeacon(item.id, judgeName, judgeId);
     };
     window.addEventListener("beforeunload", handleUnload);
     window.addEventListener("pagehide", handleUnload);
@@ -192,6 +194,7 @@ export function GradingView({
     controller,
     item.id,
     judgeName,
+    judgeId,
     snapshot.config.rules.heartbeatIntervalSeconds,
   ]);
 
@@ -201,12 +204,13 @@ export function GradingView({
         roomId: snapshot.config.roomId,
         itemId: item.id,
         judgeName,
+        judgeId,
         scores: nextScores,
         comment: nextComment,
         updatedAt: Date.now(),
       });
     },
-    [controller, item.id, judgeName, snapshot.config.roomId],
+    [controller, item.id, judgeId, judgeName, snapshot.config.roomId],
   );
 
   const handleCriterionScoreChange = (
@@ -236,12 +240,17 @@ export function GradingView({
         {
           itemId: item.id,
           judgeName,
+          judgeId,
           scores,
           comment,
         },
       );
       if (advanceToNext) {
-        const nextItem = controller.pickRandomItem(updatedSnapshot, judgeName);
+        const nextItem = controller.pickRandomItem(
+          updatedSnapshot,
+          judgeName,
+          judgeId,
+        );
         onFinished(nextItem);
       } else {
         onFinished(null);
@@ -273,7 +282,7 @@ export function GradingView({
 
   const handleCancelAndRelease = async (): Promise<void> => {
     try {
-      await controller.releaseLock(item.id, judgeName, false);
+      await controller.releaseLock(item.id, judgeName, false, judgeId);
     } finally {
       onCancel();
     }

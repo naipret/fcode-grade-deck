@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
 import { cloneRubricPreset } from "../src/config/RubricPresets";
 import { IndexedDBStore } from "../src/repository/IndexedDBStore";
@@ -11,6 +11,13 @@ import {
   type P2PJsonValue,
 } from "../src/repository/P2PProtocol";
 import { P2PRoomTransport } from "../src/repository/P2PRoomTransport";
+import {
+  decodeP2PNetworkConfig,
+  encodeP2PNetworkConfig,
+  buildShareableRoomUrl,
+  parseAppHash,
+  parseP2PNetworkConfigInput,
+} from "../src/view/RouterHelper";
 
 interface BusPeerRecord {
   peerId: string;
@@ -160,6 +167,52 @@ function resolveTargetPeerIds(
 }
 
 describe("P2PRoomTransport", () => {
+  it("round-trips validated relay and ICE config through share links and pasted input", () => {
+    const config = {
+      p2pRelays: ["wss://relay.example.test"],
+      iceServers: [{ urls: "stun:stun.example.test:3478" }],
+    };
+    const encoded = encodeP2PNetworkConfig(config);
+    expect(decodeP2PNetworkConfig(encoded)).toEqual(config);
+    expect(parseAppHash(`#/room/test-room?cfg=${encoded}`)).toEqual({
+      name: "room",
+      roomId: "test-room",
+      networkConfig: config,
+    });
+    expect(
+      parseP2PNetworkConfigInput(
+        `https://grader.example/#/room/test-room?cfg=${encoded}`,
+      ),
+    ).toEqual(config);
+    expect(parseP2PNetworkConfigInput(JSON.stringify(config))).toEqual(config);
+    expect(
+      parseP2PNetworkConfigInput("https://grader.example/#/room/test-room"),
+    ).not.toBeNull();
+    expect(decodeP2PNetworkConfig("not-valid")).toBeNull();
+  });
+
+  it("keeps default share links short and encodes custom network settings", () => {
+    vi.stubGlobal("window", {
+      location: { origin: "https://grader.example", pathname: "/app" },
+    });
+    try {
+      const defaults = createDefaultRoomRules();
+      expect(buildShareableRoomUrl("room-1", defaults)).toBe(
+        "https://grader.example/app#/room/room-1",
+      );
+      expect(
+        buildShareableRoomUrl("room-1", { ...defaults, p2pRelays: [] }),
+      ).toBe("https://grader.example/app#/room/room-1");
+      const customRules = {
+        ...defaults,
+        p2pRelays: ["wss://custom-relay.example.test"],
+      };
+      expect(buildShareableRoomUrl("room-1", customRules)).toContain("?cfg=");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("authenticates via SHA-256, streams 64 KB chunked media with cache, and handles locks, late submissions, and host restore", async () => {
     const provider = new InMemoryP2PNetworkProvider();
     const hostStore = new IndexedDBStore(null);
@@ -188,6 +241,7 @@ describe("P2PRoomTransport", () => {
       title: "P2P Synthetic Room",
       hostName: "HostUser",
       password: "secret-password",
+      hostPassword: "host-secret-password",
       rules,
       rubric: cloneRubricPreset("blank-custom"),
       items: [
@@ -237,6 +291,7 @@ describe("P2PRoomTransport", () => {
     const joinedSnapshot = await judgeOne.joinRoom({
       roomId: "p2p-room-1",
       judgeName: "JudgeOne",
+      judgeId: "judge-one-id",
       password: "secret-password",
     });
     expect(joinedSnapshot.items).toHaveLength(1);
@@ -266,8 +321,54 @@ describe("P2PRoomTransport", () => {
     await judgeTwo.joinRoom({
       roomId: "p2p-room-1",
       judgeName: "JudgeTwo",
+      judgeId: "judge-two-id",
       password: "secret-password",
     });
+
+    const sameNameJudgeOne = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    const sameNameJudgeTwo = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    await sameNameJudgeOne.joinRoom({
+      roomId: "p2p-room-1",
+      judgeName: "Minh",
+      judgeId: "judge-minh-a4f2",
+      password: "secret-password",
+    });
+    await sameNameJudgeTwo.joinRoom({
+      roomId: "p2p-room-1",
+      judgeName: "Minh",
+      judgeId: "judge-minh-b7c9",
+      password: "secret-password",
+    });
+    await sameNameJudgeOne.submitGrade({
+      itemId: "SUB-1",
+      judgeName: "Minh",
+      judgeId: "judge-minh-a4f2",
+      scores: { "criterion-1": 60 },
+      comment: "First same-name review",
+    });
+    const sameNameResult = await sameNameJudgeTwo.submitGrade({
+      itemId: "SUB-1",
+      judgeName: "Minh",
+      judgeId: "judge-minh-b7c9",
+      scores: { "criterion-1": 65 },
+      comment: "Second same-name review",
+    });
+    const sameNameGrades = sameNameResult.grades.filter(
+      (grade) => grade.judgeName === "Minh",
+    );
+    expect(sameNameGrades).toHaveLength(2);
+    expect(new Set(sameNameGrades.map((grade) => grade.id)).size).toBe(2);
+    expect(
+      (await judgeOne.getSnapshot()).grades.some(
+        (grade) => grade.judgeId === "judge-minh-b7c9",
+      ),
+    ).toBe(true);
 
     const conflictLock = await judgeTwo.acquireLock("SUB-1", "JudgeTwo");
     expect(conflictLock.acquired).toBe(false);
@@ -290,7 +391,7 @@ describe("P2PRoomTransport", () => {
       scores: { "criterion-1": 75 },
       comment: "Late offline submission",
     });
-    expect(lateSubmitted.grades).toHaveLength(2);
+    expect(lateSubmitted.grades).toHaveLength(4);
 
     const upserted = await judgeOne.submitGrade({
       itemId: "SUB-1",
@@ -298,7 +399,7 @@ describe("P2PRoomTransport", () => {
       scores: { "criterion-1": 82 },
       comment: "Updated idempotent retry",
     });
-    expect(upserted.grades).toHaveLength(2);
+    expect(upserted.grades).toHaveLength(4);
     expect(
       upserted.grades.find((grade) => grade.judgeName === "JudgeOne")
         ?.totalScore,
@@ -306,24 +407,26 @@ describe("P2PRoomTransport", () => {
 
     await hostTransport.deleteGrade("SUB-1", "SUB-1:judgeone");
     const afterDelete = await hostTransport.getSnapshot();
-    expect(afterDelete.grades).toHaveLength(1);
+    expect(afterDelete.grades).toHaveLength(3);
 
     await hostTransport.leaveRoom();
     const restored = await hostTransport.restoreHostRoom(
       "p2p-room-1",
-      "secret-password",
+      "host-secret-password",
     );
     expect(restored.config.roomId).toBe("p2p-room-1");
-    expect(restored.grades).toHaveLength(1);
+    expect(restored.grades).toHaveLength(3);
 
     await judgeOne.leaveRoom();
     await judgeTwo.leaveRoom();
+    await sameNameJudgeOne.leaveRoom();
+    await sameNameJudgeTwo.leaveRoom();
     await hostTransport.leaveRoom();
 
     await hostTransport.deleteStoredRoom("p2p-room-1");
     expect(await hostTransport.listStoredRooms()).toHaveLength(0);
     await expect(
-      hostTransport.restoreHostRoom("p2p-room-1", "secret-password"),
+      hostTransport.restoreHostRoom("p2p-room-1", "host-secret-password"),
     ).rejects.toThrow();
   });
 });

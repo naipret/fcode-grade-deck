@@ -1,6 +1,12 @@
 import { z } from "zod";
 import type { IceServerConfig, RoomSnapshot } from "../model/DomainTypes";
-import { RoomSnapshotSchema } from "../model/DomainSchemas";
+import {
+  GradeRecordSchema,
+  ItemLockSchema,
+  RoomRulesSchema,
+  RoomSnapshotSchema,
+  SubmissionItemSchema,
+} from "../model/DomainSchemas";
 
 /**
  * Fixed chunk size of 64 KB used for WebRTC DataChannel media streaming.
@@ -81,41 +87,61 @@ export type P2PControlMessage =
       type: "join_req";
       requestId: string;
       judgeName: string;
+      judgeId?: string;
       nonce: string;
       proof: string;
     }
   | { type: "join_ok"; requestId: string; snapshot: RoomSnapshot }
   | { type: "auth_err"; requestId: string; message: string }
   | { type: "snapshot_sync"; snapshot: RoomSnapshot }
-  | { type: "lock_req"; requestId: string; itemId: string; judgeName: string }
+  | { type: "locks_delta"; locks: RoomSnapshot["locks"] }
+  | {
+      type: "grade_upsert";
+      grade: RoomSnapshot["grades"][number];
+      locks: RoomSnapshot["locks"];
+    }
+  | { type: "grade_delete"; gradeId: string }
+  | { type: "rules_update"; rules: RoomSnapshot["config"]["rules"] }
+  | { type: "items_update"; items: RoomSnapshot["items"] }
+  | { type: "peers_update"; connectedPeers: number }
+  | {
+      type: "lock_req";
+      requestId: string;
+      itemId: string;
+      judgeName: string;
+      judgeId?: string;
+    }
   | {
       type: "heartbeat_req";
       requestId: string;
       itemId: string;
       judgeName: string;
+      judgeId?: string;
     }
   | {
       type: "unlock_req";
       requestId: string;
       itemId: string;
       judgeName: string;
+      judgeId?: string;
     }
   | {
       type: "lock_res";
       requestId: string;
       acquired: boolean;
       holder?: string;
-      snapshot: RoomSnapshot;
+      snapshot?: RoomSnapshot;
     }
   | {
       type: "grade_req";
       requestId: string;
       itemId: string;
       judgeName: string;
+      judgeId?: string;
       scores: Record<string, number>;
       comment: string;
     }
-  | { type: "action_ok"; requestId: string; snapshot: RoomSnapshot }
+  | { type: "action_ok"; requestId: string; snapshot?: RoomSnapshot }
   | { type: "action_err"; requestId: string; message: string }
   | { type: "media_req"; requestId: string; itemId: string }
   | {
@@ -151,6 +177,7 @@ export const P2PControlMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("join_req"),
     requestId: z.string().min(1),
     judgeName: z.string().min(1),
+    judgeId: z.string().min(1).optional(),
     nonce: z.string().min(1),
     proof: z.string().min(1),
   }),
@@ -165,17 +192,35 @@ export const P2PControlMessageSchema = z.discriminatedUnion("type", [
     message: z.string(),
   }),
   z.object({ type: z.literal("snapshot_sync"), snapshot: RoomSnapshotSchema }),
+  z.object({ type: z.literal("locks_delta"), locks: z.array(ItemLockSchema) }),
+  z.object({
+    type: z.literal("grade_upsert"),
+    grade: GradeRecordSchema,
+    locks: z.array(ItemLockSchema),
+  }),
+  z.object({ type: z.literal("grade_delete"), gradeId: z.string().min(1) }),
+  z.object({ type: z.literal("rules_update"), rules: RoomRulesSchema }),
+  z.object({
+    type: z.literal("items_update"),
+    items: z.array(SubmissionItemSchema),
+  }),
+  z.object({
+    type: z.literal("peers_update"),
+    connectedPeers: z.number().int().nonnegative(),
+  }),
   z.object({
     type: z.literal("lock_req"),
     requestId: z.string().min(1),
     itemId: z.string().min(1),
     judgeName: z.string().min(1),
+    judgeId: z.string().min(1).optional(),
   }),
   z.object({
     type: z.literal("heartbeat_req"),
     requestId: z.string().min(1),
     itemId: z.string().min(1),
     judgeName: z.string().min(1),
+    judgeId: z.string().min(1).optional(),
   }),
   z.object({
     type: z.literal("unlock_req"),
@@ -188,20 +233,21 @@ export const P2PControlMessageSchema = z.discriminatedUnion("type", [
     requestId: z.string().min(1),
     acquired: z.boolean(),
     holder: z.string().optional(),
-    snapshot: RoomSnapshotSchema,
+    snapshot: RoomSnapshotSchema.optional(),
   }),
   z.object({
     type: z.literal("grade_req"),
     requestId: z.string().min(1),
     itemId: z.string().min(1),
     judgeName: z.string().min(1),
+    judgeId: z.string().min(1).optional(),
     scores: z.record(z.string(), z.number()),
     comment: z.string(),
   }),
   z.object({
     type: z.literal("action_ok"),
     requestId: z.string().min(1),
-    snapshot: RoomSnapshotSchema,
+    snapshot: RoomSnapshotSchema.optional(),
   }),
   z.object({
     type: z.literal("action_err"),

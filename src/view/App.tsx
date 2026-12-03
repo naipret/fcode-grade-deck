@@ -3,7 +3,11 @@ import type { ReactElement, SyntheticEvent } from "react";
 import { RoomController } from "../controller/RoomController";
 import type { TransportMode } from "../model/DomainTypes";
 import { createTransport } from "../repository/TransportFactory";
-import { loadJudgeName, saveJudgeName } from "../util/DraftStorage";
+import {
+  loadJudgeName,
+  loadOrCreateJudgeId,
+  saveJudgeName,
+} from "../util/DraftStorage";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import {
   ChevronLeftIcon,
@@ -38,6 +42,7 @@ export function App(): ReactElement {
   const [controller, setController] = useState<RoomController | null>(null);
   const [transportMode, setTransportMode] = useState<TransportMode>("p2p");
   const [judgeName, setJudgeName] = useState<string>(() => loadJudgeName());
+  const [judgeId] = useState<string>(() => loadOrCreateJudgeId());
   const [isHost, setIsHost] = useState<boolean>(false);
   const [hostOnline, setHostOnline] = useState<boolean>(true);
   const [roomNavTarget, setRoomNavTarget] = useState<{
@@ -383,6 +388,7 @@ export function App(): ReactElement {
             <HomePage
               controller={controller}
               judgeName={judgeName}
+              judgeId={judgeId}
               onJudgeNameChange={setJudgeName}
               onRoomJoined={(hostFlag) => {
                 setIsHost(hostFlag);
@@ -394,6 +400,7 @@ export function App(): ReactElement {
             <HostSetupWizard
               controller={controller}
               initialJudgeName={judgeName}
+              judgeId={judgeId}
               onJudgeNameChange={setJudgeName}
               onRoomReady={(hostFlag) => {
                 setIsHost(hostFlag);
@@ -406,6 +413,8 @@ export function App(): ReactElement {
               controller={controller}
               roomId={route.roomId}
               judgeName={judgeName}
+              judgeId={judgeId}
+              networkConfig={route.networkConfig}
               isHost={isHost}
               navRequest={roomNavTarget}
               onJudgeNameChange={setJudgeName}

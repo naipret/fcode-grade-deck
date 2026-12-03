@@ -8,7 +8,7 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { DashboardView } from "./DashboardView";
 import { DiffView } from "./DiffView";
 import { GradingView } from "./GradingView";
-import { navigateToHash } from "./RouterHelper";
+import { navigateToHash, type P2PNetworkConfig } from "./RouterHelper";
 
 /**
  * Navigation target requested from the application sidebar while inside a room.
@@ -25,6 +25,8 @@ interface RoomWorkspacePageProps {
   controller: RoomController;
   roomId: string;
   judgeName: string;
+  judgeId: string;
+  networkConfig?: P2PNetworkConfig;
   isHost: boolean;
   navRequest: { target: RoomNavTarget; nonce: number } | null;
   onJudgeNameChange: (name: string) => void;
@@ -43,6 +45,8 @@ export function RoomWorkspacePage({
   controller,
   roomId,
   judgeName,
+  judgeId,
+  networkConfig,
   isHost,
   navRequest,
   onJudgeNameChange,
@@ -55,7 +59,8 @@ export function RoomWorkspacePage({
     kind: "dashboard",
   });
   const [lastNavNonce, setLastNavNonce] = useState<number | null>(null);
-  const [passwordInput, setPasswordInput] = useState<string>("");
+  const [roomPasswordInput, setRoomPasswordInput] = useState<string>("");
+  const [hostPasswordInput, setHostPasswordInput] = useState<string>("");
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState<boolean>(false);
@@ -127,7 +132,14 @@ export function RoomWorkspacePage({
       const joined = await controller.joinRoom({
         roomId,
         judgeName: trimmedJudge,
-        password: passwordInput.trim(),
+        judgeId,
+        password: roomPasswordInput.trim(),
+        ...(networkConfig !== undefined
+          ? {
+              p2pRelays: networkConfig.p2pRelays,
+              iceServers: networkConfig.iceServers,
+            }
+          : {}),
       });
       onSessionStateChange(false);
       onHostOnlineChange(joined.hostOnline);
@@ -145,7 +157,7 @@ export function RoomWorkspacePage({
     try {
       const restored = await controller.restoreHostRoom(
         roomId,
-        passwordInput.trim(),
+        hostPasswordInput.trim(),
       );
       const resolvedName =
         judgeName.trim().length > 0
@@ -201,7 +213,7 @@ export function RoomWorkspacePage({
           <div className="form-control">
             <label htmlFor="direct-room-password" className="label py-1">
               <span className="label-text text-xs font-medium opacity-75">
-                Password
+                Room Password
               </span>
             </label>
             <input
@@ -210,9 +222,26 @@ export function RoomWorkspacePage({
               autoComplete="current-password"
               className="input input-bordered w-full"
               required
-              value={passwordInput}
+              value={roomPasswordInput}
               onChange={(event) => {
-                setPasswordInput(event.target.value);
+                setRoomPasswordInput(event.target.value);
+              }}
+            />
+          </div>
+          <div className="form-control">
+            <label htmlFor="direct-host-password" className="label py-1">
+              <span className="label-text text-xs font-medium opacity-75">
+                Host Password
+              </span>
+            </label>
+            <input
+              id="direct-host-password"
+              type="password"
+              autoComplete="current-password"
+              className="input input-bordered w-full"
+              value={hostPasswordInput}
+              onChange={(event) => {
+                setHostPasswordInput(event.target.value);
               }}
             />
           </div>
@@ -248,6 +277,7 @@ export function RoomWorkspacePage({
         snapshot={snapshot}
         item={subView.item}
         judgeName={judgeName || snapshot.config.hostName}
+        judgeId={judgeId}
         onFinished={(nextItem) => {
           if (nextItem !== null) {
             setSubView({ kind: "grading", item: nextItem });
@@ -270,6 +300,7 @@ export function RoomWorkspacePage({
         snapshot={snapshot}
         selectedItem={subView.item}
         judgeName={judgeName || snapshot.config.hostName}
+        judgeId={judgeId}
         isHost={isHost}
         onSelectItem={(item) => {
           setSubView({ kind: "item_diff", item });
@@ -291,6 +322,7 @@ export function RoomWorkspacePage({
         snapshot={snapshot}
         selectedItem={null}
         judgeName={judgeName || snapshot.config.hostName}
+        judgeId={judgeId}
         isHost={isHost}
         onSelectItem={(item) => {
           setSubView({ kind: "item_diff", item });
@@ -311,6 +343,7 @@ export function RoomWorkspacePage({
         controller={controller}
         snapshot={snapshot}
         judgeName={judgeName || snapshot.config.hostName}
+        judgeId={judgeId}
         isHost={isHost}
         onStartGradingItem={(item) => {
           setSubView({ kind: "grading", item });
