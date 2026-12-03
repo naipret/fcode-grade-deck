@@ -1,0 +1,323 @@
+import { describe, expect, it } from "vitest";
+import { createDefaultRoomRules } from "../src/config/DefaultRules";
+import { cloneRubricPreset } from "../src/config/RubricPresets";
+import { IndexedDBStore } from "../src/repository/IndexedDBStore";
+import {
+  P2P_MEDIA_CHUNK_BYTES,
+  type IP2PNetworkProvider,
+  type IP2PRoomConnection,
+  type P2PDataPayload,
+  type P2PJoinOptions,
+  type P2PJsonValue,
+} from "../src/repository/P2PProtocol";
+import { P2PRoomTransport } from "../src/repository/P2PRoomTransport";
+
+interface BusPeerRecord {
+  peerId: string;
+  receivers: Map<
+    string,
+    (data: P2PDataPayload, senderId: string, metadata?: P2PJsonValue) => void
+  >;
+  joinHandlers: ((peerId: string) => void)[];
+  leaveHandlers: ((peerId: string) => void)[];
+}
+
+class InMemoryP2PNetworkProvider implements IP2PNetworkProvider {
+  private readonly rooms = new Map<string, Map<string, BusPeerRecord>>();
+  private peerCounter = 0;
+
+  public connect(options: P2PJoinOptions): IP2PRoomConnection {
+    this.peerCounter += 1;
+    const selfId = `peer-${String(this.peerCounter)}`;
+    const roomKey = `${options.roomId}:${options.password}`;
+    let roomPeers = this.rooms.get(roomKey);
+    if (roomPeers === undefined) {
+      roomPeers = new Map<string, BusPeerRecord>();
+      this.rooms.set(roomKey, roomPeers);
+    }
+
+    const record: BusPeerRecord = {
+      peerId: selfId,
+      receivers: new Map(),
+      joinHandlers: [],
+      leaveHandlers: [],
+    };
+    roomPeers.set(selfId, record);
+
+    const existingPeerIds = Array.from(roomPeers.keys()).filter(
+      (id) => id !== selfId,
+    );
+
+    queueMicrotask(() => {
+      for (const otherId of existingPeerIds) {
+        const other = roomPeers.get(otherId);
+        if (other !== undefined) {
+          for (const handler of other.joinHandlers) {
+            handler(selfId);
+          }
+          for (const handler of record.joinHandlers) {
+            handler(otherId);
+          }
+        }
+      }
+    });
+
+    const activePeers = roomPeers;
+    return {
+      makeAction<T extends P2PDataPayload>(
+        namespace: string,
+      ): [
+        (
+          data: T,
+          targetPeers?: string | string[] | null,
+          metadata?: P2PJsonValue,
+        ) => Promise<unknown[]>,
+        (
+          receiver: (data: T, peerId: string, metadata?: P2PJsonValue) => void,
+        ) => void,
+      ] {
+        const send = (
+          data: T,
+          targetPeers?: string | string[] | null,
+          metadata?: P2PJsonValue,
+        ): Promise<unknown[]> => {
+          const targets = resolveTargetPeerIds(
+            activePeers,
+            selfId,
+            targetPeers,
+          );
+          queueMicrotask(() => {
+            for (const targetId of targets) {
+              const target = activePeers.get(targetId);
+              const receiver = target?.receivers.get(namespace);
+              if (receiver !== undefined) {
+                const payloadCopy =
+                  data instanceof Uint8Array
+                    ? data.slice()
+                    : (structuredClone(data) as P2PDataPayload);
+                receiver(payloadCopy, selfId, metadata);
+              }
+            }
+          });
+          return Promise.resolve([]);
+        };
+
+        const listen = (
+          receiver: (data: T, peerId: string, metadata?: P2PJsonValue) => void,
+        ): void => {
+          record.receivers.set(
+            namespace,
+            receiver as (
+              data: P2PDataPayload,
+              senderId: string,
+              metadata?: P2PJsonValue,
+            ) => void,
+          );
+        };
+
+        return [send, listen];
+      },
+      onPeerJoin(listener): void {
+        record.joinHandlers.push(listener);
+      },
+      onPeerLeave(listener): void {
+        record.leaveHandlers.push(listener);
+      },
+      getPeers(): Record<string, unknown> {
+        const result: Record<string, unknown> = {};
+        for (const id of activePeers.keys()) {
+          if (id !== selfId) {
+            result[id] = {};
+          }
+        }
+        return result;
+      },
+      leave(): Promise<void> {
+        activePeers.delete(selfId);
+        for (const other of activePeers.values()) {
+          for (const handler of other.leaveHandlers) {
+            handler(selfId);
+          }
+        }
+        return Promise.resolve();
+      },
+    };
+  }
+}
+
+function resolveTargetPeerIds(
+  peers: Map<string, BusPeerRecord>,
+  selfId: string,
+  targetPeers?: string | string[] | null,
+): string[] {
+  if (typeof targetPeers === "string") {
+    return [targetPeers];
+  }
+  if (Array.isArray(targetPeers)) {
+    return targetPeers;
+  }
+  return Array.from(peers.keys()).filter((id) => id !== selfId);
+}
+
+describe("P2PRoomTransport", () => {
+  it("authenticates via SHA-256, streams 64 KB chunked media with cache, and handles locks, late submissions, and host restore", async () => {
+    const provider = new InMemoryP2PNetworkProvider();
+    const hostStore = new IndexedDBStore(null);
+    let currentTime = 10000;
+
+    const hostTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: hostStore,
+      nowProvider: (): number => currentTime,
+    });
+
+    const largeBytes = new Uint8Array(P2P_MEDIA_CHUNK_BYTES * 3 + 512);
+    largeBytes.set(new TextEncoder().encode("%PDF-1.7\n"));
+    for (let index = 16; index < largeBytes.length; index += 1) {
+      largeBytes[index] = index % 251;
+    }
+
+    const rules = {
+      ...createDefaultRoomRules(),
+      judgesPerItem: 1,
+      lockTimeoutSeconds: 30,
+    };
+
+    await hostTransport.createRoom({
+      roomId: "p2p-room-1",
+      title: "P2P Synthetic Room",
+      hostName: "HostUser",
+      password: "secret-password",
+      rules,
+      rubric: cloneRubricPreset("blank-custom"),
+      items: [
+        {
+          id: "SUB-1",
+          name: "Synthetic Candidate",
+          email: "sub1@example.test",
+          tag: "Group 1",
+          externalUrl: "",
+          fileReference: "SUB-1.pdf",
+          metadata: {},
+          media: {
+            fileName: "SUB-1.pdf",
+            mimeType: "application/pdf",
+            byteLength: largeBytes.byteLength,
+            kind: "pdf",
+          },
+        },
+      ],
+      mediaEntries: [
+        {
+          itemId: "SUB-1",
+          fileName: "SUB-1.pdf",
+          mimeType: "application/pdf",
+          bytes: largeBytes,
+        },
+      ],
+    });
+
+    const wrongPassPeer = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+      requestTimeoutMs: 500,
+    });
+    await expect(
+      wrongPassPeer.joinRoom({
+        roomId: "p2p-room-1",
+        judgeName: "Intruder",
+        password: "wrong-password",
+      }),
+    ).rejects.toThrow();
+
+    const judgeOne = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    const joinedSnapshot = await judgeOne.joinRoom({
+      roomId: "p2p-room-1",
+      judgeName: "JudgeOne",
+      password: "secret-password",
+    });
+    expect(joinedSnapshot.items).toHaveLength(1);
+
+    const progressUpdates: number[] = [];
+    const mediaResult = await judgeOne.fetchMedia("SUB-1", (received) => {
+      progressUpdates.push(received);
+    });
+    expect(mediaResult.bytes.byteLength).toBe(largeBytes.byteLength);
+    expect(progressUpdates.length).toBeGreaterThanOrEqual(4);
+    expect(progressUpdates.at(-1)).toBe(largeBytes.byteLength);
+
+    const cachedUpdates: number[] = [];
+    const cachedResult = await judgeOne.fetchMedia("SUB-1", (received) => {
+      cachedUpdates.push(received);
+    });
+    expect(cachedResult.bytes.byteLength).toBe(largeBytes.byteLength);
+    expect(cachedUpdates).toEqual([largeBytes.byteLength]);
+
+    const lockOne = await judgeOne.acquireLock("SUB-1", "JudgeOne");
+    expect(lockOne.acquired).toBe(true);
+
+    const judgeTwo = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    await judgeTwo.joinRoom({
+      roomId: "p2p-room-1",
+      judgeName: "JudgeTwo",
+      password: "secret-password",
+    });
+
+    const conflictLock = await judgeTwo.acquireLock("SUB-1", "JudgeTwo");
+    expect(conflictLock.acquired).toBe(false);
+    expect(conflictLock.holder).toBe("JudgeOne");
+
+    currentTime += 35000;
+    const takeoverLock = await judgeTwo.acquireLock("SUB-1", "JudgeTwo");
+    expect(takeoverLock.acquired).toBe(true);
+
+    await judgeTwo.submitGrade({
+      itemId: "SUB-1",
+      judgeName: "JudgeTwo",
+      scores: { "criterion-1": 80 },
+      comment: "Completed within timeout",
+    });
+
+    const lateSubmitted = await judgeOne.submitGrade({
+      itemId: "SUB-1",
+      judgeName: "JudgeOne",
+      scores: { "criterion-1": 75 },
+      comment: "Late offline submission",
+    });
+    expect(lateSubmitted.grades).toHaveLength(2);
+
+    const upserted = await judgeOne.submitGrade({
+      itemId: "SUB-1",
+      judgeName: "JudgeOne",
+      scores: { "criterion-1": 82 },
+      comment: "Updated idempotent retry",
+    });
+    expect(upserted.grades).toHaveLength(2);
+    expect(
+      upserted.grades.find((grade) => grade.judgeName === "JudgeOne")
+        ?.totalScore,
+    ).toBe(82);
+
+    await hostTransport.deleteGrade("SUB-1", "SUB-1:judgeone");
+    const afterDelete = await hostTransport.getSnapshot();
+    expect(afterDelete.grades).toHaveLength(1);
+
+    await hostTransport.leaveRoom();
+    const restored = await hostTransport.restoreHostRoom(
+      "p2p-room-1",
+      "secret-password",
+    );
+    expect(restored.config.roomId).toBe("p2p-room-1");
+    expect(restored.grades).toHaveLength(1);
+
+    await judgeOne.leaveRoom();
+    await judgeTwo.leaveRoom();
+    await hostTransport.leaveRoom();
+  });
+});

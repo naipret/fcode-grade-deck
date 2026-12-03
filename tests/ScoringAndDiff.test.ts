@@ -1,0 +1,200 @@
+import { describe, expect, it } from "vitest";
+import {
+  computeGlobalDiff,
+  computeItemDiff,
+} from "../src/controller/DiffEngine";
+import {
+  aggregateScores,
+  clampCriterionScore,
+  computeGradeTotal,
+  filterVisibleGrades,
+  isPassScore,
+} from "../src/controller/ScoringEngine";
+import { createDefaultRoomRules } from "../src/config/DefaultRules";
+import type {
+  GradeRecord,
+  Rubric,
+  SubmissionItem,
+} from "../src/model/DomainTypes";
+
+const SYNTHETIC_RUBRIC: Rubric = {
+  id: "test-rubric",
+  name: "Test Rubric",
+  description: "Synthetic rubric for scoring and diff tests.",
+  criteria: [
+    {
+      id: "c1",
+      category: "Core",
+      name: "Structure",
+      description: "Layout quality",
+      notes: "",
+      maxScore: 60,
+      minScore: 0,
+      quickScores: [0, 30, 60],
+    },
+    {
+      id: "c2",
+      category: "Core",
+      name: "Clarity",
+      description: "Content clarity",
+      notes: "",
+      maxScore: 40,
+      minScore: 0,
+      quickScores: [0, 20, 40],
+    },
+    {
+      id: "c3",
+      category: "Penalties",
+      name: "Policy Penalty",
+      description: "Open-ended deduction",
+      notes: "Negative adjustment when policy violated",
+      maxScore: 0,
+      minScore: null,
+      quickScores: [-30, -20, 0],
+    },
+  ],
+};
+
+function makeSyntheticItem(id: string, name: string): SubmissionItem {
+  return {
+    id,
+    name,
+    email: `${id.toLowerCase()}@example.test`,
+    tag: "Track A",
+    externalUrl: "",
+    fileReference: `${id}.pdf`,
+    metadata: {},
+    media: null,
+  };
+}
+
+function makeGrade(
+  itemId: string,
+  judgeName: string,
+  c1: number,
+  c2: number,
+  c3: number,
+  allowNegative = true,
+): GradeRecord {
+  const scores = { c1, c2, c3 };
+  return {
+    id: `${itemId}:${judgeName.toLowerCase()}`,
+    itemId,
+    judgeName,
+    scores,
+    totalScore: computeGradeTotal(scores, SYNTHETIC_RUBRIC, allowNegative),
+    comment: "",
+    submittedAt: 1000,
+    updatedAt: 1000,
+  };
+}
+
+describe("ScoringEngine", () => {
+  it("supports open-ended negative minScore and negative totals when enabled", () => {
+    const openPenalty = SYNTHETIC_RUBRIC.criteria[2];
+    expect(openPenalty).toBeDefined();
+    if (openPenalty === undefined) {
+      return;
+    }
+
+    expect(clampCriterionScore(-45, openPenalty)).toBe(-45);
+    expect(clampCriterionScore(10, openPenalty)).toBe(0);
+
+    const negativeTotal = computeGradeTotal(
+      { c1: 10, c2: 5, c3: -45 },
+      SYNTHETIC_RUBRIC,
+      true,
+    );
+    expect(negativeTotal).toBe(-30);
+
+    const flooredTotal = computeGradeTotal(
+      { c1: 10, c2: 5, c3: -45 },
+      SYNTHETIC_RUBRIC,
+      false,
+    );
+    expect(flooredTotal).toBe(0);
+  });
+
+  it("computes average, trimmed_mean, and sum aggregations accurately", () => {
+    expect(aggregateScores([40, 80, 90, 100], "average")).toBe(77.5);
+    expect(aggregateScores([40, 80, 90, 100], "trimmed_mean")).toBe(85);
+    expect(aggregateScores([40, 80], "trimmed_mean")).toBe(60);
+    expect(aggregateScores([40, 80, 90], "sum")).toBe(210);
+    expect(aggregateScores([], "average")).toBeNull();
+  });
+
+  it("enforces blind visibility until target review count is reached", () => {
+    const rules = {
+      ...createDefaultRoomRules(),
+      judgesPerItem: 2,
+      visibility: "blind" as const,
+    };
+    const singleGrade = [makeGrade("ITEM-1", "Alice", 50, 30, 0)];
+
+    expect(filterVisibleGrades(singleGrade, rules, "Bob", false)).toHaveLength(
+      0,
+    );
+    expect(
+      filterVisibleGrades(singleGrade, rules, "Alice", false),
+    ).toHaveLength(1);
+    expect(filterVisibleGrades(singleGrade, rules, "Host", true)).toHaveLength(
+      1,
+    );
+
+    const twoGrades = [
+      makeGrade("ITEM-1", "Alice", 50, 30, 0),
+      makeGrade("ITEM-1", "Bob", 40, 25, 0),
+    ];
+    expect(
+      filterVisibleGrades(twoGrades, rules, "Charlie", false),
+    ).toHaveLength(2);
+  });
+
+  it("evaluates pass cutoff correctly", () => {
+    expect(isPassScore(50, 50)).toBe(true);
+    expect(isPassScore(49.5, 50)).toBe(false);
+    expect(isPassScore(null, 50)).toBeNull();
+  });
+});
+
+describe("DiffEngine", () => {
+  it("flags criterion and total diff warnings and sorts Global Diff descending", () => {
+    const rules = {
+      ...createDefaultRoomRules(),
+      totalDiffThreshold: 15,
+      criterionDiffThreshold: 5,
+    };
+    const itemA = makeSyntheticItem("ITEM-A", "Project Alpha");
+    const itemB = makeSyntheticItem("ITEM-B", "Project Beta");
+    const itemC = makeSyntheticItem("ITEM-C", "Project Gamma");
+
+    const grades: GradeRecord[] = [
+      makeGrade("ITEM-A", "Judge1", 50, 30, 0),
+      makeGrade("ITEM-A", "Judge2", 48, 28, 0),
+      makeGrade("ITEM-B", "Judge1", 55, 35, 0),
+      makeGrade("ITEM-B", "Judge2", 30, 20, 0),
+      makeGrade("ITEM-C", "Judge1", 40, 20, 0),
+    ];
+
+    const diffB = computeItemDiff(
+      itemB,
+      grades.filter((grade) => grade.itemId === "ITEM-B"),
+      SYNTHETIC_RUBRIC,
+      rules,
+    );
+    expect(diffB.totalDiff).toBe(40);
+    expect(diffB.maxCriterionDiff).toBe(25);
+    expect(diffB.hasTotalDiffWarning).toBe(true);
+    expect(diffB.hasCriterionDiffWarning).toBe(true);
+
+    const global = computeGlobalDiff(
+      [itemA, itemB, itemC],
+      grades,
+      SYNTHETIC_RUBRIC,
+      rules,
+    );
+    expect(global).toHaveLength(2);
+    expect(global[0]?.item.id).toBe("ITEM-B");
+    expect(global[1]?.item.id).toBe("ITEM-A");
+  });
+});
