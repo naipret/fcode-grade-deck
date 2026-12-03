@@ -1,14 +1,10 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ReactElement, SyntheticEvent } from "react";
 import {
   createDefaultRoomRules,
   parseRoomRulesJson,
   serializeRoomRules,
 } from "../config/DefaultRules";
-import {
-  BUILT_IN_RUBRIC_PRESETS,
-  cloneRubricPreset,
-} from "../config/RubricPresets";
 import type { RoomController } from "../controller/RoomController";
 import { RoomBackupSchema } from "../model/DomainSchemas";
 import type {
@@ -28,11 +24,11 @@ import { toErrorMessage } from "../util/GuardHelper";
 import { detectMediaKind, resolveMimeType } from "../util/MediaHelper";
 import {
   buildItemsFromRows,
+  escapeCsvCell,
   inferColumnMapping,
   parseRubricCsv,
   parseRubricJson,
   parseTabularBytes,
-  serializeRubricCsv,
   serializeRubricJson,
 } from "../util/TabularParser";
 import { navigateToHash } from "./RouterHelper";
@@ -44,11 +40,81 @@ interface HostSetupWizardProps {
   onRoomReady: (isHost: boolean) => void;
 }
 
+type WizardStep = 1 | 2 | 3;
+
+interface EditableSubmissionRow {
+  item: SubmissionItem;
+  attachedFile: File | null;
+}
+
+function createInitialRubric(): Rubric {
+  return {
+    id: `rubric-${String(Date.now())}`,
+    name: "Evaluation Rubric",
+    description: "",
+    criteria: [
+      {
+        id: `criterion-${String(Date.now())}`,
+        category: "General",
+        name: "Criterion 1",
+        description: "",
+        notes: "",
+        maxScore: 10,
+        minScore: 0,
+        quickScores: [0, 10],
+      },
+    ],
+  };
+}
+
+function serializeSubmissionsCsv(
+  rows: readonly EditableSubmissionRow[],
+): string {
+  const header = [
+    "ID",
+    "Name",
+    "Email",
+    "Tag",
+    "External URL",
+    "File Reference",
+  ].join(",");
+  const lines = rows.map(({ item, attachedFile }) =>
+    [
+      escapeCsvCell(item.id),
+      escapeCsvCell(item.name),
+      escapeCsvCell(item.email),
+      escapeCsvCell(item.tag),
+      escapeCsvCell(item.externalUrl),
+      escapeCsvCell(attachedFile?.name ?? item.fileReference),
+    ].join(","),
+  );
+  return [header, ...lines].join("\n");
+}
+
+function deriveNameFromFilename(fileName: string): {
+  id: string;
+  name: string;
+} {
+  const stem = fileName.replace(/\.[^/.]+$/, "").trim();
+  const idMatch = /^([A-Za-z0-9-]+)[_\s]+(.+)$/.exec(stem);
+  if (idMatch?.[1] !== undefined && idMatch[2] !== undefined) {
+    return {
+      id: idMatch[1].trim(),
+      name: idMatch[2].replaceAll(/[_-]+/g, " ").trim(),
+    };
+  }
+  return {
+    id:
+      stem.replaceAll(/\s+/g, "-").slice(0, 24) || `ITEM-${String(Date.now())}`,
+    name: stem.replaceAll(/[_-]+/g, " ").trim() || fileName,
+  };
+}
+
 /**
- * Renders the Host Setup Wizard supporting presets, inline rubric editing, dataset mapping, file matching, and advanced rules.
+ * Renders the 3-step Host Setup Wizard for Rubric, Submissions, and Rules.
  *
- * @param props controller, initial host name, and session callbacks
- * @returns host setup wizard page
+ * @param props controller, initial judge name, and session callbacks
+ * @returns host setup wizard component
  */
 export function HostSetupWizard({
   controller,
@@ -56,23 +122,25 @@ export function HostSetupWizard({
   onJudgeNameChange,
   onRoomReady,
 }: HostSetupWizardProps): ReactElement {
+  const [step, setStep] = useState<WizardStep>(1);
   const [roomId, setRoomId] = useState<string>(() => generateRoomId());
-  const [title, setTitle] = useState<string>("Collaborative Rubric Review");
+  const [title, setTitle] = useState<string>("Grading Session");
   const [hostName, setHostName] = useState<string>(initialJudgeName || "Host");
   const [password, setPassword] = useState<string>("");
 
-  const [rubric, setRubric] = useState<Rubric>(() =>
-    cloneRubricPreset("hackathon-project"),
+  const [rubric, setRubric] = useState<Rubric>(() => createInitialRubric());
+  const [submissionRows, setSubmissionRows] = useState<EditableSubmissionRow[]>(
+    [],
   );
   const [rules, setRules] = useState<RoomRules>(() => createDefaultRoomRules());
-  const [showAdvancedRules, setShowAdvancedRules] = useState<boolean>(false);
+  const [relaysText, setRelaysText] = useState<string>("");
   const [iceServersJson, setIceServersJson] = useState<string>(() =>
     JSON.stringify(createDefaultRoomRules().iceServers, null, 2),
   );
 
-  const [headers, setHeaders] = useState<string[]>([]);
-  const [rows, setRows] = useState<Record<string, string>[]>([]);
-  const [mapping, setMapping] = useState<ColumnMapping>({
+  const [pendingHeaders, setPendingHeaders] = useState<string[]>([]);
+  const [pendingRows, setPendingRows] = useState<Record<string, string>[]>([]);
+  const [pendingMapping, setPendingMapping] = useState<ColumnMapping>({
     id: "",
     name: "",
     email: "",
@@ -80,27 +148,24 @@ export function HostSetupWizard({
     externalUrl: "",
     fileReference: "",
   });
-  const [manualItems, setManualItems] = useState<SubmissionItem[]>([]);
-  const [mediaFiles, setMediaFiles] = useState<File[]>([]);
+
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  const items = useMemo<SubmissionItem[]>(() => {
-    if (rows.length > 0) {
-      return buildItemsFromRows(rows, mapping);
-    }
-    return manualItems;
-  }, [manualItems, mapping, rows]);
+  const rubricInputRef = useRef<HTMLInputElement | null>(null);
+  const datasetInputRef = useRef<HTMLInputElement | null>(null);
+  const filesInputRef = useRef<HTMLInputElement | null>(null);
+  const rulesInputRef = useRef<HTMLInputElement | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const mappingDialogRef = useRef<HTMLDialogElement | null>(null);
+  const replaceFileTargetRef = useRef<number | null>(null);
+  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const matchPreview = useMemo(
-    () => matchFilesToItems(items, mediaFiles),
-    [items, mediaFiles],
+  const attachedCount = useMemo(
+    () => submissionRows.filter((row) => row.attachedFile !== null).length,
+    [submissionRows],
   );
-
-  const handlePresetSelect = (presetId: string): void => {
-    setRubric(cloneRubricPreset(presetId));
-  };
 
   const handleCriterionUpdate = (
     index: number,
@@ -114,38 +179,20 @@ export function HostSetupWizard({
     }));
   };
 
-  const handleMoveCriterion = (index: number, delta: number): void => {
-    const target = index + delta;
-    if (target < 0 || target >= rubric.criteria.length) {
-      return;
-    }
-    setRubric((prev) => {
-      const copy = [...prev.criteria];
-      const current = copy[index];
-      const swap = copy[target];
-      if (current === undefined || swap === undefined) {
-        return prev;
-      }
-      copy[index] = swap;
-      copy[target] = current;
-      return { ...prev, criteria: copy };
-    });
-  };
-
   const handleAddCriterion = (): void => {
     setRubric((prev) => ({
       ...prev,
       criteria: [
         ...prev.criteria,
         {
-          id: `criterion-${String(Date.now())}`,
+          id: `criterion-${String(Date.now())}-${String(prev.criteria.length + 1)}`,
           category: "General",
-          name: "New Criterion",
+          name: `Criterion ${String(prev.criteria.length + 1)}`,
           description: "",
           notes: "",
           maxScore: 10,
           minScore: 0,
-          quickScores: [0, 5, 10],
+          quickScores: [0, 10],
         },
       ],
     }));
@@ -162,6 +209,7 @@ export function HostSetupWizard({
     event: ChangeEvent<HTMLInputElement>,
   ): Promise<void> => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (file === undefined) {
       return;
     }
@@ -173,7 +221,7 @@ export function HostSetupWizard({
         : parseRubricCsv(text, file.name.replace(/\.csv$/i, ""));
       setRubric(imported);
       setStatusMessage(
-        `Loaded rubric "${imported.name}" with ${String(imported.criteria.length)} criteria.`,
+        `Loaded ${String(imported.criteria.length)} criteria from ${file.name}.`,
       );
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
@@ -184,6 +232,7 @@ export function HostSetupWizard({
     event: ChangeEvent<HTMLInputElement>,
   ): Promise<void> => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (file === undefined) {
       return;
     }
@@ -191,46 +240,144 @@ export function HostSetupWizard({
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const parsed = await parseTabularBytes(bytes, file.name);
-      setHeaders(parsed.headers);
-      setRows(parsed.rows);
-      setMapping(inferColumnMapping(parsed.headers));
-      setStatusMessage(
-        `Imported ${String(parsed.rows.length)} submission rows from ${file.name}.`,
-      );
+      setPendingHeaders(parsed.headers);
+      setPendingRows(parsed.rows);
+      setPendingMapping(inferColumnMapping(parsed.headers));
+      mappingDialogRef.current?.showModal();
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
     }
   };
 
-  const handleMediaSelection = (event: ChangeEvent<HTMLInputElement>): void => {
-    const files = event.target.files;
-    if (files === null) {
-      return;
+  const handleApplyColumnMapping = (
+    event: SyntheticEvent<HTMLFormElement>,
+  ): void => {
+    event.preventDefault();
+    const parsedItems = buildItemsFromRows(pendingRows, pendingMapping);
+    const existingFiles = submissionRows
+      .map((row) => row.attachedFile)
+      .filter((file): file is File => file !== null);
+    const matched = matchFilesToItems(parsedItems, existingFiles);
+    const fileByItemId = new Map<string, File>();
+    for (const pair of matched.matched) {
+      fileByItemId.set(pair.itemId, pair.file);
     }
-    setMediaFiles(Array.from(files));
+    setSubmissionRows(
+      parsedItems.map((item) => ({
+        item,
+        attachedFile: fileByItemId.get(item.id) ?? null,
+      })),
+    );
+    mappingDialogRef.current?.close();
+    setStatusMessage(`Imported ${String(parsedItems.length)} submissions.`);
   };
 
-  const handleAddSampleItem = (): void => {
-    const nextIndex = manualItems.length + 1;
-    setManualItems((prev) => [
+  const handleBatchFilesSelected = (
+    event: ChangeEvent<HTMLInputElement>,
+  ): void => {
+    const fileList = event.target.files;
+    if (fileList === null || fileList.length === 0) {
+      return;
+    }
+    const incomingFiles = Array.from(fileList);
+    event.target.value = "";
+
+    const currentItems = submissionRows.map((row) => row.item);
+    const matchResult = matchFilesToItems(currentItems, incomingFiles);
+    const matchedMap = new Map<string, File>();
+    for (const pair of matchResult.matched) {
+      matchedMap.set(pair.itemId, pair.file);
+    }
+
+    const updatedExisting = submissionRows.map((row) => ({
+      item: row.item,
+      attachedFile: matchedMap.get(row.item.id) ?? row.attachedFile,
+    }));
+
+    const appendedRows: EditableSubmissionRow[] =
+      matchResult.unmatchedFiles.map((file) => {
+        const derived = deriveNameFromFilename(file.name);
+        return {
+          item: {
+            id: derived.id,
+            name: derived.name,
+            email: "",
+            tag: "",
+            externalUrl: "",
+            fileReference: file.name,
+            metadata: {},
+            media: null,
+          },
+          attachedFile: file,
+        };
+      });
+
+    setSubmissionRows([...updatedExisting, ...appendedRows]);
+    setStatusMessage(
+      `Attached ${String(incomingFiles.length)} files (${String(matchResult.matched.length)} matched, ${String(appendedRows.length)} added).`,
+    );
+  };
+
+  const handleReplaceRowFile = (event: ChangeEvent<HTMLInputElement>): void => {
+    const file = event.target.files?.[0];
+    const targetIndex = replaceFileTargetRef.current;
+    event.target.value = "";
+    replaceFileTargetRef.current = null;
+    if (file === undefined || targetIndex === null) {
+      return;
+    }
+    setSubmissionRows((prev) =>
+      prev.map((row, idx) =>
+        idx === targetIndex
+          ? {
+              item: { ...row.item, fileReference: file.name },
+              attachedFile: file,
+            }
+          : row,
+      ),
+    );
+  };
+
+  const handleAddSubmissionRow = (): void => {
+    const nextNum = submissionRows.length + 1;
+    setSubmissionRows((prev) => [
       ...prev,
       {
-        id: `ITEM-${String(nextIndex)}`,
-        name: `Submission ${String(nextIndex)}`,
-        email: "",
-        tag: "",
-        externalUrl: "",
-        fileReference: "",
-        metadata: {},
-        media: null,
+        item: {
+          id: `ITEM-${String(nextNum)}`,
+          name: `Submission ${String(nextNum)}`,
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+        attachedFile: null,
       },
     ]);
+  };
+
+  const handleUpdateSubmissionField = (
+    index: number,
+    patch: Partial<SubmissionItem>,
+  ): void => {
+    setSubmissionRows((prev) =>
+      prev.map((row, idx) =>
+        idx === index ? { ...row, item: { ...row.item, ...patch } } : row,
+      ),
+    );
+  };
+
+  const handleRemoveSubmissionRow = (index: number): void => {
+    setSubmissionRows((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const handleImportRulesJson = async (
     event: ChangeEvent<HTMLInputElement>,
   ): Promise<void> => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (file === undefined) {
       return;
     }
@@ -238,8 +385,9 @@ export function HostSetupWizard({
     try {
       const imported = parseRoomRulesJson(await file.text());
       setRules(imported);
+      setRelaysText(imported.p2pRelays.join(", "));
       setIceServersJson(JSON.stringify(imported.iceServers, null, 2));
-      setStatusMessage("Imported room rules configuration.");
+      setStatusMessage("Imported room rules.");
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
     }
@@ -249,6 +397,7 @@ export function HostSetupWizard({
     event: ChangeEvent<HTMLInputElement>,
   ): Promise<void> => {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (file === undefined) {
       return;
     }
@@ -261,79 +410,86 @@ export function HostSetupWizard({
       setHostName(backup.config.hostName);
       setRubric(backup.config.rubric);
       setRules(backup.config.rules);
+      setRelaysText(backup.config.rules.p2pRelays.join(", "));
       setIceServersJson(
         JSON.stringify(backup.config.rules.iceServers, null, 2),
       );
-      setRows([]);
-      setHeaders([]);
-      setManualItems(backup.items);
-      setStatusMessage(
-        `Loaded backup configuration for ${backup.config.roomId} (${String(backup.items.length)} items). Set a password and re-attach media files if needed.`,
+      setSubmissionRows(
+        backup.items.map((item) => ({ item, attachedFile: null })),
       );
+      setStatusMessage(`Loaded backup ${backup.config.roomId}.`);
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
     }
   };
 
-  const handleCreateRoom = async (
+  const handleLaunchRoom = async (
     event: SyntheticEvent<HTMLFormElement>,
   ): Promise<void> => {
     event.preventDefault();
     setErrorMessage(null);
     if (password.trim().length === 0) {
-      setErrorMessage("Enter a room password before starting.");
+      setErrorMessage("Enter a room password in Step 1 before launching.");
+      setStep(1);
       return;
     }
     if (rubric.criteria.length === 0) {
-      setErrorMessage("Add at least one rubric criterion.");
+      setErrorMessage("Add at least one rubric criterion in Step 1.");
+      setStep(1);
       return;
     }
-    if (items.length === 0) {
-      setErrorMessage("Import a dataset or add at least one submission item.");
+    if (submissionRows.length === 0) {
+      setErrorMessage("Add or upload at least one submission in Step 2.");
+      setStep(2);
       return;
     }
 
     setIsSubmitting(true);
     try {
       const parsedIceServers: unknown = JSON.parse(iceServersJson);
+      const customRelays = relaysText
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
       const nextRules = parseRoomRulesJson(
-        JSON.stringify({ ...rules, iceServers: parsedIceServers }),
+        JSON.stringify({
+          ...rules,
+          p2pRelays: customRelays,
+          iceServers: parsedIceServers,
+        }),
       );
 
       const mediaEntries: MediaUploadEntry[] = [];
-      const matchedMap = new Map<string, File>();
-      for (const pair of matchPreview.matched) {
-        matchedMap.set(pair.itemId, pair.file);
-      }
-
       const hydratedItems: SubmissionItem[] = [];
-      for (const item of items) {
-        const matchedFile = matchedMap.get(item.id);
-        if (matchedFile !== undefined) {
-          const bytes = new Uint8Array(await matchedFile.arrayBuffer());
-          const mimeType = resolveMimeType(matchedFile.name, matchedFile.type);
+      for (const row of submissionRows) {
+        if (row.attachedFile !== null) {
+          const bytes = new Uint8Array(await row.attachedFile.arrayBuffer());
+          const mimeType = resolveMimeType(
+            row.attachedFile.name,
+            row.attachedFile.type,
+          );
           const kind = detectMediaKind(
-            matchedFile.name,
+            row.attachedFile.name,
             mimeType,
-            item.externalUrl,
+            row.item.externalUrl,
           );
           mediaEntries.push({
-            itemId: item.id,
-            fileName: matchedFile.name,
+            itemId: row.item.id,
+            fileName: row.attachedFile.name,
             mimeType,
             bytes,
           });
           hydratedItems.push({
-            ...item,
+            ...row.item,
             media: {
-              fileName: matchedFile.name,
+              fileName: row.attachedFile.name,
               mimeType,
               byteLength: bytes.byteLength,
               kind,
             },
           });
         } else {
-          hydratedItems.push(item);
+          hydratedItems.push(row.item);
         }
       }
 
@@ -342,8 +498,8 @@ export function HostSetupWizard({
       onJudgeNameChange(trimmedHost);
 
       await controller.createRoom({
-        roomId: roomId.trim(),
-        title: title.trim() || "Grading Room",
+        roomId: roomId.trim() || generateRoomId(),
+        title: title.trim() || "Grading Session",
         hostName: trimmedHost,
         password: password.trim(),
         rules: nextRules,
@@ -362,258 +518,285 @@ export function HostSetupWizard({
   };
 
   return (
-    <form
-      onSubmit={(event) => void handleCreateRoom(event)}
-      className="space-y-6"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="max-w-5xl mx-auto space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Host Setup Wizard</h1>
-          <p className="text-sm opacity-75">
-            Configure room credentials, rubric criteria, submission dataset,
-            attached files, and operational rules.
+          <h2 className="text-xl font-bold">Host</h2>
+          <p className="text-xs opacity-70 mt-0.5">
+            Configure your rubric, attach submissions, and launch the room.
           </p>
         </div>
-        <label className="btn btn-sm btn-outline">
-          Load Room Backup JSON
-          <input
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            onChange={(event) => {
-              void handleImportBackupPrefill(event);
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-mono px-2.5 py-1 rounded-md bg-base-100 border border-base-300 opacity-80">
+            {roomId}
+          </span>
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            onClick={() => {
+              backupInputRef.current?.click();
             }}
-          />
-        </label>
+          >
+            Import Backup
+          </button>
+        </div>
+      </div>
+
+      <input
+        ref={rubricInputRef}
+        type="file"
+        accept=".csv,.json"
+        className="hidden"
+        onChange={(event) => {
+          void handleImportRubricFile(event);
+        }}
+      />
+      <input
+        ref={datasetInputRef}
+        type="file"
+        accept=".xlsx,.csv"
+        className="hidden"
+        onChange={(event) => {
+          void handleImportDatasetFile(event);
+        }}
+      />
+      <input
+        ref={filesInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={handleBatchFilesSelected}
+      />
+      <input
+        ref={replaceFileInputRef}
+        type="file"
+        className="hidden"
+        onChange={handleReplaceRowFile}
+      />
+      <input
+        ref={rulesInputRef}
+        type="file"
+        accept=".json"
+        className="hidden"
+        onChange={(event) => {
+          void handleImportRulesJson(event);
+        }}
+      />
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept=".json"
+        className="hidden"
+        onChange={(event) => {
+          void handleImportBackupPrefill(event);
+        }}
+      />
+
+      <div className="bg-base-100 border border-base-300 rounded-xl p-2 grid grid-cols-3 gap-2">
+        {(
+          [
+            [1, "1. Rubric"],
+            [2, "2. Submissions"],
+            [3, "3. Rules"],
+          ] as const
+        ).map(([stepNumber, label]) => (
+          <button
+            key={stepNumber}
+            type="button"
+            onClick={() => {
+              setStep(stepNumber);
+            }}
+            className={`text-left px-3.5 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+              step === stepNumber
+                ? "border-primary bg-primary/15 text-primary"
+                : "border-base-300 opacity-75 hover:opacity-100"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {statusMessage !== null && (
-        <div role="status" className="alert alert-info">
+        <div
+          role="status"
+          className="bg-primary/10 border border-primary/30 text-base-content rounded-xl px-4 py-2.5 text-xs"
+        >
           <span>{statusMessage}</span>
         </div>
       )}
 
       {errorMessage !== null && (
-        <div role="alert" className="alert alert-error">
+        <div role="alert" className="alert alert-error text-xs py-2.5">
           <span>{errorMessage}</span>
         </div>
       )}
 
-      <section className="card bg-base-100 border border-base-300 shadow-sm">
-        <div className="card-body gap-4">
-          <h2 className="card-title text-lg">1. Room Identity and Access</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="form-control">
-              <label htmlFor="host-room-title" className="label">
-                <span className="label-text font-medium">Room Title</span>
-              </label>
-              <input
-                id="host-room-title"
-                type="text"
-                className="input input-bordered"
-                required
-                value={title}
-                onChange={(event) => {
-                  setTitle(event.target.value);
-                }}
-              />
-            </div>
-
-            <div className="form-control">
-              <label htmlFor="host-display-name" className="label">
-                <span className="label-text font-medium">
-                  Host Display Name
-                </span>
-              </label>
-              <input
-                id="host-display-name"
-                type="text"
-                className="input input-bordered"
-                required
-                value={hostName}
-                onChange={(event) => {
-                  setHostName(event.target.value);
-                }}
-              />
-            </div>
-
-            <div className="form-control">
-              <label htmlFor="host-room-id" className="label">
-                <span className="label-text font-medium">Room ID</span>
-              </label>
-              <div className="join">
+      <form
+        onSubmit={(event) => {
+          void handleLaunchRoom(event);
+        }}
+      >
+        {step === 1 && (
+          <div className="bg-base-100 border border-base-300 rounded-xl p-5 space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="form-control">
+                <label htmlFor="host-room-title" className="label py-1">
+                  <span className="label-text text-xs font-medium opacity-75">
+                    Title
+                  </span>
+                </label>
                 <input
-                  id="host-room-id"
+                  id="host-room-title"
                   type="text"
-                  className="input input-bordered join-item flex-1 font-mono"
+                  className="input input-bordered w-full"
                   required
-                  value={roomId}
+                  value={title}
                   onChange={(event) => {
-                    setRoomId(event.target.value);
+                    setTitle(event.target.value);
                   }}
                 />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="host-display-name" className="label py-1">
+                  <span className="label-text text-xs font-medium opacity-75">
+                    Host Name
+                  </span>
+                </label>
+                <input
+                  id="host-display-name"
+                  type="text"
+                  className="input input-bordered w-full"
+                  required
+                  value={hostName}
+                  onChange={(event) => {
+                    setHostName(event.target.value);
+                  }}
+                />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="host-room-password" className="label py-1">
+                  <span className="label-text text-xs font-medium opacity-75">
+                    Password
+                  </span>
+                </label>
+                <input
+                  id="host-room-password"
+                  type="password"
+                  autoComplete="new-password"
+                  className="input input-bordered w-full"
+                  placeholder="Required"
+                  required
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-base-300 pt-4">
+              <span className="text-sm font-semibold">
+                Criteria ({rubric.criteria.length})
+              </span>
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  className="btn btn-outline join-item"
+                  className="btn btn-xs btn-outline"
                   onClick={() => {
-                    setRoomId(generateRoomId());
+                    rubricInputRef.current?.click();
                   }}
                 >
-                  Regenerate
+                  Import
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => {
+                    downloadTextFile(
+                      serializeRubricJson(rubric),
+                      "rubric.json",
+                      "application/json",
+                    );
+                  }}
+                >
+                  Export
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary"
+                  onClick={handleAddCriterion}
+                >
+                  Add
                 </button>
               </div>
             </div>
 
-            <div className="form-control">
-              <label htmlFor="host-room-password" className="label">
-                <span className="label-text font-medium">Room Password</span>
-              </label>
-              <input
-                id="host-room-password"
-                type="password"
-                autoComplete="new-password"
-                className="input input-bordered"
-                required
-                value={password}
-                onChange={(event) => {
-                  setPassword(event.target.value);
-                }}
-              />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="card bg-base-100 border border-base-300 shadow-sm">
-        <div className="card-body gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="card-title text-lg">2. Rubric Presets and Editor</h2>
-            <div className="flex flex-wrap gap-2">
-              <label className="btn btn-xs btn-outline">
-                Import Rubric CSV or JSON
-                <input
-                  type="file"
-                  accept=".csv,.json,text/csv,application/json"
-                  className="hidden"
-                  onChange={(event) => {
-                    void handleImportRubricFile(event);
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                className="btn btn-xs btn-outline"
-                onClick={() => {
-                  downloadTextFile(
-                    serializeRubricCsv(rubric),
-                    `${rubric.id}.csv`,
-                    "text/csv",
-                  );
-                }}
-              >
-                Export CSV
-              </button>
-              <button
-                type="button"
-                className="btn btn-xs btn-outline"
-                onClick={() => {
-                  downloadTextFile(
-                    serializeRubricJson(rubric),
-                    `${rubric.id}.json`,
-                    "application/json",
-                  );
-                }}
-              >
-                Export JSON
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            {BUILT_IN_RUBRIC_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className={`btn btn-sm ${
-                  rubric.id === preset.id ? "btn-primary" : "btn-outline"
-                }`}
-                onClick={() => {
-                  handlePresetSelect(preset.id);
-                }}
-              >
-                {preset.name}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="form-control">
-              <label htmlFor="rubric-name" className="label">
-                <span className="label-text font-medium">Rubric Name</span>
-              </label>
-              <input
-                id="rubric-name"
-                type="text"
-                className="input input-bordered input-sm"
-                value={rubric.name}
-                onChange={(event) => {
-                  setRubric((prev) => ({ ...prev, name: event.target.value }));
-                }}
-              />
-            </div>
-            <div className="form-control">
-              <label htmlFor="rubric-description" className="label">
-                <span className="label-text font-medium">
-                  Rubric Description
-                </span>
-              </label>
-              <input
-                id="rubric-description"
-                type="text"
-                className="input input-bordered input-sm"
-                value={rubric.description}
-                onChange={(event) => {
-                  setRubric((prev) => ({
-                    ...prev,
-                    description: event.target.value,
-                  }));
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            {rubric.criteria.map((criterion, index) => (
-              <div
-                key={criterion.id}
-                className="p-3 rounded-box bg-base-200 border border-base-300 space-y-2"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-sm">
-                    Criterion {index + 1}
-                  </span>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-ghost"
-                      onClick={() => {
-                        handleMoveCriterion(index, -1);
+            <div className="space-y-3">
+              {rubric.criteria.map((criterion, index) => (
+                <div
+                  key={criterion.id}
+                  className="bg-base-200 border border-base-300 rounded-xl p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <input
+                      type="text"
+                      className="input input-bordered input-sm flex-1 min-w-48 font-semibold"
+                      placeholder="Criterion"
+                      aria-label={`Criterion ${String(index + 1)}`}
+                      value={criterion.name}
+                      onChange={(event) => {
+                        handleCriterionUpdate(index, {
+                          name: event.target.value,
+                        });
                       }}
-                    >
-                      Move Up
-                    </button>
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs opacity-70">Min</span>
+                      <input
+                        type="text"
+                        className="input input-bordered input-sm w-20 font-mono text-right"
+                        aria-label={`Minimum score for criterion ${String(index + 1)}`}
+                        value={
+                          criterion.minScore === null
+                            ? "?"
+                            : String(criterion.minScore)
+                        }
+                        onChange={(event) => {
+                          const raw = event.target.value.trim();
+                          if (raw === "?") {
+                            handleCriterionUpdate(index, { minScore: null });
+                            return;
+                          }
+                          const parsed = Number(raw);
+                          if (Number.isFinite(parsed)) {
+                            handleCriterionUpdate(index, { minScore: parsed });
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs opacity-70">Max</span>
+                      <input
+                        type="number"
+                        step="any"
+                        min={0}
+                        className="input input-bordered input-sm w-20 font-mono text-right"
+                        aria-label={`Maximum score for criterion ${String(index + 1)}`}
+                        value={criterion.maxScore}
+                        onChange={(event) => {
+                          const parsed = Number(event.target.value);
+                          if (Number.isFinite(parsed) && parsed >= 0) {
+                            handleCriterionUpdate(index, { maxScore: parsed });
+                          }
+                        }}
+                      />
+                    </div>
                     <button
                       type="button"
-                      className="btn btn-xs btn-ghost"
-                      onClick={() => {
-                        handleMoveCriterion(index, 1);
-                      }}
-                    >
-                      Move Down
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-error btn-outline"
+                      className="btn btn-xs btn-ghost text-error"
                       onClick={() => {
                         handleRemoveCriterion(index);
                       }}
@@ -621,567 +804,598 @@ export function HostSetupWizard({
                       Remove
                     </button>
                   </div>
-                </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
-                  <input
-                    aria-label={`Criterion ${String(index + 1)} category`}
-                    type="text"
-                    className="input input-bordered input-xs"
-                    placeholder="Category"
-                    value={criterion.category}
-                    onChange={(event) => {
-                      handleCriterionUpdate(index, {
-                        category: event.target.value,
-                      });
-                    }}
-                  />
-                  <input
-                    aria-label={`Criterion ${String(index + 1)} name`}
-                    type="text"
-                    className="input input-bordered input-xs md:col-span-2"
-                    placeholder="Criterion Name"
-                    value={criterion.name}
-                    onChange={(event) => {
-                      handleCriterionUpdate(index, {
-                        name: event.target.value,
-                      });
-                    }}
-                  />
-                  <input
-                    aria-label={`Criterion ${String(index + 1)} quick scores`}
-                    type="text"
-                    className="input input-bordered input-xs font-mono"
-                    placeholder="Quick scores: 0, 5, 10"
-                    value={criterion.quickScores.join(", ")}
-                    onChange={(event) => {
-                      const values = event.target.value
-                        .split(/[,\s;]+/)
-                        .map((token) => Number(token.trim()))
-                        .filter((num) => Number.isFinite(num));
-                      handleCriterionUpdate(index, { quickScores: values });
-                    }}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  <input
-                    aria-label={`Criterion ${String(index + 1)} description`}
-                    type="text"
-                    className="input input-bordered input-xs"
-                    placeholder="Description"
-                    value={criterion.description}
-                    onChange={(event) => {
-                      handleCriterionUpdate(index, {
-                        description: event.target.value,
-                      });
-                    }}
-                  />
-                  <input
-                    aria-label={`Criterion ${String(index + 1)} notes`}
-                    type="text"
-                    className="input input-bordered input-xs"
-                    placeholder="Guidance or penalty notes"
-                    value={criterion.notes}
-                    onChange={(event) => {
-                      handleCriterionUpdate(index, {
-                        notes: event.target.value,
-                      });
-                    }}
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 text-xs">
-                  <label className="flex items-center gap-1">
-                    <span>Max Score:</span>
-                    <input
-                      type="number"
-                      step="any"
-                      className="input input-bordered input-xs w-20 font-mono"
-                      value={criterion.maxScore}
-                      onChange={(event) => {
-                        const parsed = Number(event.target.value);
-                        if (Number.isFinite(parsed)) {
-                          handleCriterionUpdate(index, { maxScore: parsed });
-                        }
-                      }}
-                    />
-                  </label>
-                  <label className="flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      className="checkbox checkbox-xs"
-                      checked={criterion.minScore === null}
-                      onChange={(event) => {
-                        handleCriterionUpdate(index, {
-                          minScore: event.target.checked ? null : 0,
-                        });
-                      }}
-                    />
-                    <span>Open-ended negative penalty (?)</span>
-                  </label>
-                  {criterion.minScore !== null && (
-                    <label className="flex items-center gap-1">
-                      <span>Min Score:</span>
-                      <input
-                        type="number"
-                        step="any"
-                        className="input input-bordered input-xs w-20 font-mono"
-                        value={criterion.minScore}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs opacity-70 mb-1">
+                        Description
+                      </label>
+                      <textarea
+                        rows={3}
+                        className="textarea textarea-bordered w-full text-xs resize-y leading-relaxed"
+                        placeholder="Criterion description..."
+                        value={criterion.description}
                         onChange={(event) => {
-                          const parsed = Number(event.target.value);
-                          if (Number.isFinite(parsed)) {
-                            handleCriterionUpdate(index, { minScore: parsed });
-                          }
+                          handleCriterionUpdate(index, {
+                            description: event.target.value,
+                          });
                         }}
                       />
-                    </label>
-                  )}
+                    </div>
+                    <div>
+                      <label className="block text-xs opacity-70 mb-1">
+                        Notes
+                      </label>
+                      <textarea
+                        rows={3}
+                        className="textarea textarea-bordered w-full text-xs resize-y leading-relaxed"
+                        placeholder="Scoring notes or penalties..."
+                        value={criterion.notes}
+                        onChange={(event) => {
+                          handleCriterionUpdate(index, {
+                            notes: event.target.value,
+                          });
+                        }}
+                      />
+                    </div>
+                  </div>
                 </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setStep(2);
+                }}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="bg-base-100 border border-base-300 rounded-xl p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold">
+                  Submissions ({submissionRows.length} items, {attachedCount}{" "}
+                  files)
+                </div>
+                <div className="text-xs opacity-70">
+                  Upload files directly and fill candidate details inline, or
+                  import a spreadsheet.
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => {
+                    datasetInputRef.current?.click();
+                  }}
+                >
+                  Import
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  disabled={submissionRows.length === 0}
+                  onClick={() => {
+                    downloadTextFile(
+                      serializeSubmissionsCsv(submissionRows),
+                      "submissions.csv",
+                      "text/csv;charset=utf-8",
+                    );
+                  }}
+                >
+                  Export
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => {
+                    filesInputRef.current?.click();
+                  }}
+                >
+                  Files
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary"
+                  onClick={handleAddSubmissionRow}
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+
+            {submissionRows.length === 0 ? (
+              <div className="bg-base-200 border border-dashed border-base-300 rounded-xl p-8 text-center text-xs opacity-75 space-y-2">
+                <p>
+                  Upload submission files, import an Excel or CSV roster, or add
+                  an item manually.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {submissionRows.map(({ item, attachedFile }, index) => (
+                  <div
+                    key={`${item.id}-${String(index)}`}
+                    className="bg-base-200 border border-base-300 rounded-xl p-3 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`text-xs font-mono px-2 py-0.5 rounded truncate max-w-xs ${
+                            attachedFile !== null
+                              ? "bg-primary/15 text-primary"
+                              : "bg-base-100 border border-base-300 opacity-70"
+                          }`}
+                          title={attachedFile?.name ?? item.fileReference}
+                        >
+                          {attachedFile?.name ??
+                            (item.fileReference || "No file")}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline shrink-0"
+                          onClick={() => {
+                            replaceFileTargetRef.current = index;
+                            replaceFileInputRef.current?.click();
+                          }}
+                        >
+                          {attachedFile !== null ? "Replace" : "Attach"}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost text-error shrink-0"
+                        onClick={() => {
+                          handleRemoveSubmissionRow(index);
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                      <input
+                        type="text"
+                        className="input input-bordered input-xs font-mono sm:col-span-2"
+                        placeholder="ID"
+                        aria-label={`ID for row ${String(index + 1)}`}
+                        value={item.id}
+                        onChange={(event) => {
+                          handleUpdateSubmissionField(index, {
+                            id: event.target.value,
+                          });
+                        }}
+                      />
+                      <input
+                        type="text"
+                        className="input input-bordered input-xs sm:col-span-4"
+                        placeholder="Name"
+                        aria-label={`Name for row ${String(index + 1)}`}
+                        value={item.name}
+                        onChange={(event) => {
+                          handleUpdateSubmissionField(index, {
+                            name: event.target.value,
+                          });
+                        }}
+                      />
+                      <input
+                        type="email"
+                        className="input input-bordered input-xs sm:col-span-4"
+                        placeholder="Email"
+                        aria-label={`Email for row ${String(index + 1)}`}
+                        value={item.email}
+                        onChange={(event) => {
+                          handleUpdateSubmissionField(index, {
+                            email: event.target.value,
+                          });
+                        }}
+                      />
+                      <input
+                        type="text"
+                        className="input input-bordered input-xs sm:col-span-2"
+                        placeholder="Tag"
+                        aria-label={`Tag for row ${String(index + 1)}`}
+                        value={item.tag}
+                        onChange={(event) => {
+                          handleUpdateSubmissionField(index, {
+                            tag: event.target.value,
+                          });
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex justify-between pt-1">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setStep(1);
+                }}
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setStep(3);
+                }}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="bg-base-100 border border-base-300 rounded-xl p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-semibold">Rules</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => {
+                    rulesInputRef.current?.click();
+                  }}
+                >
+                  Import
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => {
+                    downloadTextFile(
+                      serializeRoomRules(rules),
+                      "room-rules.json",
+                      "application/json",
+                    );
+                  }}
+                >
+                  Export
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="form-control">
+                <label htmlFor="rule-judges" className="label py-1">
+                  <span className="label-text text-xs">Judges</span>
+                </label>
+                <input
+                  id="rule-judges"
+                  type="number"
+                  min={1}
+                  max={20}
+                  className="input input-bordered input-sm w-full"
+                  value={rules.judgesPerItem}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      judgesPerItem: Math.max(1, Number(event.target.value)),
+                    }));
+                  }}
+                />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-aggregation" className="label py-1">
+                  <span className="label-text text-xs">Aggregation</span>
+                </label>
+                <select
+                  id="rule-aggregation"
+                  className="select select-bordered select-sm w-full"
+                  value={rules.aggregation}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      aggregation: event.target.value as AggregationMode,
+                    }));
+                  }}
+                >
+                  <option value="average">Average</option>
+                  <option value="trimmed_mean">Trimmed Mean</option>
+                  <option value="sum">Sum</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-visibility" className="label py-1">
+                  <span className="label-text text-xs">Visibility</span>
+                </label>
+                <select
+                  id="rule-visibility"
+                  className="select select-bordered select-sm w-full"
+                  value={rules.visibility}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      visibility: event.target.value as VisibilityMode,
+                    }));
+                  }}
+                >
+                  <option value="public">Public</option>
+                  <option value="blind">Blind</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-cutoff" className="label py-1">
+                  <span className="label-text text-xs">Cutoff</span>
+                </label>
+                <input
+                  id="rule-cutoff"
+                  type="number"
+                  step="any"
+                  className="input input-bordered input-sm w-full"
+                  value={rules.passCutoff}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      passCutoff: Number(event.target.value),
+                    }));
+                  }}
+                />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-total-diff" className="label py-1">
+                  <span className="label-text text-xs">Total Diff</span>
+                </label>
+                <input
+                  id="rule-total-diff"
+                  type="number"
+                  min={0}
+                  step="any"
+                  className="input input-bordered input-sm w-full"
+                  value={rules.totalDiffThreshold}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      totalDiffThreshold: Math.max(
+                        0,
+                        Number(event.target.value),
+                      ),
+                    }));
+                  }}
+                />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-criterion-diff" className="label py-1">
+                  <span className="label-text text-xs">Criterion Diff</span>
+                </label>
+                <input
+                  id="rule-criterion-diff"
+                  type="number"
+                  min={0}
+                  step="any"
+                  className="input input-bordered input-sm w-full"
+                  value={rules.criterionDiffThreshold}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      criterionDiffThreshold: Math.max(
+                        0,
+                        Number(event.target.value),
+                      ),
+                    }));
+                  }}
+                />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-lock-timeout" className="label py-1">
+                  <span className="label-text text-xs">Lock (s)</span>
+                </label>
+                <input
+                  id="rule-lock-timeout"
+                  type="number"
+                  min={15}
+                  className="input input-bordered input-sm w-full"
+                  value={rules.lockTimeoutSeconds}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      lockTimeoutSeconds: Math.max(
+                        15,
+                        Number(event.target.value),
+                      ),
+                    }));
+                  }}
+                />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-heartbeat" className="label py-1">
+                  <span className="label-text text-xs">Heartbeat (s)</span>
+                </label>
+                <input
+                  id="rule-heartbeat"
+                  type="number"
+                  min={5}
+                  className="input input-bordered input-sm w-full"
+                  value={rules.heartbeatIntervalSeconds}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      heartbeatIntervalSeconds: Math.max(
+                        5,
+                        Number(event.target.value),
+                      ),
+                    }));
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-6 text-xs pt-1">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="checkbox checkbox-xs checkbox-primary"
+                  checked={rules.allowRegrading}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      allowRegrading: event.target.checked,
+                    }));
+                  }}
+                />
+                <span>Regrading</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="checkbox checkbox-xs checkbox-primary"
+                  checked={rules.allowNegativeScores}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      allowNegativeScores: event.target.checked,
+                    }));
+                  }}
+                />
+                <span>Negative</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-base-300 pt-4">
+              <div className="form-control">
+                <label htmlFor="rule-relays" className="label py-1">
+                  <span className="label-text text-xs">Relays</span>
+                </label>
+                <input
+                  id="rule-relays"
+                  type="text"
+                  className="input input-bordered input-sm font-mono text-xs w-full"
+                  placeholder="Default public relays"
+                  value={relaysText}
+                  onChange={(event) => {
+                    setRelaysText(event.target.value);
+                  }}
+                />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-ice" className="label py-1">
+                  <span className="label-text text-xs">ICE Servers</span>
+                </label>
+                <textarea
+                  id="rule-ice"
+                  rows={2}
+                  className="textarea textarea-bordered font-mono text-xs w-full resize-y"
+                  value={iceServersJson}
+                  onChange={(event) => {
+                    setIceServersJson(event.target.value);
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-between pt-2 border-t border-base-300">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setStep(2);
+                }}
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? "Launching..." : "Launch"}
+              </button>
+            </div>
+          </div>
+        )}
+      </form>
+
+      <dialog
+        ref={mappingDialogRef}
+        className="modal-box bg-base-100 border border-base-300 p-5 rounded-xl w-full max-w-lg m-auto"
+      >
+        <form onSubmit={handleApplyColumnMapping} className="space-y-4">
+          <div>
+            <h3 className="text-base font-bold">Confirm Columns</h3>
+            <p className="text-xs opacity-70 mt-0.5">
+              Review detected spreadsheet columns for {pendingRows.length}{" "}
+              imported rows.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {(
+              [
+                ["id", "ID"],
+                ["name", "Name"],
+                ["email", "Email"],
+                ["tag", "Tag"],
+                ["externalUrl", "External URL"],
+                ["fileReference", "File Reference"],
+              ] as const
+            ).map(([fieldKey, label]) => (
+              <div key={fieldKey} className="form-control">
+                <label htmlFor={`map-${fieldKey}`} className="label py-1">
+                  <span className="label-text text-xs">{label}</span>
+                </label>
+                <select
+                  id={`map-${fieldKey}`}
+                  className="select select-bordered select-sm w-full"
+                  value={pendingMapping[fieldKey]}
+                  onChange={(event) => {
+                    setPendingMapping((prev) => ({
+                      ...prev,
+                      [fieldKey]: event.target.value,
+                    }));
+                  }}
+                >
+                  <option value="">Unmapped</option>
+                  {pendingHeaders.map((header) => (
+                    <option key={header} value={header}>
+                      {header}
+                    </option>
+                  ))}
+                </select>
               </div>
             ))}
           </div>
 
-          <button
-            type="button"
-            className="btn btn-sm btn-outline self-start"
-            onClick={handleAddCriterion}
-          >
-            Add Criterion
-          </button>
-        </div>
-      </section>
-
-      <section className="card bg-base-100 border border-base-300 shadow-sm">
-        <div className="card-body gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="card-title text-lg">
-              3. Submission Dataset and Media Files
-            </h2>
-            <button
-              type="button"
-              className="btn btn-xs btn-outline"
-              onClick={handleAddSampleItem}
-            >
-              Add Manual Item
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="form-control">
-              <label htmlFor="dataset-file-input" className="label">
-                <span className="label-text font-medium">
-                  Import Dataset (.xlsx or .csv)
-                </span>
-              </label>
-              <input
-                id="dataset-file-input"
-                type="file"
-                accept=".xlsx,.csv"
-                className="file-input file-input-bordered file-input-sm"
-                onChange={(event) => {
-                  void handleImportDatasetFile(event);
-                }}
-              />
-            </div>
-
-            <div className="form-control">
-              <label htmlFor="media-files-input" className="label">
-                <span className="label-text font-medium">
-                  Attach Submission Files (PDF, Image, Video, Binary)
-                </span>
-              </label>
-              <input
-                id="media-files-input"
-                type="file"
-                multiple
-                className="file-input file-input-bordered file-input-sm"
-                onChange={handleMediaSelection}
-              />
-            </div>
-          </div>
-
-          {headers.length > 0 && (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 bg-base-200 p-3 rounded-box">
-              {(
-                [
-                  ["id", "ID Column"],
-                  ["name", "Name Column"],
-                  ["email", "Email Column"],
-                  ["tag", "Tag Column"],
-                  ["externalUrl", "External URL Column"],
-                  ["fileReference", "File Reference Column"],
-                ] as const
-              ).map(([fieldKey, label]) => (
-                <div key={fieldKey} className="form-control">
-                  <label htmlFor={`map-${fieldKey}`} className="label py-1">
-                    <span className="label-text text-xs font-medium">
-                      {label}
-                    </span>
-                  </label>
-                  <select
-                    id={`map-${fieldKey}`}
-                    className="select select-bordered select-xs"
-                    value={mapping[fieldKey]}
-                    onChange={(event) => {
-                      setMapping((prev) => ({
-                        ...prev,
-                        [fieldKey]: event.target.value,
-                      }));
-                    }}
-                  >
-                    <option value="">None</option>
-                    {headers.map((header) => (
-                      <option key={header} value={header}>
-                        {header}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="text-sm flex flex-wrap gap-3">
-            <span className="badge badge-neutral">
-              Items Ready: {items.length}
-            </span>
-            <span className="badge badge-primary">
-              Files Matched: {matchPreview.matched.length}
-            </span>
-            {matchPreview.unmatchedFiles.length > 0 && (
-              <span className="badge badge-warning">
-                Unmatched Files: {matchPreview.unmatchedFiles.length}
-              </span>
-            )}
-          </div>
-        </div>
-      </section>
-
-      <section className="card bg-base-100 border border-base-300 shadow-sm">
-        <div className="card-body gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="card-title text-lg">4. Room Rules and Settings</h2>
-            <div className="flex flex-wrap gap-2">
-              <label className="btn btn-xs btn-outline">
-                Import Rules JSON
-                <input
-                  type="file"
-                  accept=".json,application/json"
-                  className="hidden"
-                  onChange={(event) => {
-                    void handleImportRulesJson(event);
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                className="btn btn-xs btn-outline"
-                onClick={() => {
-                  downloadTextFile(
-                    serializeRoomRules(rules),
-                    "room-rules.json",
-                    "application/json",
-                  );
-                }}
-              >
-                Export Rules JSON
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="form-control">
-              <label htmlFor="rule-judges-per-item" className="label">
-                <span className="label-text font-medium">Judges per Item</span>
-              </label>
-              <input
-                id="rule-judges-per-item"
-                type="number"
-                min={1}
-                max={20}
-                className="input input-bordered input-sm"
-                value={rules.judgesPerItem}
-                onChange={(event) => {
-                  const parsed = Number(event.target.value);
-                  if (Number.isInteger(parsed) && parsed >= 1) {
-                    setRules((prev) => ({ ...prev, judgesPerItem: parsed }));
-                  }
-                }}
-              />
-            </div>
-
-            <div className="form-control">
-              <label htmlFor="rule-aggregation" className="label">
-                <span className="label-text font-medium">
-                  Score Aggregation
-                </span>
-              </label>
-              <select
-                id="rule-aggregation"
-                className="select select-bordered select-sm"
-                value={rules.aggregation}
-                onChange={(event) => {
-                  setRules((prev) => ({
-                    ...prev,
-                    aggregation: event.target.value as AggregationMode,
-                  }));
-                }}
-              >
-                <option value="average">Average</option>
-                <option value="trimmed_mean">Trimmed Mean</option>
-                <option value="sum">Sum</option>
-              </select>
-            </div>
-
-            <div className="form-control">
-              <label htmlFor="rule-visibility" className="label">
-                <span className="label-text font-medium">Score Visibility</span>
-              </label>
-              <select
-                id="rule-visibility"
-                className="select select-bordered select-sm"
-                value={rules.visibility}
-                onChange={(event) => {
-                  setRules((prev) => ({
-                    ...prev,
-                    visibility: event.target.value as VisibilityMode,
-                  }));
-                }}
-              >
-                <option value="public">Public (Immediate)</option>
-                <option value="blind">Blind Until Target Met</option>
-              </select>
-            </div>
-
-            <div className="form-control">
-              <label htmlFor="rule-pass-cutoff" className="label">
-                <span className="label-text font-medium">Pass Cutoff</span>
-              </label>
-              <input
-                id="rule-pass-cutoff"
-                type="number"
-                step="any"
-                className="input input-bordered input-sm"
-                value={rules.passCutoff}
-                onChange={(event) => {
-                  const parsed = Number(event.target.value);
-                  if (Number.isFinite(parsed)) {
-                    setRules((prev) => ({ ...prev, passCutoff: parsed }));
-                  }
-                }}
-              />
-            </div>
-
-            <label className="label cursor-pointer justify-start gap-2 pt-6">
-              <input
-                type="checkbox"
-                className="checkbox checkbox-sm"
-                checked={rules.allowRegrading}
-                onChange={(event) => {
-                  setRules((prev) => ({
-                    ...prev,
-                    allowRegrading: event.target.checked,
-                  }));
-                }}
-              />
-              <span className="label-text">Allow Regrading</span>
-            </label>
-
-            <label className="label cursor-pointer justify-start gap-2 pt-6">
-              <input
-                type="checkbox"
-                className="checkbox checkbox-sm"
-                checked={rules.allowNegativeScores}
-                onChange={(event) => {
-                  setRules((prev) => ({
-                    ...prev,
-                    allowNegativeScores: event.target.checked,
-                  }));
-                }}
-              />
-              <span className="label-text">Allow Negative Totals</span>
-            </label>
-          </div>
-
-          <div>
+          <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
               className="btn btn-sm btn-ghost"
-              aria-expanded={showAdvancedRules}
-              aria-controls="advanced-rules-panel"
               onClick={() => {
-                setShowAdvancedRules((prev) => !prev);
+                mappingDialogRef.current?.close();
               }}
             >
-              {showAdvancedRules
-                ? "Hide Advanced Settings"
-                : "Show Advanced Settings"}
+              Cancel
             </button>
-
-            {showAdvancedRules && (
-              <div
-                id="advanced-rules-panel"
-                className="mt-3 p-4 bg-base-200 rounded-box grid grid-cols-1 md:grid-cols-2 gap-4"
-              >
-                <div className="form-control">
-                  <label htmlFor="rule-total-diff" className="label">
-                    <span className="label-text text-xs font-medium">
-                      Total Diff Threshold
-                    </span>
-                  </label>
-                  <input
-                    id="rule-total-diff"
-                    type="number"
-                    min={0}
-                    className="input input-bordered input-sm"
-                    value={rules.totalDiffThreshold}
-                    onChange={(event) => {
-                      const parsed = Number(event.target.value);
-                      if (Number.isFinite(parsed) && parsed >= 0) {
-                        setRules((prev) => ({
-                          ...prev,
-                          totalDiffThreshold: parsed,
-                        }));
-                      }
-                    }}
-                  />
-                </div>
-
-                <div className="form-control">
-                  <label htmlFor="rule-criterion-diff" className="label">
-                    <span className="label-text text-xs font-medium">
-                      Criterion Diff Threshold
-                    </span>
-                  </label>
-                  <input
-                    id="rule-criterion-diff"
-                    type="number"
-                    min={0}
-                    className="input input-bordered input-sm"
-                    value={rules.criterionDiffThreshold}
-                    onChange={(event) => {
-                      const parsed = Number(event.target.value);
-                      if (Number.isFinite(parsed) && parsed >= 0) {
-                        setRules((prev) => ({
-                          ...prev,
-                          criterionDiffThreshold: parsed,
-                        }));
-                      }
-                    }}
-                  />
-                </div>
-
-                <div className="form-control">
-                  <label htmlFor="rule-lock-timeout" className="label">
-                    <span className="label-text text-xs font-medium">
-                      Lock Timeout (Seconds)
-                    </span>
-                  </label>
-                  <input
-                    id="rule-lock-timeout"
-                    type="number"
-                    min={15}
-                    max={3600}
-                    className="input input-bordered input-sm"
-                    value={rules.lockTimeoutSeconds}
-                    onChange={(event) => {
-                      const parsed = Number(event.target.value);
-                      if (Number.isInteger(parsed) && parsed >= 15) {
-                        setRules((prev) => ({
-                          ...prev,
-                          lockTimeoutSeconds: parsed,
-                        }));
-                      }
-                    }}
-                  />
-                </div>
-
-                <div className="form-control">
-                  <label htmlFor="rule-heartbeat" className="label">
-                    <span className="label-text text-xs font-medium">
-                      Heartbeat Interval (Seconds)
-                    </span>
-                  </label>
-                  <input
-                    id="rule-heartbeat"
-                    type="number"
-                    min={5}
-                    max={600}
-                    className="input input-bordered input-sm"
-                    value={rules.heartbeatIntervalSeconds}
-                    onChange={(event) => {
-                      const parsed = Number(event.target.value);
-                      if (Number.isInteger(parsed) && parsed >= 5) {
-                        setRules((prev) => ({
-                          ...prev,
-                          heartbeatIntervalSeconds: parsed,
-                        }));
-                      }
-                    }}
-                  />
-                </div>
-
-                <div className="form-control">
-                  <label htmlFor="rule-p2p-relays" className="label">
-                    <span className="label-text text-xs font-medium">
-                      P2P Signaling Relays (One URL per Line)
-                    </span>
-                  </label>
-                  <textarea
-                    id="rule-p2p-relays"
-                    className="textarea textarea-bordered text-xs font-mono h-24"
-                    value={rules.p2pRelays.join("\n")}
-                    onChange={(event) => {
-                      const relays = event.target.value
-                        .split(/\r?\n/)
-                        .map((line) => line.trim())
-                        .filter((line) => line.length > 0);
-                      setRules((prev) => ({ ...prev, p2pRelays: relays }));
-                    }}
-                  />
-                </div>
-
-                <div className="form-control">
-                  <label htmlFor="rule-ice-servers" className="label">
-                    <span className="label-text text-xs font-medium">
-                      ICE Servers (STUN and TURN JSON Array)
-                    </span>
-                  </label>
-                  <textarea
-                    id="rule-ice-servers"
-                    className="textarea textarea-bordered text-xs font-mono h-24"
-                    value={iceServersJson}
-                    onChange={(event) => {
-                      setIceServersJson(event.target.value);
-                    }}
-                  />
-                </div>
-              </div>
-            )}
+            <button type="submit" className="btn btn-sm btn-primary">
+              Apply
+            </button>
           </div>
-        </div>
-      </section>
-
-      <div className="flex justify-end gap-3">
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() => {
-            navigateToHash("/");
-          }}
-        >
-          Back Home
-        </button>
-        <button
-          type="submit"
-          className="btn btn-primary"
-          disabled={isSubmitting}
-        >
-          {isSubmitting ? "Creating Room..." : "Create and Open Room"}
-        </button>
-      </div>
-    </form>
+        </form>
+      </dialog>
+    </div>
   );
 }
 
