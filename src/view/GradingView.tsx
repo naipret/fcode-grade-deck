@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ChangeEvent, ReactElement, SyntheticEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  ChangeEvent,
+  KeyboardEvent,
+  ReactElement,
+  SyntheticEvent,
+} from "react";
 import type { RoomController } from "../controller/RoomController";
 import {
   clampCriterionScore,
   computeGradeTotal,
-  computeRubricMaxTotal,
 } from "../controller/ScoringEngine";
 import type {
   Criterion,
@@ -76,7 +80,7 @@ function groupCriteriaByCategory(
 }
 
 /**
- * Renders the split-screen grading workspace with media preview, rubric inputs, soft-lock heartbeat, and draft auto-save.
+ * Renders the resizable full-width split-screen grading workspace with single numeric inputs and sticky actions.
  *
  * @param props controller, active room snapshot, item, judge identity, and navigation callbacks
  * @returns split-screen grading component
@@ -104,6 +108,33 @@ export function GradingView({
   }>({ status: "acquiring" });
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [leftWidthPercent, setLeftWidthPercent] = useState<number>(58);
+
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const isDraggingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const onMouseMove = (event: MouseEvent): void => {
+      if (!isDraggingRef.current || splitContainerRef.current === null) {
+        return;
+      }
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      if (rect.width <= 0) {
+        return;
+      }
+      const rawPercent = ((event.clientX - rect.left) / rect.width) * 100;
+      setLeftWidthPercent(Math.min(72, Math.max(38, rawPercent)));
+    };
+    const onMouseUp = (): void => {
+      isDraggingRef.current = false;
+    };
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return (): void => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -120,7 +151,7 @@ export function GradingView({
           setLockState({
             status: "conflict",
             holder: result.holder,
-            message: `This item is currently locked by ${result.holder ?? "another judge"}.`,
+            message: `Locked by ${result.holder ?? "another judge"}.`,
           });
         }
       })
@@ -225,6 +256,18 @@ export function GradingView({
     void submitEvaluation(true);
   };
 
+  const handleFormKeyDown = (event: KeyboardEvent<HTMLFormElement>): void => {
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      event.key === "Enter" &&
+      !isSaving &&
+      lockState.status !== "conflict"
+    ) {
+      event.preventDefault();
+      void submitEvaluation(true);
+    }
+  };
+
   const handleCancelAndRelease = async (): Promise<void> => {
     try {
       await controller.releaseLock(item.id, judgeName, false);
@@ -242,62 +285,63 @@ export function GradingView({
     snapshot.config.rubric,
     snapshot.config.rules.allowNegativeScores,
   );
-  const maxPossibleTotal = computeRubricMaxTotal(snapshot.config.rubric);
+  const fileLabel = item.media?.fileName ?? item.fileReference;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-base-100 p-3 rounded-box border border-base-300 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-sm">Grading Item: {item.id}</span>
+    <div className="flex flex-col gap-3 lg:h-[calc(100vh-5.5rem)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-base-100 px-4 py-2.5 rounded-xl border border-base-300 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <span
+            className="font-semibold text-sm truncate max-w-xs sm:max-w-md"
+            title={`${item.id} · ${item.name}`}
+          >
+            {item.id} · {item.name}
+          </span>
           {lockState.status === "held" && (
-            <span className="badge badge-success badge-sm">
-              Lock Active ({judgeName})
-            </span>
+            <span className="badge badge-primary badge-xs">Locked</span>
           )}
           {restoredDraft && (
-            <span className="badge badge-info badge-sm">
-              Restored Unsaved Draft
+            <span className="badge badge-info badge-xs">Draft</span>
+          )}
+          {fileLabel.length > 0 && (
+            <span
+              className="text-xs opacity-65 font-mono truncate max-w-60"
+              title={fileLabel}
+            >
+              {fileLabel}
             </span>
           )}
         </div>
         <button
           type="button"
-          className="btn btn-sm btn-ghost"
+          className="btn btn-xs btn-ghost shrink-0"
           onClick={() => {
             void handleCancelAndRelease();
           }}
         >
-          Cancel and Release
+          Cancel
         </button>
       </div>
 
       {lockState.status === "conflict" && (
-        <div role="alert" className="alert alert-warning">
-          <span>
-            {lockState.message ??
-              "Another judge currently holds the lock for this item."}
-          </span>
+        <div role="alert" className="alert alert-warning text-xs shrink-0">
+          <span>{lockState.message ?? "Locked by another judge."}</span>
           <button
             type="button"
-            className="btn btn-sm btn-outline"
+            className="btn btn-xs btn-outline"
             onClick={onCancel}
           >
-            Back to Dashboard
+            Back
           </button>
         </div>
       )}
 
       {saveError !== null && (
-        <div role="alert" className="alert alert-error">
-          <div>
-            <p className="font-semibold">Failed to save evaluation</p>
-            <p className="text-sm">
-              Your local draft is safely preserved. Error: {saveError}
-            </p>
-          </div>
+        <div role="alert" className="alert alert-error text-xs shrink-0">
+          <span>Draft preserved locally. {saveError}</span>
           <button
             type="button"
-            className="btn btn-sm btn-neutral"
+            className="btn btn-xs btn-neutral"
             disabled={isSaving}
             onClick={() => {
               void submitEvaluation(false);
@@ -308,80 +352,95 @@ export function GradingView({
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <div className="lg:col-span-6 lg:sticky lg:top-4">
-          <MediaViewerPane controller={controller} item={item} />
+      <div
+        ref={splitContainerRef}
+        className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2"
+      >
+        <div
+          style={{ flexBasis: `${String(leftWidthPercent)}%` }}
+          className="min-h-0 flex flex-col lg:shrink-0"
+        >
+          <MediaViewerPane
+            controller={controller}
+            item={item}
+            compactMetadata
+          />
+        </div>
+
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize preview and rubric panes"
+          className="hidden lg:flex w-2 cursor-col-resize items-center justify-center group shrink-0"
+          onMouseDown={() => {
+            isDraggingRef.current = true;
+          }}
+        >
+          <div className="w-1 h-12 rounded-full bg-base-300 group-hover:bg-primary transition-colors" />
         </div>
 
         <form
           onSubmit={handleFormSubmit}
-          className="lg:col-span-6 space-y-4 bg-base-100 p-4 rounded-box border border-base-300 shadow-sm"
+          onKeyDown={handleFormKeyDown}
+          className="flex-1 min-h-0 flex flex-col bg-base-100 rounded-xl border border-base-300 overflow-hidden"
         >
-          <div className="flex items-center justify-between border-b border-base-300 pb-3">
-            <div>
-              <h2 className="text-lg font-bold">
+          <div className="px-4 py-3 border-b border-base-300 flex items-center justify-between shrink-0">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold truncate">
                 {snapshot.config.rubric.name}
               </h2>
-              <p className="text-xs opacity-75">
-                {snapshot.config.rubric.description}
-              </p>
+              {snapshot.config.rubric.description.length > 0 && (
+                <p className="text-xs opacity-65 truncate">
+                  {snapshot.config.rubric.description}
+                </p>
+              )}
             </div>
-            <div className="text-right">
-              <div className="text-2xl font-bold tabular-nums">{liveTotal}</div>
-              <div className="text-xs opacity-70">
-                Max Positive: {maxPossibleTotal}
-              </div>
+            <div className="text-2xl font-bold font-mono tabular-nums text-primary shrink-0">
+              {liveTotal}
             </div>
           </div>
 
-          {groupedCriteria.map(([categoryName, criteria]) => (
-            <fieldset
-              key={categoryName}
-              className="border border-base-300 rounded-box p-3 space-y-3"
-            >
-              <legend className="px-2 text-sm font-semibold">
-                {categoryName}
-              </legend>
-              {criteria.map((criterion) => {
-                const inputId = `score-${criterion.id}`;
-                const notesId = `notes-${criterion.id}`;
-                const currentScore = scores[criterion.id] ?? 0;
-                const minLabel =
-                  criterion.minScore === null
-                    ? "?"
-                    : String(criterion.minScore);
-                return (
-                  <div
-                    key={criterion.id}
-                    className="p-3 rounded-box bg-base-200 space-y-2"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="flex-1 min-w-48">
-                        <label
-                          htmlFor={inputId}
-                          className="font-semibold text-sm block"
-                        >
-                          {criterion.name}{" "}
-                          <span className="font-normal opacity-75">
-                            (Range {minLabel} to {criterion.maxScore})
-                          </span>
-                        </label>
-                        {criterion.description.length > 0 && (
-                          <p className="text-xs opacity-85 mt-0.5">
-                            {criterion.description}
-                          </p>
-                        )}
-                        {criterion.notes.length > 0 && (
-                          <p
-                            id={notesId}
-                            className="text-xs text-warning-content bg-warning/20 px-2 py-1 rounded mt-1"
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {groupedCriteria.map(([categoryName, criteria]) => (
+              <fieldset
+                key={categoryName}
+                className="border border-base-300 rounded-xl p-3 space-y-2.5"
+              >
+                <legend className="px-2 text-xs font-semibold uppercase tracking-wider opacity-70">
+                  {categoryName}
+                </legend>
+                {criteria.map((criterion) => {
+                  const inputId = `score-${criterion.id}`;
+                  const notesId = `notes-${criterion.id}`;
+                  const currentScore = scores[criterion.id] ?? 0;
+                  return (
+                    <div
+                      key={criterion.id}
+                      className="p-3 rounded-lg bg-base-200 border border-base-300"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex-1 min-w-0">
+                          <label
+                            htmlFor={inputId}
+                            className="font-semibold text-sm block"
                           >
-                            {criterion.notes}
-                          </p>
-                        )}
-                      </div>
+                            {criterion.name}
+                          </label>
+                          {criterion.description.length > 0 && (
+                            <p className="text-xs opacity-75 mt-0.5 leading-relaxed">
+                              {criterion.description}
+                            </p>
+                          )}
+                          {criterion.notes.length > 0 && (
+                            <p
+                              id={notesId}
+                              className="text-xs text-secondary bg-secondary/15 px-2.5 py-1 rounded mt-1.5"
+                            >
+                              {criterion.notes}
+                            </p>
+                          )}
+                        </div>
 
-                      <div className="flex flex-col items-end gap-1.5">
                         <input
                           id={inputId}
                           type="number"
@@ -391,7 +450,7 @@ export function GradingView({
                           aria-describedby={
                             criterion.notes.length > 0 ? notesId : undefined
                           }
-                          className="input input-bordered input-sm w-24 text-right font-mono tabular-nums"
+                          className="input input-bordered input-sm w-20 text-right font-mono font-semibold tabular-nums shrink-0"
                           value={currentScore}
                           onChange={(event) => {
                             const parsed = Number(event.target.value);
@@ -400,78 +459,50 @@ export function GradingView({
                             }
                           }}
                         />
-                        <div className="flex flex-wrap gap-1 justify-end">
-                          {criterion.quickScores.map((presetScore) => (
-                            <button
-                              key={presetScore}
-                              type="button"
-                              className={`btn btn-xs ${
-                                currentScore === presetScore
-                                  ? "btn-primary"
-                                  : "btn-outline"
-                              }`}
-                              onClick={() => {
-                                handleCriterionScoreChange(
-                                  criterion,
-                                  presetScore,
-                                );
-                              }}
-                            >
-                              {presetScore}
-                            </button>
-                          ))}
-                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </fieldset>
-          ))}
+                  );
+                })}
+              </fieldset>
+            ))}
 
-          <div className="form-control">
-            <label htmlFor="grading-comment" className="label">
-              <span className="label-text font-semibold">
-                Judge Comment (Optional)
-              </span>
-            </label>
-            <textarea
-              id="grading-comment"
-              className="textarea textarea-bordered w-full min-h-24"
-              placeholder="Summarize key strengths, issues, or penalty justifications..."
-              value={comment}
-              onChange={handleCommentChange}
-            />
+            <div className="form-control">
+              <label htmlFor="grading-comment" className="label py-1">
+                <span className="label-text text-xs font-semibold opacity-75">
+                  Comment
+                </span>
+              </label>
+              <textarea
+                id="grading-comment"
+                className="textarea textarea-bordered w-full min-h-20 text-xs"
+                placeholder="Optional feedback..."
+                value={comment}
+                onChange={handleCommentChange}
+              />
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-base-300">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={isSaving}
-              onClick={() => {
-                void handleCancelAndRelease();
-              }}
-            >
-              Cancel and Release
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline"
-              disabled={isSaving || lockState.status === "conflict"}
-              onClick={() => {
-                void submitEvaluation(false);
-              }}
-            >
-              Save and Back
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={isSaving || lockState.status === "conflict"}
-            >
-              Save and Next
-            </button>
+          <div className="px-4 py-3 border-t border-base-300 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-base-100">
+            <span className="text-xs opacity-60">Saved</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                disabled={isSaving || lockState.status === "conflict"}
+                onClick={() => {
+                  void submitEvaluation(false);
+                }}
+              >
+                Save
+              </button>
+              <button
+                type="submit"
+                className="btn btn-sm btn-primary"
+                disabled={isSaving || lockState.status === "conflict"}
+              >
+                Next
+              </button>
+            </div>
           </div>
         </form>
       </div>

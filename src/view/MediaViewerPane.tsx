@@ -9,6 +9,7 @@ import { isPdfMedia, sanitizePdfBytes } from "../util/PdfSanitizer";
 interface MediaViewerPaneProps {
   controller: RoomController;
   item: SubmissionItem;
+  compactMetadata?: boolean;
 }
 
 interface LoadedMediaState {
@@ -36,12 +37,13 @@ const INITIAL_MEDIA_STATE: LoadedMediaState = {
 /**
  * Renders submission metadata and on-demand streamed or chunked media previews.
  *
- * @param props controller instance and target submission item
+ * @param props controller instance, target submission item, and optional compact mode
  * @returns media viewer and metadata panel
  */
 export function MediaViewerPane({
   controller,
   item,
+  compactMetadata = false,
 }: MediaViewerPaneProps): ReactElement {
   const hasAttachedBinary =
     item.media !== null &&
@@ -135,91 +137,46 @@ export function MediaViewerPane({
       : 0;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="card bg-base-100 shadow-sm border border-base-300">
-        <div className="card-body p-4 gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-lg font-semibold">
-                {item.id} - {item.name}
-              </h2>
-              {item.email.length > 0 && (
-                <p className="text-sm opacity-75">{item.email}</p>
-              )}
+    <div className="flex flex-col gap-3 h-full min-h-0">
+      {!compactMetadata && (
+        <div className="bg-base-200 border border-base-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="min-w-0">
+            <div className="font-semibold truncate" title={item.name}>
+              {item.id} · {item.name}
             </div>
-            {item.tag.length > 0 && (
-              <span className="badge badge-primary badge-outline">
-                {item.tag}
-              </span>
+            {item.email.length > 0 && (
+              <div className="opacity-70 truncate">{item.email}</div>
             )}
           </div>
-
-          <div className="text-xs space-y-1">
-            {(item.media?.fileName ?? item.fileReference).length > 0 && (
-              <p>
-                <span className="font-semibold">File Name:</span>{" "}
-                <span className="font-mono break-all">
-                  {item.media?.fileName ?? item.fileReference}
-                </span>
-              </p>
-            )}
-            {item.externalUrl.length > 0 && (
-              <p>
-                <span className="font-semibold">External Link:</span>{" "}
-                <a
-                  href={item.externalUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="link link-primary break-all"
-                >
-                  {item.externalUrl}
-                </a>
-              </p>
-            )}
-          </div>
-
-          {Object.keys(item.metadata).length > 0 && (
-            <div className="flex flex-wrap gap-2 pt-1">
-              {Object.entries(item.metadata).map(([key, value]) => (
-                <span
-                  key={key}
-                  className="badge badge-ghost text-xs max-w-full truncate"
-                >
-                  {key}: {value}
-                </span>
-              ))}
-            </div>
+          {item.tag.length > 0 && (
+            <span className="badge badge-outline badge-xs">{item.tag}</span>
           )}
         </div>
-      </div>
+      )}
 
       {item.externalUrl.length > 0 && (
-        <div className="card bg-base-100 shadow-sm border border-base-300">
-          <div className="card-body p-4 flex-row items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h3 className="font-semibold text-sm">
-                External Submission Link
-              </h3>
-              <p className="text-xs opacity-75 truncate">{item.externalUrl}</p>
-            </div>
-            <a
-              href={item.externalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-sm btn-outline shrink-0"
-            >
-              Open Link
-            </a>
+        <div className="bg-base-200 border border-base-300 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold">Link</div>
+            <p className="text-xs opacity-75 truncate">{item.externalUrl}</p>
           </div>
+          <a
+            href={item.externalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-xs btn-outline shrink-0"
+          >
+            Open
+          </a>
         </div>
       )}
 
       {hasAttachedBinary && mediaState.status === "loading" && (
-        <div className="card bg-base-100 border border-base-300 p-6 items-center text-center gap-3">
+        <div className="flex-1 bg-base-200 border border-base-300 rounded-xl p-6 flex flex-col items-center justify-center text-center gap-3">
           <span className="loading loading-spinner loading-md" />
-          <p className="text-sm font-medium">
-            Loading submission file ({formatByteSize(mediaState.receivedBytes)}{" "}
-            of {formatByteSize(mediaState.totalBytes)})
+          <p className="text-xs font-medium">
+            Loading ({formatByteSize(mediaState.receivedBytes)} of{" "}
+            {formatByteSize(mediaState.totalBytes)})
           </p>
           <progress
             className="progress progress-primary w-full max-w-sm"
@@ -230,16 +187,16 @@ export function MediaViewerPane({
       )}
 
       {hasAttachedBinary && mediaState.status === "error" && (
-        <div className="alert alert-error">
+        <div className="alert alert-error text-xs">
           <span>{mediaState.errorMessage}</span>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-xs"
             onClick={() => {
               setReloadCounter((count) => count + 1);
             }}
           >
-            Retry Media
+            Retry
           </button>
         </div>
       )}
@@ -247,12 +204,15 @@ export function MediaViewerPane({
       {hasAttachedBinary &&
         mediaState.status === "ready" &&
         mediaState.blobUrl !== null && (
-          <div className="card bg-base-100 shadow-sm border border-base-300 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-base-200 border-b border-base-300">
-              <span className="text-xs font-mono truncate">
-                {mediaState.fileName} ({formatByteSize(mediaState.byteLength)})
+          <div className="flex-1 min-h-0 flex flex-col bg-base-100 border border-base-300 rounded-xl overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-base-200 border-b border-base-300 shrink-0">
+              <span
+                className="text-xs font-mono truncate max-w-xs"
+                title={mediaState.fileName}
+              >
+                {mediaState.fileName} · {formatByteSize(mediaState.byteLength)}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 {item.media?.kind === "image" && (
                   <>
                     <button
@@ -262,11 +222,11 @@ export function MediaViewerPane({
                         setZoomPercent((value) => Math.max(50, value - 25));
                       }}
                     >
-                      Zoom Out
+                      -
                     </button>
                     <button
                       type="button"
-                      className="btn btn-xs btn-ghost"
+                      className="btn btn-xs btn-ghost font-mono"
                       onClick={() => {
                         setZoomPercent(100);
                       }}
@@ -280,7 +240,7 @@ export function MediaViewerPane({
                         setZoomPercent((value) => Math.min(250, value + 25));
                       }}
                     >
-                      Zoom In
+                      +
                     </button>
                   </>
                 )}
@@ -290,7 +250,7 @@ export function MediaViewerPane({
                   rel="noopener noreferrer"
                   className="btn btn-xs btn-outline"
                 >
-                  Open in New Tab
+                  Open
                 </a>
                 <a
                   href={mediaState.blobUrl}
@@ -306,12 +266,12 @@ export function MediaViewerPane({
               <iframe
                 title={`PDF preview for ${item.name}`}
                 src={mediaState.blobUrl}
-                className="w-full h-[68vh] bg-white"
+                className="w-full flex-1 min-h-[60vh] bg-white"
               />
             )}
 
             {item.media?.kind === "image" && (
-              <div className="overflow-auto max-h-[68vh] p-4 bg-base-200 flex justify-center">
+              <div className="overflow-auto flex-1 min-h-[60vh] p-4 bg-base-200 flex justify-center">
                 <img
                   src={mediaState.blobUrl}
                   alt={`Submission image for ${item.name}`}
@@ -322,7 +282,7 @@ export function MediaViewerPane({
             )}
 
             {item.media?.kind === "video" && (
-              <div className="p-2 bg-black">
+              <div className="p-2 bg-black flex-1 flex items-center justify-center">
                 <video
                   controls
                   src={mediaState.blobUrl}
@@ -332,16 +292,16 @@ export function MediaViewerPane({
             )}
 
             {item.media?.kind === "binary" && (
-              <div className="p-8 text-center space-y-3">
-                <p className="text-sm">
-                  Browser inline preview is unavailable for this file format.
+              <div className="p-8 text-center space-y-3 flex-1 flex flex-col items-center justify-center">
+                <p className="text-xs opacity-75">
+                  Inline preview is unavailable for this file format.
                 </p>
                 <a
                   href={mediaState.blobUrl}
                   download={mediaState.fileName}
                   className="btn btn-primary btn-sm"
                 >
-                  Download File
+                  Download
                 </a>
               </div>
             )}
@@ -349,7 +309,7 @@ export function MediaViewerPane({
         )}
 
       {!hasAttachedBinary && item.externalUrl.length === 0 && (
-        <div className="card bg-base-100 border border-base-300 p-6 text-center text-sm opacity-75">
+        <div className="flex-1 bg-base-200 border border-base-300 rounded-xl p-8 flex items-center justify-center text-center text-xs opacity-70">
           No file or external link is attached to this item.
         </div>
       )}

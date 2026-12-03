@@ -9,6 +9,11 @@ import { DiffView } from "./DiffView";
 import { GradingView } from "./GradingView";
 import { navigateToHash } from "./RouterHelper";
 
+/**
+ * Navigation target requested from the application sidebar while inside a room.
+ */
+export type RoomNavTarget = "dashboard" | "global_diff";
+
 type WorkspaceSubView =
   | { kind: "dashboard" }
   | { kind: "grading"; item: SubmissionItem }
@@ -20,8 +25,11 @@ interface RoomWorkspacePageProps {
   roomId: string;
   judgeName: string;
   isHost: boolean;
+  navRequest: { target: RoomNavTarget; nonce: number } | null;
   onJudgeNameChange: (name: string) => void;
   onSessionStateChange: (isHost: boolean) => void;
+  onHostOnlineChange: (online: boolean) => void;
+  onActiveSectionChange: (section: "dashboard" | "grading" | "diff") => void;
 }
 
 /**
@@ -35,25 +43,50 @@ export function RoomWorkspacePage({
   roomId,
   judgeName,
   isHost,
+  navRequest,
   onJudgeNameChange,
   onSessionStateChange,
+  onHostOnlineChange,
+  onActiveSectionChange,
 }: RoomWorkspacePageProps): ReactElement {
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
   const [subView, setSubView] = useState<WorkspaceSubView>({
     kind: "dashboard",
   });
+  const [lastNavNonce, setLastNavNonce] = useState<number | null>(null);
   const [passwordInput, setPasswordInput] = useState<string>("");
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
+
+  if (navRequest !== null && navRequest.nonce !== lastNavNonce) {
+    setLastNavNonce(navRequest.nonce);
+    setSubView({ kind: navRequest.target });
+  }
+
+  useEffect(() => {
+    if (subView.kind === "grading") {
+      onActiveSectionChange("grading");
+      return;
+    }
+    if (subView.kind === "item_diff" || subView.kind === "global_diff") {
+      onActiveSectionChange("diff");
+      return;
+    }
+    onActiveSectionChange("dashboard");
+  }, [onActiveSectionChange, subView.kind]);
 
   useEffect(() => {
     let active = true;
     void controller
       .getSnapshot()
       .then((current) => {
-        if (active && current.config.roomId === roomId) {
+        if (!active) {
+          return;
+        }
+        if (current.config.roomId === roomId) {
           setSnapshot(current);
-        } else if (active) {
+          onHostOnlineChange(current.hostOnline);
+        } else {
           setSnapshot(null);
         }
       })
@@ -66,6 +99,7 @@ export function RoomWorkspacePage({
     const unsubscribe = controller.subscribe((updated) => {
       if (updated.config.roomId === roomId) {
         setSnapshot(updated);
+        onHostOnlineChange(updated.hostOnline);
       }
     });
 
@@ -73,7 +107,7 @@ export function RoomWorkspacePage({
       active = false;
       unsubscribe();
     };
-  }, [controller, roomId]);
+  }, [controller, onHostOnlineChange, roomId]);
 
   const handleDirectJoin = async (
     event: SyntheticEvent<HTMLFormElement>,
@@ -82,7 +116,7 @@ export function RoomWorkspacePage({
     setJoinError(null);
     const trimmedJudge = judgeName.trim();
     if (trimmedJudge.length === 0) {
-      setJoinError("Enter your judge display name first.");
+      setJoinError("Enter your display name first.");
       return;
     }
     setIsConnecting(true);
@@ -94,6 +128,7 @@ export function RoomWorkspacePage({
         password: passwordInput.trim(),
       });
       onSessionStateChange(false);
+      onHostOnlineChange(joined.hostOnline);
       setSnapshot(joined);
     } catch (error: unknown) {
       setJoinError(toErrorMessage(error));
@@ -117,6 +152,7 @@ export function RoomWorkspacePage({
       saveJudgeName(resolvedName);
       onJudgeNameChange(resolvedName);
       onSessionStateChange(true);
+      onHostOnlineChange(restored.hostOnline);
       setSnapshot(restored);
     } catch (error: unknown) {
       setJoinError(toErrorMessage(error));
@@ -127,27 +163,32 @@ export function RoomWorkspacePage({
 
   if (snapshot === null) {
     return (
-      <div className="max-w-md mx-auto card bg-base-100 border border-base-300 shadow-sm">
+      <div className="max-w-md mx-auto card bg-base-100 border border-base-300 mt-8">
         <form
           onSubmit={(event) => {
             void handleDirectJoin(event);
           }}
           className="card-body gap-4"
         >
-          <h1 className="card-title text-xl">Enter Room {roomId}</h1>
+          <div>
+            <h2 className="text-lg font-bold">Enter Room</h2>
+            <p className="text-xs font-mono opacity-70 mt-0.5">{roomId}</p>
+          </div>
           {joinError !== null && (
-            <div role="alert" className="alert alert-error text-sm">
+            <div role="alert" className="alert alert-error text-xs">
               <span>{joinError}</span>
             </div>
           )}
           <div className="form-control">
-            <label htmlFor="direct-judge-name" className="label">
-              <span className="label-text font-medium">Judge Display Name</span>
+            <label htmlFor="direct-judge-name" className="label py-1">
+              <span className="label-text text-xs font-medium opacity-75">
+                Name
+              </span>
             </label>
             <input
               id="direct-judge-name"
               type="text"
-              className="input input-bordered"
+              className="input input-bordered w-full"
               required
               value={judgeName}
               onChange={(event) => {
@@ -156,14 +197,16 @@ export function RoomWorkspacePage({
             />
           </div>
           <div className="form-control">
-            <label htmlFor="direct-room-password" className="label">
-              <span className="label-text font-medium">Room Password</span>
+            <label htmlFor="direct-room-password" className="label py-1">
+              <span className="label-text text-xs font-medium opacity-75">
+                Password
+              </span>
             </label>
             <input
               id="direct-room-password"
               type="password"
               autoComplete="current-password"
-              className="input input-bordered"
+              className="input input-bordered w-full"
               required
               value={passwordInput}
               onChange={(event) => {
@@ -171,7 +214,7 @@ export function RoomWorkspacePage({
               }}
             />
           </div>
-          <div className="flex flex-wrap justify-between gap-2">
+          <div className="flex flex-wrap justify-between gap-2 pt-1">
             <button
               type="button"
               className="btn btn-outline btn-sm"
@@ -180,14 +223,14 @@ export function RoomWorkspacePage({
                 void handleRestoreAsHost();
               }}
             >
-              Restore as Host
+              Restore
             </button>
             <button
               type="submit"
               className="btn btn-primary btn-sm"
               disabled={isConnecting}
             >
-              {isConnecting ? "Joining..." : "Join as Judge"}
+              {isConnecting ? "Joining..." : "Join"}
             </button>
           </div>
         </form>
@@ -280,14 +323,14 @@ export function RoomWorkspacePage({
       <div className="flex justify-start">
         <button
           type="button"
-          className="btn btn-xs btn-ghost"
+          className="btn btn-xs btn-ghost opacity-75"
           onClick={() => {
             void controller.leaveRoom().then(() => {
               navigateToHash("/");
             });
           }}
         >
-          Leave Room
+          Leave
         </button>
       </div>
     </div>

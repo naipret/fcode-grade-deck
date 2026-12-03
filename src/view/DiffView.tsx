@@ -92,10 +92,9 @@ export function DiffView({
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-xl font-bold">Global Score Disagreement</h2>
-            <p className="text-sm opacity-75">
-              Items with at least two visible reviews sorted by descending total
-              score spread.
+            <h2 className="text-xl font-bold">Diff</h2>
+            <p className="text-xs opacity-70 mt-0.5">
+              Items with two or more visible reviews sorted by score spread.
             </p>
           </div>
           <button
@@ -103,7 +102,7 @@ export function DiffView({
             className="btn btn-sm btn-outline"
             onClick={onBackToDashboard}
           >
-            Back to Dashboard
+            Back
           </button>
         </div>
 
@@ -111,39 +110,43 @@ export function DiffView({
           tabIndex={0}
           role="region"
           aria-labelledby="global-diff-caption"
-          className="overflow-x-auto bg-base-100 rounded-box border border-base-300 shadow-sm"
+          className="overflow-x-auto bg-base-100 rounded-xl border border-base-300"
         >
-          <table className="table table-zebra">
-            <caption
-              id="global-diff-caption"
-              className="text-left px-4 py-2 font-semibold text-sm"
-            >
-              Multi-Review Items Sorted by Total Score Spread
+          <table className="table table-sm">
+            <caption id="global-diff-caption" className="sr-only">
+              Multi-review items sorted by total score spread
             </caption>
-            <thead>
+            <thead className="bg-base-200 text-xs uppercase tracking-wider">
               <tr>
                 <th scope="col">ID</th>
                 <th scope="col">Name</th>
                 <th scope="col">Reviews</th>
-                <th scope="col">Total Diff</th>
-                <th scope="col">Max Criterion Diff</th>
-                <th scope="col">Warning</th>
-                <th scope="col">Action</th>
+                <th scope="col">Total</th>
+                <th scope="col">Criterion</th>
+                <th scope="col">Status</th>
+                <th scope="col" className="text-right">
+                  Action
+                </th>
               </tr>
             </thead>
             <tbody>
               {globalDiffs.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="text-center py-6 opacity-70">
+                  <td
+                    colSpan={7}
+                    className="text-center py-8 opacity-70 text-xs"
+                  >
                     No items currently have two or more visible reviews.
                   </td>
                 </tr>
               )}
               {globalDiffs.map((summary) => (
-                <tr key={summary.item.id}>
+                <tr key={summary.item.id} className="hover:bg-base-200/60">
                   <td className="font-mono text-xs">{summary.item.id}</td>
-                  <td>{summary.item.name}</td>
-                  <td>{summary.grades.length}</td>
+                  <td className="max-w-xs truncate" title={summary.item.name}>
+                    {summary.item.name}
+                  </td>
+                  <td className="font-mono">{summary.grades.length}</td>
                   <td className="font-mono tabular-nums">
                     {summary.totalDiff}
                   </td>
@@ -153,14 +156,14 @@ export function DiffView({
                   <td>
                     {summary.hasTotalDiffWarning ||
                     summary.hasCriterionDiffWarning ? (
-                      <span className="badge badge-warning badge-sm">
-                        Exceeds Threshold
+                      <span className="badge badge-secondary badge-xs">
+                        Flagged
                       </span>
                     ) : (
-                      <span className="badge badge-ghost badge-sm">Normal</span>
+                      <span className="badge badge-ghost badge-xs">Normal</span>
                     )}
                   </td>
-                  <td>
+                  <td className="text-right">
                     <button
                       type="button"
                       className="btn btn-xs btn-primary"
@@ -168,7 +171,7 @@ export function DiffView({
                         onSelectItem(summary.item);
                       }}
                     >
-                      Inspect Diff
+                      Compare
                     </button>
                   </td>
                 </tr>
@@ -195,15 +198,26 @@ export function DiffView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-base-100 p-4 rounded-box border border-base-300 shadow-sm">
-        <div>
-          <h2 className="text-xl font-bold">
-            Item Diff: {selectedItem.id} - {selectedItem.name}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-base-100 p-4 rounded-xl border border-base-300">
+        <div className="min-w-0">
+          <h2
+            className="text-lg font-bold truncate"
+            title={`${selectedItem.id} · ${selectedItem.name}`}
+          >
+            {selectedItem.id} · {selectedItem.name}
           </h2>
-          <p className="text-sm opacity-75">
-            Total Diff: {itemDiff.totalDiff} | Max Criterion Diff:{" "}
-            {itemDiff.maxCriterionDiff}
-          </p>
+          <div className="flex flex-wrap items-center gap-2 mt-1">
+            <span
+              className={`badge badge-xs font-mono ${
+                itemDiff.hasTotalDiffWarning ? "badge-secondary" : "badge-ghost"
+              }`}
+            >
+              Total Diff: {itemDiff.totalDiff}
+            </span>
+            <span className="badge badge-ghost badge-xs font-mono">
+              Max Criterion: {itemDiff.maxCriterionDiff}
+            </span>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -213,7 +227,7 @@ export function DiffView({
               setShowMediaPreview((prev) => !prev);
             }}
           >
-            {showMediaPreview ? "Hide Media Preview" : "Show Media Preview"}
+            {showMediaPreview ? "Hide" : "Preview"}
           </button>
           {snapshot.config.rules.allowRegrading && (
             <button
@@ -223,7 +237,7 @@ export function DiffView({
                 onRegradeItem(selectedItem);
               }}
             >
-              Regrade Item
+              Regrade
             </button>
           )}
           <button
@@ -231,144 +245,136 @@ export function DiffView({
             className="btn btn-sm btn-ghost"
             onClick={onBackToDashboard}
           >
-            Back to Dashboard
+            Back
           </button>
         </div>
       </div>
 
       {actionError !== null && (
-        <div role="alert" className="alert alert-error">
+        <div role="alert" className="alert alert-error text-xs">
           <span>{actionError}</span>
         </div>
       )}
 
       {showMediaPreview && (
-        <div className="bg-base-100 p-4 rounded-box border border-base-300">
+        <div className="bg-base-100 p-4 rounded-xl border border-base-300">
           <MediaViewerPane controller={controller} item={selectedItem} />
         </div>
       )}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-        {itemGrades.map((grade) => (
-          <div
-            key={grade.id}
-            className="card bg-base-100 border border-base-300 shadow-sm"
-          >
-            <div className="card-body p-4 gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-bold text-sm">{grade.judgeName}</h3>
-                <span className="badge badge-primary font-mono">
-                  {grade.totalScore}
-                </span>
-              </div>
-              <p className="text-xs opacity-70">
-                Submitted {new Date(grade.updatedAt).toLocaleString()}
-              </p>
-              <p className="text-sm bg-base-200 p-2 rounded min-h-12">
-                {grade.comment.trim().length > 0
-                  ? grade.comment
-                  : "No comment provided."}
-              </p>
-              {isHost && (
-                <div className="card-actions justify-end">
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-error btn-outline"
-                    onClick={() => {
-                      openDeleteDialog(grade);
-                    }}
-                  >
-                    Delete Review
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
 
       <div
         tabIndex={0}
         role="region"
         aria-labelledby="item-diff-caption"
-        className="overflow-x-auto bg-base-100 rounded-box border border-base-300 shadow-sm"
+        className="overflow-x-auto bg-base-100 rounded-xl border border-base-300"
       >
         <table className="table table-sm">
-          <caption
-            id="item-diff-caption"
-            className="text-left px-4 py-2 font-semibold text-sm"
-          >
-            Per-Criterion Score Comparison
+          <caption id="item-diff-caption" className="sr-only">
+            Criterion score comparison across judges
           </caption>
-          <thead>
+          <thead className="bg-base-200 text-xs uppercase tracking-wider">
             <tr>
               <th scope="col">Criterion</th>
-              <th scope="col">Max</th>
               {itemGrades.map((grade) => (
-                <th scope="col" key={grade.id}>
+                <th key={grade.id} scope="col">
                   {grade.judgeName}
                 </th>
               ))}
-              <th scope="col">Diff</th>
+              <th scope="col" className="text-right">
+                Spread
+              </th>
             </tr>
           </thead>
           <tbody>
             {itemDiff.criterionEntries.map((entry) => (
               <tr
                 key={entry.criterion.id}
-                className={entry.exceedsThreshold ? "bg-warning/20" : undefined}
+                className={entry.exceedsThreshold ? "bg-secondary/15" : ""}
               >
                 <td className="font-medium">{entry.criterion.name}</td>
-                <td className="font-mono text-xs">
-                  {entry.criterion.maxScore}
-                </td>
                 {itemGrades.map((grade) => (
                   <td key={grade.id} className="font-mono tabular-nums">
-                    {entry.scoresByJudge[grade.judgeName] ?? "-"}
+                    {grade.scores[entry.criterion.id] ?? 0}
                   </td>
                 ))}
-                <td className="font-mono font-semibold tabular-nums">
+                <td className="text-right font-mono font-semibold tabular-nums">
                   {entry.diff}
                 </td>
               </tr>
             ))}
+            <tr className="font-bold border-t-2 border-base-300">
+              <td>Total</td>
+              {itemGrades.map((grade) => (
+                <td key={grade.id} className="font-mono tabular-nums">
+                  {grade.totalScore}
+                </td>
+              ))}
+              <td className="text-right font-mono tabular-nums">
+                {itemDiff.totalDiff}
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>
 
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {itemGrades.map((grade) => (
+          <div
+            key={grade.id}
+            className="card bg-base-100 border border-base-300"
+          >
+            <div className="card-body p-4 gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-sm truncate">
+                  {grade.judgeName} ({grade.totalScore})
+                </span>
+                {isHost && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-error btn-outline shrink-0"
+                    onClick={() => {
+                      openDeleteDialog(grade);
+                    }}
+                  >
+                    Delete
+                  </button>
+                )}
+              </div>
+              <p className="text-xs opacity-80 whitespace-pre-wrap">
+                {grade.comment.trim().length > 0
+                  ? grade.comment
+                  : "No comment."}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+
       <dialog
         ref={confirmDialogRef}
-        aria-labelledby="delete-review-dialog-title"
-        className="modal"
+        className="modal-box bg-base-100 border border-base-300 p-5 rounded-xl w-full max-w-sm m-auto"
       >
-        <div className="modal-box">
-          <h1 id="delete-review-dialog-title" className="font-bold text-lg">
-            Delete Judge Review
-          </h1>
-          <p className="py-3 text-sm">
-            Remove the review submitted by{" "}
-            <span className="font-semibold">
-              {deleteTarget?.judgeName ?? "this judge"}
-            </span>{" "}
-            for item {selectedItem.id}? This action cannot be undone.
+        <div className="space-y-4">
+          <h3 className="text-base font-bold">Delete Review</h3>
+          <p className="text-xs opacity-80">
+            Remove the review submitted by {deleteTarget?.judgeName ?? ""}?
           </p>
-          <div className="modal-action">
+          <div className="flex justify-end gap-2">
             <button
               type="button"
-              className="btn btn-ghost"
-              autoFocus
+              className="btn btn-sm btn-ghost"
               onClick={closeDeleteDialog}
             >
               Cancel
             </button>
             <button
               type="button"
-              className="btn btn-error"
+              className="btn btn-sm btn-error"
               onClick={() => {
                 void confirmDeleteGrade();
               }}
             >
-              Delete Review
+              Delete
             </button>
           </div>
         </div>
