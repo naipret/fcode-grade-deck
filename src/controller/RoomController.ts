@@ -63,6 +63,10 @@ export class RoomController {
     return this.transport.listStoredRooms();
   }
 
+  public deleteStoredRoom(roomId: string): Promise<void> {
+    return this.transport.deleteStoredRoom(roomId);
+  }
+
   public updateRules(rules: RoomRules): Promise<RoomSnapshot> {
     return this.transport.updateRules(rules);
   }

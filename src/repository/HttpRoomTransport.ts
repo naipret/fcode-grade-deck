@@ -151,6 +151,16 @@ export class HttpRoomTransport implements IRoomTransport {
     return response.rooms;
   }
 
+  public async deleteStoredRoom(roomId: string): Promise<void> {
+    if (this.activeRoomId === roomId) {
+      await this.leaveRoom();
+    }
+    await this.fetchJson<{ deleted: boolean }>(
+      `/api/rooms/${encodeURIComponent(roomId)}`,
+      { method: "DELETE" },
+    );
+  }
+
   public async updateRules(rules: RoomRules): Promise<RoomSnapshot> {
     const { roomId, passwordHash } = this.requireSession();
     const response = await this.fetchJson<{ snapshot: RoomSnapshot }>(

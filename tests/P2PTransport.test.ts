@@ -319,5 +319,11 @@ describe("P2PRoomTransport", () => {
     await judgeOne.leaveRoom();
     await judgeTwo.leaveRoom();
     await hostTransport.leaveRoom();
+
+    await hostTransport.deleteStoredRoom("p2p-room-1");
+    expect(await hostTransport.listStoredRooms()).toHaveLength(0);
+    await expect(
+      hostTransport.restoreHostRoom("p2p-room-1", "secret-password"),
+    ).rejects.toThrow();
   });
 });

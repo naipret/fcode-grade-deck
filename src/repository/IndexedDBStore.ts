@@ -99,6 +99,44 @@ export class IndexedDBStore {
   }
 
   /**
+   * Deletes a stored host room and all associated binary media entries.
+   *
+   * @param roomId room identifier
+   */
+  public async deleteRoomState(roomId: string): Promise<void> {
+    this.memoryRooms.delete(roomId);
+    const keyPrefix = `${roomId}:`;
+    for (const key of Array.from(this.memoryMedia.keys())) {
+      if (key.startsWith(keyPrefix)) {
+        this.memoryMedia.delete(key);
+      }
+    }
+    const db = await this.openDatabase();
+    if (db === null) {
+      return;
+    }
+    try {
+      const mediaKeys = await readAllIdbKeys(db, MEDIA_STORE);
+      await runIdbTransaction(
+        db,
+        [ROOMS_STORE, MEDIA_STORE],
+        "readwrite",
+        (tx) => {
+          tx.objectStore(ROOMS_STORE).delete(roomId);
+          const mediaStore = tx.objectStore(MEDIA_STORE);
+          for (const key of mediaKeys) {
+            if (typeof key === "string" && key.startsWith(keyPrefix)) {
+              mediaStore.delete(key);
+            }
+          }
+        },
+      );
+    } finally {
+      db.close();
+    }
+  }
+
+  /**
    * Lists summaries of all locally persisted host rooms ordered by newest first.
    *
    * @returns array of RoomSummary objects
@@ -302,6 +340,22 @@ function readAllIdbRecords<T>(
     };
     request.onerror = (): void => {
       reject(new Error(`Failed to list records in ${storeName}.`));
+    };
+  });
+}
+
+function readAllIdbKeys(
+  db: IDBDatabase,
+  storeName: string,
+): Promise<IDBValidKey[]> {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([storeName], "readonly");
+    const request = transaction.objectStore(storeName).getAllKeys();
+    request.onsuccess = (): void => {
+      resolve(request.result);
+    };
+    request.onerror = (): void => {
+      reject(new Error(`Failed to list keys in ${storeName}.`));
     };
   });
 }

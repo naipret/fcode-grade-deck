@@ -2,6 +2,7 @@ import {
   mkdirSync,
   createReadStream,
   createWriteStream,
+  rmSync,
   statSync,
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -494,6 +495,24 @@ export class SqliteRoomRepository {
       items: snapshot.items,
       grades: snapshot.grades,
     };
+  }
+
+  public deleteRoom(roomId: string): boolean {
+    let changes = 0;
+    this.runInTransaction(() => {
+      const result = this.db
+        .prepare("DELETE FROM rooms WHERE room_id = ?")
+        .run(roomId);
+      changes = Number(result.changes);
+    });
+    if (changes > 0) {
+      const roomDir = path.dirname(this.resolveRoomMediaDir(roomId));
+      if (roomDir.startsWith(`${this.dataDir}${path.sep}`)) {
+        rmSync(roomDir, { recursive: true, force: true });
+      }
+      return true;
+    }
+    return false;
   }
 
   private initializeSchema(): void {

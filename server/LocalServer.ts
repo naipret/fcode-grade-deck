@@ -241,6 +241,19 @@ export class LocalServer {
     }
 
     const method = request.method ?? "GET";
+    if (method === "DELETE" && tail.length === 0) {
+      this.repository.deleteRoom(roomId);
+      const clients = this.sseClientsByRoom.get(roomId);
+      if (clients !== undefined) {
+        for (const client of clients) {
+          client.end();
+        }
+        this.sseClientsByRoom.delete(roomId);
+      }
+      sendJson(response, 200, { deleted: true });
+      return;
+    }
+
     if (method === "POST" && tail.length === 1 && tail[0] === "join") {
       const body = JoinRoomBodySchema.parse(await readJsonBody(request));
       if (!this.repository.verifyPasswordHash(roomId, body.passwordHash)) {

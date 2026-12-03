@@ -293,6 +293,13 @@ export class P2PRoomTransport implements IRoomTransport {
     return this.store.listRoomSummaries();
   }
 
+  public async deleteStoredRoom(roomId: string): Promise<void> {
+    if (this.snapshot?.config.roomId === roomId) {
+      await this.leaveRoom();
+    }
+    await this.store.deleteRoomState(roomId);
+  }
+
   public async updateRules(rules: RoomRules): Promise<RoomSnapshot> {
     const current = this.requireHostSnapshot();
     current.config = { ...current.config, rules };

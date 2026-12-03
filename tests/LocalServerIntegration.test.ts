@@ -212,6 +212,10 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     const fetchedMedia = await judgeTransport.fetchMedia("CAND-01");
     expect(fetchedMedia.bytes.byteLength).toBe(mediaPayload.byteLength);
 
+    await hostTransport.deleteStoredRoom("http-room-1");
+    const roomsAfterDelete = await judgeTransport.listStoredRooms();
+    expect(roomsAfterDelete).toHaveLength(0);
+
     await hostTransport.leaveRoom();
     await judgeTransport.leaveRoom();
     await judgeBeta.leaveRoom();

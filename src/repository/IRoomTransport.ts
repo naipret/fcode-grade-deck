@@ -91,6 +91,8 @@ export interface IRoomTransport {
 
   listStoredRooms(): Promise<RoomSummary[]>;
 
+  deleteStoredRoom(roomId: string): Promise<void>;
+
   updateRules(rules: RoomRules): Promise<RoomSnapshot>;
 
   updateItems(
