@@ -27,6 +27,7 @@ interface DashboardViewProps {
   judgeName: string;
   judgeId: string;
   isHost: boolean;
+  onHostAuthenticated: () => void;
   onStartGradingItem: (item: SubmissionItem) => void;
   onOpenItemDiff: (item: SubmissionItem) => void;
   onOpenGlobalDiff: () => void;
@@ -44,6 +45,7 @@ export function DashboardView({
   judgeName,
   judgeId,
   isHost,
+  onHostAuthenticated,
   onStartGradingItem,
   onOpenItemDiff,
   onOpenGlobalDiff,
@@ -66,7 +68,12 @@ export function DashboardView({
     holderName: string;
     holderId?: string;
   } | null>(null);
+  const [hostAuthPassword, setHostAuthPassword] = useState<string>("");
+  const [hostAuthError, setHostAuthError] = useState<string | null>(null);
+  const [isAuthenticatingHost, setIsAuthenticatingHost] =
+    useState<boolean>(false);
   const settingsDialogRef = useRef<HTMLDialogElement | null>(null);
+  const hostAuthDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const effectiveCutoff = isHost
     ? snapshot.config.rules.passCutoff
@@ -299,8 +306,40 @@ export function DashboardView({
   };
 
   const openSettingsDialog = (): void => {
+    if (!isHost) {
+      setHostAuthPassword("");
+      setHostAuthError(null);
+      hostAuthDialogRef.current?.showModal();
+      return;
+    }
     setDraftRules(snapshot.config.rules);
     settingsDialogRef.current?.showModal();
+  };
+
+  const handleHostAuthSubmit = async (
+    event: SyntheticEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    if (hostAuthPassword.trim().length === 0) {
+      setHostAuthError("Enter the Host Password.");
+      return;
+    }
+    setHostAuthError(null);
+    setIsAuthenticatingHost(true);
+    try {
+      const updated = await controller.authenticateHost(
+        hostAuthPassword.trim(),
+      );
+      onHostAuthenticated();
+      hostAuthDialogRef.current?.close();
+      setHostAuthPassword("");
+      setDraftRules(updated.config.rules);
+      settingsDialogRef.current?.showModal();
+    } catch (error: unknown) {
+      setHostAuthError(toErrorMessage(error));
+    } finally {
+      setIsAuthenticatingHost(false);
+    }
   };
 
   const handleSaveSettings = async (
@@ -325,17 +364,12 @@ export function DashboardView({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2
-              className="text-xl font-bold truncate"
-              title={snapshot.config.title}
-            >
-              {snapshot.config.title}
-            </h2>
-            <span className="text-xs font-mono px-2 py-0.5 rounded bg-base-100 border border-base-300 opacity-80">
-              {snapshot.config.roomId}
-            </span>
-          </div>
+          <h2
+            className="text-xl font-bold truncate"
+            title={snapshot.config.title}
+          >
+            {snapshot.config.title}
+          </h2>
           <p className="text-xs opacity-70 mt-0.5 truncate">
             Host: {snapshot.config.hostName} · Peers: {snapshot.connectedPeers}
           </p>
@@ -351,15 +385,13 @@ export function DashboardView({
           >
             {copiedLink ? "Copied" : "Share"}
           </button>
-          {isHost && (
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              onClick={openSettingsDialog}
-            >
-              Settings
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            onClick={openSettingsDialog}
+          >
+            Settings
+          </button>
           <button
             type="button"
             className="btn btn-sm btn-primary"
@@ -511,7 +543,7 @@ export function DashboardView({
           )}
           <button
             type="button"
-            className="btn btn-xs btn-ghost"
+            className="btn btn-xs btn-outline"
             onClick={() => {
               void handleRefresh();
             }}
@@ -590,7 +622,7 @@ export function DashboardView({
                       {isHost && row.activeLock !== undefined && (
                         <button
                           type="button"
-                          className="btn btn-xs btn-ghost"
+                          className="btn btn-xs btn-outline"
                           onClick={() => {
                             if (row.activeLock !== undefined) {
                               setUnlockTarget({
@@ -878,7 +910,7 @@ export function DashboardView({
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                className="btn btn-sm btn-ghost"
+                className="btn btn-sm btn-outline"
                 onClick={() => {
                   settingsDialogRef.current?.close();
                 }}
@@ -887,6 +919,76 @@ export function DashboardView({
               </button>
               <button type="submit" className="btn btn-sm btn-primary">
                 Save
+              </button>
+            </div>
+          </form>
+        </div>
+        <form method="dialog" className="modal-backdrop">
+          <button type="submit" aria-label="Close">
+            close
+          </button>
+        </form>
+      </dialog>
+
+      <dialog ref={hostAuthDialogRef} className="modal">
+        <div className="modal-box bg-base-100 border border-base-300 max-w-sm">
+          <form
+            onSubmit={(event) => {
+              void handleHostAuthSubmit(event);
+            }}
+            className="space-y-4"
+          >
+            <div>
+              <h3 className="text-base font-bold">Host Access</h3>
+              <p className="text-xs text-base-content/75 mt-1">
+                Enter the Host Password to unlock room settings and host
+                actions.
+              </p>
+            </div>
+            {hostAuthError !== null && (
+              <div role="alert" className="alert alert-error text-xs">
+                <span>{hostAuthError}</span>
+              </div>
+            )}
+            <div className="form-control">
+              <label htmlFor="settings-host-password" className="label py-1">
+                <span className="label-text text-xs font-medium">
+                  Host Password{" "}
+                  <span className="text-error" aria-hidden="true">
+                    *
+                  </span>
+                </span>
+              </label>
+              <input
+                id="settings-host-password"
+                type="password"
+                autoComplete="current-password"
+                className="input input-bordered w-full"
+                required
+                value={hostAuthPassword}
+                onChange={(event) => {
+                  setHostAuthPassword(event.target.value);
+                  setHostAuthError(null);
+                }}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                disabled={isAuthenticatingHost}
+                onClick={() => {
+                  hostAuthDialogRef.current?.close();
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-sm btn-primary"
+                disabled={isAuthenticatingHost}
+              >
+                {isAuthenticatingHost ? "Verifying..." : "Unlock"}
               </button>
             </div>
           </form>

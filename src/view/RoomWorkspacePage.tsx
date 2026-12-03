@@ -60,7 +60,6 @@ export function RoomWorkspacePage({
   });
   const [lastNavNonce, setLastNavNonce] = useState<number | null>(null);
   const [roomPasswordInput, setRoomPasswordInput] = useState<string>("");
-  const [hostPasswordInput, setHostPasswordInput] = useState<string>("");
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState<boolean>(false);
@@ -151,30 +150,6 @@ export function RoomWorkspacePage({
     }
   };
 
-  const handleRestoreAsHost = async (): Promise<void> => {
-    setJoinError(null);
-    setIsConnecting(true);
-    try {
-      const restored = await controller.restoreHostRoom(
-        roomId,
-        hostPasswordInput.trim(),
-      );
-      const resolvedName =
-        judgeName.trim().length > 0
-          ? judgeName.trim()
-          : restored.config.hostName;
-      saveJudgeName(resolvedName);
-      onJudgeNameChange(resolvedName);
-      onSessionStateChange(true);
-      onHostOnlineChange(restored.hostOnline);
-      setSnapshot(restored);
-    } catch (error: unknown) {
-      setJoinError(toErrorMessage(error));
-    } finally {
-      setIsConnecting(false);
-    }
-  };
-
   if (snapshot === null) {
     return (
       <div className="max-w-md mx-auto card bg-base-100 border border-base-300 mt-8">
@@ -195,8 +170,11 @@ export function RoomWorkspacePage({
           )}
           <div className="form-control">
             <label htmlFor="direct-judge-name" className="label py-1">
-              <span className="label-text text-xs font-medium opacity-75">
-                Name
+              <span className="label-text text-xs font-medium">
+                Name{" "}
+                <span className="text-error" aria-hidden="true">
+                  *
+                </span>
               </span>
             </label>
             <input
@@ -212,8 +190,11 @@ export function RoomWorkspacePage({
           </div>
           <div className="form-control">
             <label htmlFor="direct-room-password" className="label py-1">
-              <span className="label-text text-xs font-medium opacity-75">
-                Room Password
+              <span className="label-text text-xs font-medium">
+                Room Password{" "}
+                <span className="text-error" aria-hidden="true">
+                  *
+                </span>
               </span>
             </label>
             <input
@@ -228,34 +209,7 @@ export function RoomWorkspacePage({
               }}
             />
           </div>
-          <div className="form-control">
-            <label htmlFor="direct-host-password" className="label py-1">
-              <span className="label-text text-xs font-medium opacity-75">
-                Host Password
-              </span>
-            </label>
-            <input
-              id="direct-host-password"
-              type="password"
-              autoComplete="current-password"
-              className="input input-bordered w-full"
-              value={hostPasswordInput}
-              onChange={(event) => {
-                setHostPasswordInput(event.target.value);
-              }}
-            />
-          </div>
-          <div className="flex flex-wrap justify-between gap-2 pt-1">
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              disabled={isConnecting}
-              onClick={() => {
-                void handleRestoreAsHost();
-              }}
-            >
-              Restore
-            </button>
+          <div className="flex justify-end pt-1">
             <button
               type="submit"
               className="btn btn-primary btn-sm"
@@ -345,6 +299,9 @@ export function RoomWorkspacePage({
         judgeName={judgeName || snapshot.config.hostName}
         judgeId={judgeId}
         isHost={isHost}
+        onHostAuthenticated={() => {
+          onSessionStateChange(true);
+        }}
         onStartGradingItem={(item) => {
           setSubView({ kind: "grading", item });
         }}
@@ -358,7 +315,7 @@ export function RoomWorkspacePage({
       <div className="flex justify-start">
         <button
           type="button"
-          className="btn btn-xs btn-ghost text-base-content/75"
+          className="btn btn-xs btn-outline btn-error"
           onClick={() => {
             setConfirmLeaveOpen(true);
           }}
