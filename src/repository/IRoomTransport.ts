@@ -1,0 +1,125 @@
+import type {
+  MediaUploadEntry,
+  RoomBackup,
+  RoomRules,
+  RoomSnapshot,
+  RoomSummary,
+  Rubric,
+  SubmissionItem,
+  TransportMode,
+} from "../model/DomainTypes";
+
+/**
+ * Parameters required to initialize and host a new grading room.
+ */
+export interface CreateRoomRequest {
+  roomId: string;
+  title: string;
+  hostName: string;
+  password: string;
+  rules: RoomRules;
+  rubric: Rubric;
+  items: SubmissionItem[];
+  mediaEntries: MediaUploadEntry[];
+}
+
+/**
+ * Parameters required for a judge to authenticate and join an existing room.
+ */
+export interface JoinRoomRequest {
+  roomId: string;
+  judgeName: string;
+  password: string;
+}
+
+/**
+ * Outcome returned from lock acquisition or heartbeat operations.
+ */
+export interface LockActionResponse {
+  acquired: boolean;
+  holder?: string;
+  snapshot: RoomSnapshot;
+}
+
+/**
+ * Payload submitted when saving or updating a judge's item grade.
+ */
+export interface SubmitGradeRequest {
+  itemId: string;
+  judgeName: string;
+  scores: Record<string, number>;
+  comment: string;
+}
+
+/**
+ * Binary media payload downloaded from the host or server.
+ */
+export interface MediaFetchResult {
+  fileName: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}
+
+/**
+ * Callback invoked while chunked or streamed media bytes arrive.
+ */
+export type MediaProgressCallback = (
+  receivedBytes: number,
+  totalBytes: number,
+) => void;
+
+/**
+ * Observer notified whenever synchronized room state changes.
+ */
+export type TransportListener = (snapshot: RoomSnapshot) => void;
+
+/**
+ * Unified transport contract implemented by both P2P WebRTC and HTTP server backends.
+ */
+export interface IRoomTransport {
+  readonly mode: TransportMode;
+
+  createRoom(request: CreateRoomRequest): Promise<RoomSnapshot>;
+
+  restoreHostRoom(roomId: string, password: string): Promise<RoomSnapshot>;
+
+  joinRoom(request: JoinRoomRequest): Promise<RoomSnapshot>;
+
+  leaveRoom(): Promise<void>;
+
+  getSnapshot(): Promise<RoomSnapshot>;
+
+  listStoredRooms(): Promise<RoomSummary[]>;
+
+  updateRules(rules: RoomRules): Promise<RoomSnapshot>;
+
+  updateItems(
+    items: SubmissionItem[],
+    mediaEntries: MediaUploadEntry[],
+  ): Promise<RoomSnapshot>;
+
+  acquireLock(itemId: string, judgeName: string): Promise<LockActionResponse>;
+
+  heartbeatLock(itemId: string, judgeName: string): Promise<LockActionResponse>;
+
+  releaseLock(
+    itemId: string,
+    judgeName: string,
+    forceHost?: boolean,
+  ): Promise<RoomSnapshot>;
+
+  releaseLockBeacon(itemId: string, judgeName: string): void;
+
+  submitGrade(request: SubmitGradeRequest): Promise<RoomSnapshot>;
+
+  deleteGrade(itemId: string, gradeId: string): Promise<RoomSnapshot>;
+
+  fetchMedia(
+    itemId: string,
+    onProgress?: MediaProgressCallback,
+  ): Promise<MediaFetchResult>;
+
+  exportBackup(): Promise<RoomBackup>;
+
+  subscribe(listener: TransportListener): () => void;
+}

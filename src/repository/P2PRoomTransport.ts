@@ -1,0 +1,1160 @@
+import {
+  DEFAULT_ICE_SERVERS,
+  DEFAULT_P2P_RELAYS,
+} from "../config/DefaultRules";
+import {
+  acquireItemLock,
+  heartbeatItemLock,
+  pruneExpiredLocks,
+  releaseItemLock,
+} from "../controller/LockManager";
+import { computeGradeTotal } from "../controller/ScoringEngine";
+import type {
+  GradeRecord,
+  MediaUploadEntry,
+  RoomBackup,
+  RoomConfig,
+  RoomRules,
+  RoomSnapshot,
+  RoomSummary,
+  SubmissionItem,
+} from "../model/DomainTypes";
+import {
+  computeChallengeProof,
+  constantTimeEqual,
+  generateNonce,
+  hashRoomPassword,
+} from "../util/CryptoHelper";
+import { toErrorMessage } from "../util/GuardHelper";
+import type {
+  CreateRoomRequest,
+  IRoomTransport,
+  JoinRoomRequest,
+  LockActionResponse,
+  MediaFetchResult,
+  MediaProgressCallback,
+  SubmitGradeRequest,
+  TransportListener,
+} from "./IRoomTransport";
+import { IndexedDBStore } from "./IndexedDBStore";
+import {
+  MediaChunkMetadataSchema,
+  P2P_MEDIA_CHUNK_BYTES,
+  P2PControlMessageSchema,
+  type IP2PNetworkProvider,
+  type IP2PRoomConnection,
+  type MediaChunkMetadata,
+  type P2PControlMessage,
+  type P2PJsonValue,
+} from "./P2PProtocol";
+import { TrysteroNetworkProvider } from "./TrysteroProvider";
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
+const LOCK_PRUNE_INTERVAL_MS = 10000;
+
+interface PendingControlRequest {
+  resolve: (message: P2PControlMessage) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface PendingMediaTransfer {
+  itemId: string;
+  fileName: string;
+  mimeType: string;
+  totalBytes: number;
+  totalChunks: number;
+  chunks: (Uint8Array | undefined)[];
+  receivedChunks: number;
+  receivedBytes: number;
+  onProgress?: MediaProgressCallback;
+  resolve: (result: MediaFetchResult) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * Configuration options for P2PRoomTransport allowing dependency injection in tests.
+ */
+export interface P2PRoomTransportOptions {
+  networkProvider?: IP2PNetworkProvider;
+  store?: IndexedDBStore;
+  requestTimeoutMs?: number;
+  nowProvider?: () => number;
+}
+
+/**
+ * Serverless WebRTC peer-to-peer room transport backed by Trystero and IndexedDB.
+ */
+export class P2PRoomTransport implements IRoomTransport {
+  public readonly mode = "p2p" as const;
+
+  private readonly networkProvider: IP2PNetworkProvider;
+  private readonly store: IndexedDBStore;
+  private readonly requestTimeoutMs: number;
+  private readonly nowProvider: () => number;
+  private readonly listeners = new Set<TransportListener>();
+  private readonly mediaCache = new Map<string, MediaFetchResult>();
+  private readonly pendingControl = new Map<string, PendingControlRequest>();
+  private readonly pendingMedia = new Map<string, PendingMediaTransfer>();
+  private readonly pendingNonces = new Map<string, string>();
+  private readonly verifiedPeers = new Set<string>();
+
+  private connection: IP2PRoomConnection | null = null;
+  private sendControlFn:
+    | ((
+        data: P2PJsonValue,
+        targetPeers?: string | string[] | null,
+      ) => Promise<unknown[]>)
+    | null = null;
+  private sendMediaFn:
+    | ((
+        data: Uint8Array,
+        targetPeers?: string | string[] | null,
+        metadata?: P2PJsonValue,
+      ) => Promise<unknown[]>)
+    | null = null;
+
+  private snapshot: RoomSnapshot | null = null;
+  private isHost = false;
+  private hostPeerId: string | null = null;
+  private lockPruneTimer: ReturnType<typeof setInterval> | null = null;
+
+  public constructor(options: P2PRoomTransportOptions = {}) {
+    this.networkProvider =
+      options.networkProvider ?? new TrysteroNetworkProvider();
+    this.store = options.store ?? new IndexedDBStore();
+    this.requestTimeoutMs =
+      options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.nowProvider = options.nowProvider ?? ((): number => Date.now());
+  }
+
+  public async createRoom(request: CreateRoomRequest): Promise<RoomSnapshot> {
+    await this.leaveRoom();
+    const now = this.nowProvider();
+    const passwordHash = await hashRoomPassword(
+      request.roomId,
+      request.password,
+    );
+    const config: RoomConfig = {
+      roomId: request.roomId,
+      title: request.title,
+      hostName: request.hostName,
+      passwordHash,
+      createdAt: now,
+      rules: request.rules,
+      rubric: request.rubric,
+    };
+
+    const initialSnapshot: RoomSnapshot = {
+      config,
+      items: request.items,
+      grades: [],
+      locks: [],
+      connectedPeers: 0,
+      hostOnline: true,
+    };
+
+    await this.store.saveRoomState({
+      roomId: request.roomId,
+      config,
+      items: request.items,
+      grades: [],
+      updatedAt: now,
+    });
+    await this.store.saveMediaEntries(request.roomId, request.mediaEntries);
+
+    this.isHost = true;
+    this.snapshot = initialSnapshot;
+    this.connectNetwork(
+      request.roomId,
+      request.password,
+      request.rules.p2pRelays,
+      request.rules.iceServers,
+    );
+    this.startHostLockPruning();
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
+  public async restoreHostRoom(
+    roomId: string,
+    password: string,
+  ): Promise<RoomSnapshot> {
+    await this.leaveRoom();
+    const stored = await this.store.loadRoomState(roomId);
+    if (stored === null) {
+      throw new Error(`No stored room found for identifier ${roomId}.`);
+    }
+    const candidateHash = await hashRoomPassword(roomId, password);
+    if (!constantTimeEqual(candidateHash, stored.config.passwordHash)) {
+      throw new Error("Invalid room password for stored host room.");
+    }
+
+    this.isHost = true;
+    this.snapshot = {
+      config: stored.config,
+      items: stored.items,
+      grades: stored.grades,
+      locks: [],
+      connectedPeers: 0,
+      hostOnline: true,
+    };
+    this.connectNetwork(
+      roomId,
+      password,
+      stored.config.rules.p2pRelays,
+      stored.config.rules.iceServers,
+    );
+    this.startHostLockPruning();
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
+  public async joinRoom(request: JoinRoomRequest): Promise<RoomSnapshot> {
+    await this.leaveRoom();
+    this.isHost = false;
+    this.hostPeerId = null;
+
+    const relays = [...DEFAULT_P2P_RELAYS];
+    const iceServers = DEFAULT_ICE_SERVERS.map((entry) => ({ ...entry }));
+    this.connectNetwork(request.roomId, request.password, relays, iceServers);
+
+    const peerId = await this.waitForFirstPeer();
+    this.hostPeerId = peerId;
+
+    const challengeReqId = generateNonce(8);
+    const challengeRes = await this.sendControlAndWait(peerId, {
+      type: "challenge_req",
+      requestId: challengeReqId,
+    });
+    if (challengeRes.type !== "challenge_res") {
+      throw new Error("Host rejected challenge request.");
+    }
+
+    const passwordHash = await hashRoomPassword(
+      request.roomId,
+      request.password,
+    );
+    const proof = await computeChallengeProof(passwordHash, challengeRes.nonce);
+    const joinReqId = generateNonce(8);
+    const joinRes = await this.sendControlAndWait(peerId, {
+      type: "join_req",
+      requestId: joinReqId,
+      judgeName: request.judgeName.trim(),
+      nonce: challengeRes.nonce,
+      proof,
+    });
+
+    if (joinRes.type === "auth_err") {
+      await this.leaveRoom();
+      throw new Error(joinRes.message);
+    }
+    if (joinRes.type !== "join_ok") {
+      await this.leaveRoom();
+      throw new Error("Unexpected response during room authentication.");
+    }
+
+    this.snapshot = joinRes.snapshot;
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
+  public async leaveRoom(): Promise<void> {
+    if (this.lockPruneTimer !== null) {
+      clearInterval(this.lockPruneTimer);
+      this.lockPruneTimer = null;
+    }
+    this.clearPendingRequests(new Error("Transport session closed."));
+    this.pendingNonces.clear();
+    this.verifiedPeers.clear();
+    this.mediaCache.clear();
+    this.hostPeerId = null;
+    this.isHost = false;
+    this.snapshot = null;
+    this.sendControlFn = null;
+    this.sendMediaFn = null;
+
+    if (this.connection !== null) {
+      const conn = this.connection;
+      this.connection = null;
+      await conn.leave();
+    }
+  }
+
+  public getSnapshot(): Promise<RoomSnapshot> {
+    if (this.snapshot === null) {
+      return Promise.reject(new Error("No active grading room."));
+    }
+    return Promise.resolve(structuredClone(this.snapshot));
+  }
+
+  public listStoredRooms(): Promise<RoomSummary[]> {
+    return this.store.listRoomSummaries();
+  }
+
+  public async updateRules(rules: RoomRules): Promise<RoomSnapshot> {
+    const current = this.requireHostSnapshot();
+    current.config = { ...current.config, rules };
+    await this.persistHostSnapshot();
+    this.broadcastSnapshot();
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
+  public async updateItems(
+    items: SubmissionItem[],
+    mediaEntries: MediaUploadEntry[],
+  ): Promise<RoomSnapshot> {
+    const current = this.requireHostSnapshot();
+    current.items = items;
+    await this.store.saveMediaEntries(current.config.roomId, mediaEntries);
+    for (const entry of mediaEntries) {
+      this.mediaCache.delete(entry.itemId);
+    }
+    await this.persistHostSnapshot();
+    this.broadcastSnapshot();
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
+  public async acquireLock(
+    itemId: string,
+    judgeName: string,
+  ): Promise<LockActionResponse> {
+    if (this.isHost) {
+      return this.applyHostAcquireLock(itemId, judgeName);
+    }
+    const peerId = this.requireHostPeerId();
+    const response = await this.sendControlAndWait(peerId, {
+      type: "lock_req",
+      requestId: generateNonce(8),
+      itemId,
+      judgeName,
+    });
+    if (response.type !== "lock_res") {
+      throw new Error("Unexpected response while acquiring lock.");
+    }
+    this.snapshot = response.snapshot;
+    this.emitSnapshot();
+    return {
+      acquired: response.acquired,
+      ...(response.holder !== undefined ? { holder: response.holder } : {}),
+      snapshot: structuredClone(response.snapshot),
+    };
+  }
+
+  public async heartbeatLock(
+    itemId: string,
+    judgeName: string,
+  ): Promise<LockActionResponse> {
+    if (this.isHost) {
+      return this.applyHostHeartbeatLock(itemId, judgeName);
+    }
+    const peerId = this.requireHostPeerId();
+    const response = await this.sendControlAndWait(peerId, {
+      type: "heartbeat_req",
+      requestId: generateNonce(8),
+      itemId,
+      judgeName,
+    });
+    if (response.type !== "lock_res") {
+      throw new Error("Unexpected response while refreshing lock heartbeat.");
+    }
+    this.snapshot = response.snapshot;
+    this.emitSnapshot();
+    return {
+      acquired: response.acquired,
+      ...(response.holder !== undefined ? { holder: response.holder } : {}),
+      snapshot: structuredClone(response.snapshot),
+    };
+  }
+
+  public async releaseLock(
+    itemId: string,
+    judgeName: string,
+    forceHost = false,
+  ): Promise<RoomSnapshot> {
+    if (this.isHost) {
+      const current = this.requireHostSnapshot();
+      current.locks = releaseItemLock(
+        current.locks,
+        itemId,
+        judgeName,
+        forceHost,
+      );
+      this.broadcastSnapshot();
+      this.emitSnapshot();
+      return this.getSnapshot();
+    }
+    const peerId = this.requireHostPeerId();
+    const response = await this.sendControlAndWait(peerId, {
+      type: "unlock_req",
+      requestId: generateNonce(8),
+      itemId,
+      judgeName,
+    });
+    if (response.type !== "action_ok") {
+      throw new Error("Unexpected response while releasing lock.");
+    }
+    this.snapshot = response.snapshot;
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
+  public releaseLockBeacon(itemId: string, judgeName: string): void {
+    if (this.isHost && this.snapshot !== null) {
+      this.snapshot.locks = releaseItemLock(
+        this.snapshot.locks,
+        itemId,
+        judgeName,
+        false,
+      );
+      this.broadcastSnapshot();
+      return;
+    }
+    if (this.hostPeerId !== null) {
+      const payload: P2PControlMessage = {
+        type: "unlock_req",
+        requestId: generateNonce(8),
+        itemId,
+        judgeName,
+      };
+      void this.sendControlToPeer(this.hostPeerId, payload);
+    }
+  }
+
+  public async submitGrade(request: SubmitGradeRequest): Promise<RoomSnapshot> {
+    if (this.isHost) {
+      await this.applyHostSubmitGrade(request);
+      return this.getSnapshot();
+    }
+    const peerId = this.requireHostPeerId();
+    const response = await this.sendControlAndWait(peerId, {
+      type: "grade_req",
+      requestId: generateNonce(8),
+      itemId: request.itemId,
+      judgeName: request.judgeName,
+      scores: request.scores,
+      comment: request.comment,
+    });
+    if (response.type === "action_err") {
+      throw new Error(response.message);
+    }
+    if (response.type !== "action_ok") {
+      throw new Error("Unexpected response while submitting grade.");
+    }
+    this.snapshot = response.snapshot;
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
+  public async deleteGrade(
+    itemId: string,
+    gradeId: string,
+  ): Promise<RoomSnapshot> {
+    const current = this.requireHostSnapshot();
+    current.grades = current.grades.filter(
+      (grade) => !(grade.itemId === itemId && grade.id === gradeId),
+    );
+    await this.persistHostSnapshot();
+    this.broadcastSnapshot();
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
+  public async fetchMedia(
+    itemId: string,
+    onProgress?: MediaProgressCallback,
+  ): Promise<MediaFetchResult> {
+    const cached = this.mediaCache.get(itemId);
+    if (cached !== undefined) {
+      onProgress?.(cached.bytes.byteLength, cached.bytes.byteLength);
+      return {
+        fileName: cached.fileName,
+        mimeType: cached.mimeType,
+        bytes: cached.bytes.slice(),
+      };
+    }
+
+    if (this.isHost) {
+      const current = this.requireHostSnapshot();
+      const loaded = await this.store.loadMediaEntry(
+        current.config.roomId,
+        itemId,
+      );
+      if (loaded === null) {
+        throw new Error(`Media payload not found for item ${itemId}.`);
+      }
+      const result: MediaFetchResult = {
+        fileName: loaded.fileName,
+        mimeType: loaded.mimeType,
+        bytes: loaded.bytes,
+      };
+      this.mediaCache.set(itemId, result);
+      onProgress?.(result.bytes.byteLength, result.bytes.byteLength);
+      return {
+        fileName: result.fileName,
+        mimeType: result.mimeType,
+        bytes: result.bytes.slice(),
+      };
+    }
+
+    const peerId = this.requireHostPeerId();
+    const requestId = generateNonce(8);
+
+    const downloaded = await new Promise<MediaFetchResult>(
+      (resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pendingMedia.delete(requestId);
+          reject(new Error("Timed out waiting for media transfer from host."));
+        }, this.requestTimeoutMs);
+
+        this.pendingMedia.set(requestId, {
+          itemId,
+          fileName: "",
+          mimeType: "application/octet-stream",
+          totalBytes: 0,
+          totalChunks: 0,
+          chunks: [],
+          receivedChunks: 0,
+          receivedBytes: 0,
+          onProgress,
+          resolve,
+          reject,
+          timer,
+        });
+
+        const sendFn = this.sendControlFn;
+        if (sendFn === null) {
+          clearTimeout(timer);
+          this.pendingMedia.delete(requestId);
+          reject(new Error("P2P control channel is not initialized."));
+          return;
+        }
+        const requestMsg: P2PControlMessage = {
+          type: "media_req",
+          requestId,
+          itemId,
+        };
+        void sendFn(requestMsg as unknown as P2PJsonValue, peerId).catch(
+          (error: unknown) => {
+            clearTimeout(timer);
+            this.pendingMedia.delete(requestId);
+            reject(new Error(toErrorMessage(error)));
+          },
+        );
+      },
+    );
+
+    this.mediaCache.set(itemId, downloaded);
+    return {
+      fileName: downloaded.fileName,
+      mimeType: downloaded.mimeType,
+      bytes: downloaded.bytes.slice(),
+    };
+  }
+
+  public exportBackup(): Promise<RoomBackup> {
+    if (this.snapshot === null) {
+      return Promise.reject(new Error("No active room to export."));
+    }
+    const backup: RoomBackup = {
+      version: 1,
+      exportedAt: this.nowProvider(),
+      config: structuredClone(this.snapshot.config),
+      items: structuredClone(this.snapshot.items),
+      grades: structuredClone(this.snapshot.grades),
+    };
+    return Promise.resolve(backup);
+  }
+
+  public subscribe(listener: TransportListener): () => void {
+    this.listeners.add(listener);
+    return (): void => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private connectNetwork(
+    roomId: string,
+    password: string,
+    relayUrls: string[],
+    iceServers: RoomConfig["rules"]["iceServers"],
+  ): void {
+    const conn = this.networkProvider.connect({
+      roomId,
+      password,
+      relayUrls,
+      iceServers,
+    });
+    this.connection = conn;
+
+    const [sendControl, onControl] = conn.makeAction<P2PJsonValue>("ctrl");
+    const [sendMedia, onMedia] = conn.makeAction<Uint8Array>("media");
+    this.sendControlFn = sendControl;
+    this.sendMediaFn = sendMedia;
+
+    onControl((data, peerId) => {
+      void this.handleControlMessage(data, peerId);
+    });
+    onMedia((data, _peerId, metadata) => {
+      this.handleMediaChunk(data, metadata);
+    });
+
+    conn.onPeerJoin(() => {
+      if (this.isHost && this.snapshot !== null) {
+        this.snapshot.connectedPeers = Object.keys(conn.getPeers()).length;
+        this.emitSnapshot();
+      }
+    });
+
+    conn.onPeerLeave((peerId) => {
+      this.verifiedPeers.delete(peerId);
+      this.pendingNonces.delete(peerId);
+      if (this.isHost && this.snapshot !== null) {
+        this.snapshot.connectedPeers = Object.keys(conn.getPeers()).length;
+        this.broadcastSnapshot();
+        this.emitSnapshot();
+        return;
+      }
+      if (peerId === this.hostPeerId && this.snapshot !== null) {
+        this.snapshot.hostOnline = false;
+        this.emitSnapshot();
+      }
+    });
+  }
+
+  private async handleControlMessage(
+    raw: P2PJsonValue,
+    peerId: string,
+  ): Promise<void> {
+    const parsed = P2PControlMessageSchema.safeParse(raw);
+    if (!parsed.success) {
+      return;
+    }
+    const message = parsed.data;
+    if (this.isHost) {
+      await this.handleHostMessage(message, peerId);
+      return;
+    }
+    this.handlePeerMessage(message);
+  }
+
+  private async handleHostMessage(
+    message: P2PControlMessage,
+    peerId: string,
+  ): Promise<void> {
+    if (message.type === "challenge_req") {
+      const nonce = generateNonce(16);
+      this.pendingNonces.set(peerId, nonce);
+      await this.sendControlToPeer(peerId, {
+        type: "challenge_res",
+        requestId: message.requestId,
+        nonce,
+      });
+      return;
+    }
+    if (message.type === "join_req") {
+      await this.handleHostJoinRequest(message, peerId);
+      return;
+    }
+    if (!this.verifiedPeers.has(peerId)) {
+      await this.sendControlToPeer(peerId, {
+        type: "auth_err",
+        requestId:
+          "requestId" in message ? message.requestId : "unauthenticated",
+        message: "Peer authentication required.",
+      });
+      return;
+    }
+    await this.dispatchVerifiedHostAction(message, peerId);
+  }
+
+  private async handleHostJoinRequest(
+    message: Extract<P2PControlMessage, { type: "join_req" }>,
+    peerId: string,
+  ): Promise<void> {
+    const current = this.snapshot;
+    const expectedNonce = this.pendingNonces.get(peerId);
+    if (
+      current === null ||
+      expectedNonce === undefined ||
+      expectedNonce !== message.nonce
+    ) {
+      await this.sendControlToPeer(peerId, {
+        type: "auth_err",
+        requestId: message.requestId,
+        message: "Authentication challenge expired or missing.",
+      });
+      return;
+    }
+    const expectedProof = await computeChallengeProof(
+      current.config.passwordHash,
+      expectedNonce,
+    );
+    if (!constantTimeEqual(message.proof, expectedProof)) {
+      await this.sendControlToPeer(peerId, {
+        type: "auth_err",
+        requestId: message.requestId,
+        message: "Incorrect room password.",
+      });
+      return;
+    }
+
+    this.pendingNonces.delete(peerId);
+    this.verifiedPeers.add(peerId);
+    current.connectedPeers = Math.max(
+      this.verifiedPeers.size,
+      this.connection !== null
+        ? Object.keys(this.connection.getPeers()).length
+        : 0,
+    );
+    await this.sendControlToPeer(peerId, {
+      type: "join_ok",
+      requestId: message.requestId,
+      snapshot: structuredClone(current),
+    });
+    this.emitSnapshot();
+  }
+
+  private async dispatchVerifiedHostAction(
+    message: P2PControlMessage,
+    peerId: string,
+  ): Promise<void> {
+    if (message.type === "lock_req") {
+      const result = this.applyHostAcquireLock(
+        message.itemId,
+        message.judgeName,
+      );
+      await this.sendControlToPeer(peerId, {
+        type: "lock_res",
+        requestId: message.requestId,
+        acquired: result.acquired,
+        ...(result.holder !== undefined ? { holder: result.holder } : {}),
+        snapshot: result.snapshot,
+      });
+      return;
+    }
+    if (message.type === "heartbeat_req") {
+      const result = this.applyHostHeartbeatLock(
+        message.itemId,
+        message.judgeName,
+      );
+      await this.sendControlToPeer(peerId, {
+        type: "lock_res",
+        requestId: message.requestId,
+        acquired: result.acquired,
+        ...(result.holder !== undefined ? { holder: result.holder } : {}),
+        snapshot: result.snapshot,
+      });
+      return;
+    }
+    if (message.type === "unlock_req") {
+      const updated = await this.releaseLock(
+        message.itemId,
+        message.judgeName,
+        false,
+      );
+      await this.sendControlToPeer(peerId, {
+        type: "action_ok",
+        requestId: message.requestId,
+        snapshot: updated,
+      });
+      return;
+    }
+    if (message.type === "grade_req") {
+      await this.applyHostSubmitGrade({
+        itemId: message.itemId,
+        judgeName: message.judgeName,
+        scores: message.scores,
+        comment: message.comment,
+      });
+      await this.sendControlToPeer(peerId, {
+        type: "action_ok",
+        requestId: message.requestId,
+        snapshot: await this.getSnapshot(),
+      });
+      return;
+    }
+    if (message.type === "media_req") {
+      await this.streamMediaChunksToPeer(
+        peerId,
+        message.requestId,
+        message.itemId,
+      );
+    }
+  }
+
+  private async streamMediaChunksToPeer(
+    peerId: string,
+    requestId: string,
+    itemId: string,
+  ): Promise<void> {
+    const current = this.snapshot;
+    const sendMedia = this.sendMediaFn;
+    if (current === null || sendMedia === null) {
+      return;
+    }
+    const entry = await this.store.loadMediaEntry(
+      current.config.roomId,
+      itemId,
+    );
+    if (entry === null) {
+      await this.sendControlToPeer(peerId, {
+        type: "media_err",
+        requestId,
+        message: `Media file missing for item ${itemId}.`,
+      });
+      return;
+    }
+
+    const totalBytes = entry.bytes.byteLength;
+    const totalChunks = Math.max(
+      1,
+      Math.ceil(totalBytes / P2P_MEDIA_CHUNK_BYTES),
+    );
+
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+      const start = chunkIndex * P2P_MEDIA_CHUNK_BYTES;
+      const end = Math.min(totalBytes, start + P2P_MEDIA_CHUNK_BYTES);
+      const chunkBytes = entry.bytes.slice(start, end);
+      const metadata: MediaChunkMetadata = {
+        requestId,
+        itemId,
+        fileName: entry.fileName,
+        mimeType: entry.mimeType,
+        totalBytes,
+        chunkIndex,
+        totalChunks,
+      };
+      await sendMedia(chunkBytes, peerId, metadata as unknown as P2PJsonValue);
+    }
+  }
+
+  private handlePeerMessage(message: P2PControlMessage): void {
+    if (message.type === "snapshot_sync") {
+      this.snapshot = message.snapshot;
+      this.emitSnapshot();
+      return;
+    }
+    if (message.type === "media_err") {
+      const transfer = this.pendingMedia.get(message.requestId);
+      if (transfer !== undefined) {
+        clearTimeout(transfer.timer);
+        this.pendingMedia.delete(message.requestId);
+        transfer.reject(new Error(message.message));
+      }
+      return;
+    }
+    if ("requestId" in message) {
+      const pending = this.pendingControl.get(message.requestId);
+      if (pending !== undefined) {
+        clearTimeout(pending.timer);
+        this.pendingControl.delete(message.requestId);
+        pending.resolve(message);
+      }
+    }
+  }
+
+  private handleMediaChunk(
+    chunkData: Uint8Array,
+    rawMetadata?: P2PJsonValue,
+  ): void {
+    const parsedMeta = MediaChunkMetadataSchema.safeParse(rawMetadata);
+    if (!parsedMeta.success) {
+      return;
+    }
+    const meta = parsedMeta.data;
+    const transfer = this.pendingMedia.get(meta.requestId);
+    if (transfer === undefined) {
+      return;
+    }
+
+    transfer.fileName = meta.fileName;
+    transfer.mimeType = meta.mimeType;
+    transfer.totalBytes = meta.totalBytes;
+    transfer.totalChunks = meta.totalChunks;
+
+    if (transfer.chunks.length !== meta.totalChunks) {
+      transfer.chunks = new Array<Uint8Array | undefined>(meta.totalChunks);
+    }
+
+    const bytesCopy = chunkData;
+
+    if (transfer.chunks[meta.chunkIndex] === undefined) {
+      transfer.chunks[meta.chunkIndex] = bytesCopy;
+      transfer.receivedChunks += 1;
+      transfer.receivedBytes += bytesCopy.byteLength;
+      transfer.onProgress?.(transfer.receivedBytes, transfer.totalBytes);
+    }
+
+    if (transfer.receivedChunks < transfer.totalChunks) {
+      return;
+    }
+
+    clearTimeout(transfer.timer);
+    this.pendingMedia.delete(meta.requestId);
+    const assembled = assembleChunks(transfer.chunks, transfer.totalBytes);
+    transfer.resolve({
+      fileName: transfer.fileName,
+      mimeType: transfer.mimeType,
+      bytes: assembled,
+    });
+  }
+
+  private applyHostAcquireLock(
+    itemId: string,
+    judgeName: string,
+  ): LockActionResponse {
+    const current = this.requireHostSnapshot();
+    const result = acquireItemLock(
+      current.locks,
+      itemId,
+      judgeName,
+      current.config.rules.lockTimeoutSeconds,
+      this.nowProvider(),
+    );
+    current.locks = result.locks;
+    this.broadcastSnapshot();
+    this.emitSnapshot();
+    return {
+      acquired: result.acquired,
+      ...(result.holder !== undefined ? { holder: result.holder } : {}),
+      snapshot: structuredClone(current),
+    };
+  }
+
+  private applyHostHeartbeatLock(
+    itemId: string,
+    judgeName: string,
+  ): LockActionResponse {
+    const current = this.requireHostSnapshot();
+    const result = heartbeatItemLock(
+      current.locks,
+      itemId,
+      judgeName,
+      current.config.rules.lockTimeoutSeconds,
+      this.nowProvider(),
+    );
+    current.locks = result.locks;
+    this.broadcastSnapshot();
+    this.emitSnapshot();
+    return {
+      acquired: result.acquired,
+      ...(result.holder !== undefined ? { holder: result.holder } : {}),
+      snapshot: structuredClone(current),
+    };
+  }
+
+  private async applyHostSubmitGrade(
+    request: SubmitGradeRequest,
+  ): Promise<void> {
+    const current = this.requireHostSnapshot();
+    const now = this.nowProvider();
+    const normalizedJudge = request.judgeName.trim().toLowerCase();
+    const totalScore = computeGradeTotal(
+      request.scores,
+      current.config.rubric,
+      current.config.rules.allowNegativeScores,
+    );
+
+    const existingIndex = current.grades.findIndex(
+      (grade) =>
+        grade.itemId === request.itemId &&
+        grade.judgeName.trim().toLowerCase() === normalizedJudge,
+    );
+
+    if (existingIndex >= 0) {
+      const existing = current.grades[existingIndex];
+      if (existing !== undefined) {
+        current.grades[existingIndex] = {
+          ...existing,
+          judgeName: request.judgeName.trim(),
+          scores: { ...request.scores },
+          totalScore,
+          comment: request.comment,
+          updatedAt: now,
+        };
+      }
+    } else {
+      const newGrade: GradeRecord = {
+        id: `${request.itemId}:${normalizedJudge}`,
+        itemId: request.itemId,
+        judgeName: request.judgeName.trim(),
+        scores: { ...request.scores },
+        totalScore,
+        comment: request.comment,
+        submittedAt: now,
+        updatedAt: now,
+      };
+      current.grades = [...current.grades, newGrade];
+    }
+
+    current.locks = releaseItemLock(
+      current.locks,
+      request.itemId,
+      request.judgeName,
+      false,
+    );
+    await this.persistHostSnapshot();
+    this.broadcastSnapshot();
+    this.emitSnapshot();
+  }
+
+  private startHostLockPruning(): void {
+    this.lockPruneTimer = setInterval(() => {
+      if (!this.isHost || this.snapshot === null) {
+        return;
+      }
+      const before = this.snapshot.locks.length;
+      const pruned = pruneExpiredLocks(this.snapshot.locks, this.nowProvider());
+      if (pruned.length !== before) {
+        this.snapshot.locks = pruned;
+        this.broadcastSnapshot();
+        this.emitSnapshot();
+      }
+    }, LOCK_PRUNE_INTERVAL_MS);
+  }
+
+  private waitForFirstPeer(): Promise<string> {
+    const conn = this.connection;
+    if (conn === null) {
+      return Promise.reject(new Error("P2P room connection is closed."));
+    }
+    const existingPeers = Object.keys(conn.getPeers());
+    const firstExisting = existingPeers[0];
+    if (firstExisting !== undefined) {
+      return Promise.resolve(firstExisting);
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error("Timed out waiting for room host peer."));
+      }, this.requestTimeoutMs);
+
+      conn.onPeerJoin((peerId) => {
+        clearTimeout(timer);
+        resolve(peerId);
+      });
+    });
+  }
+
+  private sendControlAndWait(
+    peerId: string,
+    message: P2PControlMessage,
+  ): Promise<P2PControlMessage> {
+    const sendFn = this.sendControlFn;
+    if (sendFn === null) {
+      return Promise.reject(new Error("P2P control channel is not connected."));
+    }
+    const requestId =
+      "requestId" in message ? message.requestId : generateNonce(8);
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingControl.delete(requestId);
+        reject(new Error("Timed out waiting for host response."));
+      }, this.requestTimeoutMs);
+
+      this.pendingControl.set(requestId, { resolve, reject, timer });
+      void sendFn(message as unknown as P2PJsonValue, peerId).catch(
+        (error: unknown) => {
+          clearTimeout(timer);
+          this.pendingControl.delete(requestId);
+          reject(new Error(toErrorMessage(error)));
+        },
+      );
+    });
+  }
+
+  private async sendControlToPeer(
+    peerId: string,
+    message: P2PControlMessage,
+  ): Promise<void> {
+    if (this.sendControlFn === null) {
+      return;
+    }
+    await this.sendControlFn(message as unknown as P2PJsonValue, peerId);
+  }
+
+  private broadcastSnapshot(): void {
+    if (!this.isHost || this.snapshot === null || this.sendControlFn === null) {
+      return;
+    }
+    if (this.verifiedPeers.size === 0) {
+      return;
+    }
+    const targets = Array.from(this.verifiedPeers);
+    const payload: P2PControlMessage = {
+      type: "snapshot_sync",
+      snapshot: structuredClone(this.snapshot),
+    };
+    void this.sendControlFn(payload as unknown as P2PJsonValue, targets);
+  }
+
+  private async persistHostSnapshot(): Promise<void> {
+    if (this.snapshot === null) {
+      return;
+    }
+    await this.store.saveRoomState({
+      roomId: this.snapshot.config.roomId,
+      config: this.snapshot.config,
+      items: this.snapshot.items,
+      grades: this.snapshot.grades,
+      updatedAt: this.nowProvider(),
+    });
+  }
+
+  private emitSnapshot(): void {
+    if (this.snapshot === null) {
+      return;
+    }
+    const copy = structuredClone(this.snapshot);
+    for (const listener of this.listeners) {
+      listener(copy);
+    }
+  }
+
+  private clearPendingRequests(reason: Error): void {
+    for (const pending of this.pendingControl.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(reason);
+    }
+    this.pendingControl.clear();
+    for (const transfer of this.pendingMedia.values()) {
+      clearTimeout(transfer.timer);
+      transfer.reject(reason);
+    }
+    this.pendingMedia.clear();
+  }
+
+  private requireHostSnapshot(): RoomSnapshot {
+    if (!this.isHost || this.snapshot === null) {
+      throw new Error("Host authority is required for this operation.");
+    }
+    return this.snapshot;
+  }
+
+  private requireHostPeerId(): string {
+    if (this.hostPeerId === null) {
+      throw new Error("Not connected to a room host peer.");
+    }
+    return this.hostPeerId;
+  }
+}
+
+function assembleChunks(
+  chunks: readonly (Uint8Array | undefined)[],
+  totalBytes: number,
+): Uint8Array {
+  const output = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    if (chunk === undefined) {
+      continue;
+    }
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
+}
