@@ -1,8 +1,72 @@
 @import "tailwindcss";
 @plugin "daisyui";
 
+@plugin "daisyui/theme" {
+  name: "rg-light";
+  default: true;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #f6f7f9;
+  --color-base-300: #dde2ea;
+  --color-base-content: #18202c;
+  --color-primary: #169c40;
+  --color-primary-content: #ffffff;
+  --color-secondary: #d99b00;
+  --color-secondary-content: #1c1917;
+  --color-accent: #169c40;
+  --color-accent-content: #ffffff;
+  --color-neutral: #27303f;
+  --color-neutral-content: #f8fafc;
+  --color-info: #0284c7;
+  --color-info-content: #ffffff;
+  --color-success: #169c40;
+  --color-success-content: #ffffff;
+  --color-warning: #d99b00;
+  --color-warning-content: #1c1917;
+  --color-error: #dc2626;
+  --color-error-content: #ffffff;
+}
+
+@plugin "daisyui/theme" {
+  name: "rg-dark";
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: #222427;
+  --color-base-200: #18191b;
+  --color-base-300: #32363c;
+  --color-base-content: #f1f3f5;
+  --color-primary: #22b14c;
+  --color-primary-content: #ffffff;
+  --color-secondary: #f5b800;
+  --color-secondary-content: #1c1917;
+  --color-accent: #22b14c;
+  --color-accent-content: #ffffff;
+  --color-neutral: #2a2d31;
+  --color-neutral-content: #f1f3f5;
+  --color-info: #38bdf8;
+  --color-info-content: #082f49;
+  --color-success: #22b14c;
+  --color-success-content: #ffffff;
+  --color-warning: #f5b800;
+  --color-warning-content: #1c1917;
+  --color-error: #ef4444;
+  --color-error-content: #ffffff;
+}
+
+:root {
+  color-scheme: light dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
 :where(a:any-link, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 3px solid oklch(55% 0.22 260);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
@@ -13,4 +77,6 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
+  background-color: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(2px);
 }

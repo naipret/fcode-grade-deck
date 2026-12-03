@@ -3,9 +3,36 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>F-Code Rubric Grader</title>
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("color-scheme");
+          var prefersDark =
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var resolved =
+            stored === "light" || stored === "dark"
+              ? stored
+              : prefersDark
+                ? "dark"
+                : "light";
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta && (stored === "light" || stored === "dark")) {
+            meta.setAttribute("content", stored);
+          }
+          document.documentElement.setAttribute(
+            "data-theme",
+            resolved === "dark" ? "rg-dark" : "rg-light",
+          );
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "rg-dark");
+        }
+      })();
+    </script>
+    <title>Rubric Grader</title>
   </head>
-  <body class="min-h-screen bg-base-200 text-base-content">
+  <body class="min-h-screen bg-base-200 text-base-content antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

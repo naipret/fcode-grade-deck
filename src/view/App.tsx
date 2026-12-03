@@ -1,16 +1,32 @@
-import { useEffect, useState } from "react";
-import type { ReactElement } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ReactElement, SyntheticEvent } from "react";
 import { RoomController } from "../controller/RoomController";
 import type { TransportMode } from "../model/DomainTypes";
 import { createTransport } from "../repository/TransportFactory";
 import { loadJudgeName, saveJudgeName } from "../util/DraftStorage";
+import {
+  ChevronLeftIcon,
+  DiffIcon,
+  HomeIcon,
+  ListIcon,
+  MenuIcon,
+  MoonIcon,
+  PlusCircleIcon,
+  SunIcon,
+} from "./components/Icons";
+import {
+  getResolvedColorScheme,
+  subscribeColorSchemeChanges,
+  toggleColorScheme,
+  type ResolvedColorScheme,
+} from "./components/ThemeHelper";
 import { HomePage } from "./HomePage";
 import { HostSetupWizard } from "./HostSetupWizard";
-import { RoomWorkspacePage } from "./RoomWorkspacePage";
+import { RoomWorkspacePage, type RoomNavTarget } from "./RoomWorkspacePage";
 import { navigateToHash, parseAppHash, type AppRoute } from "./RouterHelper";
 
 /**
- * Root application component providing transport auto-detection, header navigation, and hash routing.
+ * Root application component providing transport detection, collapsible sidebar shell, theme toggle, and hash routing.
  *
  * @returns root React application layout
  */
@@ -22,15 +38,37 @@ export function App(): ReactElement {
   const [transportMode, setTransportMode] = useState<TransportMode>("p2p");
   const [judgeName, setJudgeName] = useState<string>(() => loadJudgeName());
   const [isHost, setIsHost] = useState<boolean>(false);
+  const [hostOnline, setHostOnline] = useState<boolean>(true);
+  const [roomNavTarget, setRoomNavTarget] = useState<{
+    target: RoomNavTarget;
+    nonce: number;
+  } | null>(null);
+  const [activeRoomSection, setActiveRoomSection] = useState<
+    "dashboard" | "grading" | "diff"
+  >("dashboard");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
+  const [colorScheme, setColorScheme] = useState<ResolvedColorScheme>(() =>
+    getResolvedColorScheme(),
+  );
+  const [draftJudgeName, setDraftJudgeName] = useState<string>(judgeName);
+  const judgeDialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     const onHashChange = (): void => {
       setRoute(parseAppHash(window.location.hash));
+      setMobileDrawerOpen(false);
     };
     window.addEventListener("hashchange", onHashChange);
     return (): void => {
       window.removeEventListener("hashchange", onHashChange);
     };
+  }, []);
+
+  useEffect(() => {
+    return subscribeColorSchemeChanges((resolved) => {
+      setColorScheme(resolved);
+    });
   }, []);
 
   useEffect(() => {
@@ -55,103 +93,374 @@ export function App(): ReactElement {
     const { mode, transport } = await createTransport(nextMode);
     setTransportMode(mode);
     setController(new RoomController(transport));
+    setMobileDrawerOpen(false);
     navigateToHash("/");
   };
 
+  const openJudgeDialog = (): void => {
+    setDraftJudgeName(judgeName);
+    judgeDialogRef.current?.showModal();
+  };
+
+  const saveJudgeDialog = (event: SyntheticEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const cleaned = draftJudgeName.trim();
+    if (cleaned.length > 0) {
+      setJudgeName(cleaned);
+      saveJudgeName(cleaned);
+    }
+    judgeDialogRef.current?.close();
+  };
+
+  const pageTitle = resolvePageTitle(route, activeRoomSection);
+  const isGradingActive =
+    route.name === "room" && activeRoomSection === "grading";
+
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="navbar bg-base-100 border-b border-base-300 px-4">
-        <div className="flex-1 gap-3">
-          <a
-            href="#/"
-            className="text-lg font-bold tracking-tight hover:opacity-80"
-          >
-            F-Code Rubric Grader
-          </a>
-          <span className="badge badge-outline badge-sm">
-            {transportMode === "http" ? "Localhost Server" : "Browser P2P"}
-          </span>
+    <div className="min-h-screen flex bg-base-200 text-base-content relative">
+      {mobileDrawerOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/50 lg:hidden"
+          onClick={() => {
+            setMobileDrawerOpen(false);
+          }}
+        />
+      )}
+
+      <aside
+        className={`bg-base-100 border-r border-base-300 flex flex-col justify-between shrink-0 transition-all duration-200 fixed inset-y-0 left-0 z-40 lg:static ${
+          mobileDrawerOpen
+            ? "translate-x-0"
+            : "-translate-x-full lg:translate-x-0"
+        } ${sidebarCollapsed ? "lg:w-16 w-56" : "w-56"}`}
+      >
+        <div>
+          <div className="h-14 px-4 flex items-center border-b border-base-300">
+            {!sidebarCollapsed ? (
+              <a href="#/" className="truncate block">
+                <div className="text-sm font-bold leading-tight tracking-tight">
+                  Rubric Grader
+                </div>
+                <div className="text-xs opacity-65 leading-tight">
+                  Collaborative Review
+                </div>
+              </a>
+            ) : (
+              <a
+                href="#/"
+                className="w-full text-center text-xs font-bold tracking-wider"
+                title="Rubric Grader"
+              >
+                RG
+              </a>
+            )}
+          </div>
+
+          <nav className="p-2.5 space-y-1" aria-label="Primary">
+            {!sidebarCollapsed && (
+              <div className="px-2.5 pt-1 pb-1 text-xs font-semibold uppercase tracking-wider opacity-55">
+                General
+              </div>
+            )}
+            <a
+              href="#/"
+              className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                route.name === "home"
+                  ? "bg-primary/15 text-primary border border-primary/30"
+                  : "hover:bg-base-200"
+              }`}
+              title="Home"
+            >
+              <HomeIcon />
+              {!sidebarCollapsed && <span>Home</span>}
+            </a>
+            <a
+              href="#/host"
+              className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                route.name === "host"
+                  ? "bg-primary/15 text-primary border border-primary/30"
+                  : "hover:bg-base-200"
+              }`}
+              title="Host"
+            >
+              <PlusCircleIcon />
+              {!sidebarCollapsed && <span>Host</span>}
+            </a>
+
+            {route.name === "room" && (
+              <>
+                {!sidebarCollapsed && (
+                  <div className="px-2.5 pt-3 pb-1 text-xs font-semibold uppercase tracking-wider opacity-55">
+                    Room
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoomNavTarget({
+                      target: "dashboard",
+                      nonce: Date.now(),
+                    });
+                    setMobileDrawerOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                    activeRoomSection === "dashboard"
+                      ? "bg-primary/15 text-primary border border-primary/30"
+                      : "hover:bg-base-200"
+                  }`}
+                  title="Dashboard"
+                >
+                  <ListIcon />
+                  {!sidebarCollapsed && <span>Dashboard</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoomNavTarget({
+                      target: "global_diff",
+                      nonce: Date.now(),
+                    });
+                    setMobileDrawerOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                    activeRoomSection === "diff"
+                      ? "bg-primary/15 text-primary border border-primary/30"
+                      : "hover:bg-base-200"
+                  }`}
+                  title="Diff"
+                >
+                  <DiffIcon />
+                  {!sidebarCollapsed && <span>Diff</span>}
+                </button>
+              </>
+            )}
+          </nav>
         </div>
 
-        <nav aria-label="Primary" className="flex flex-wrap items-center gap-2">
-          <label htmlFor="header-judge-name" className="sr-only">
-            Judge display name
-          </label>
-          <input
-            id="header-judge-name"
-            type="text"
-            className="input input-bordered input-xs w-36"
-            placeholder="Judge name"
-            value={judgeName}
-            onChange={(event) => {
-              setJudgeName(event.target.value);
-              saveJudgeName(event.target.value);
-            }}
-          />
+        <div className="p-2.5 border-t border-base-300 space-y-2">
+          {!sidebarCollapsed && (
+            <div className="bg-base-200 border border-base-300 rounded-lg p-2.5 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="opacity-70">Mode</span>
+                <span className="font-semibold text-primary">
+                  {transportMode === "http" ? "Server" : "P2P"}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline w-full"
+                onClick={() => {
+                  const nextMode: TransportMode =
+                    transportMode === "http" ? "p2p" : "http";
+                  void handleModeSwitch(nextMode);
+                }}
+              >
+                {transportMode === "http"
+                  ? "Switch to P2P"
+                  : "Switch to Server"}
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
-            className="btn btn-xs btn-ghost"
+            className="hidden lg:flex w-full items-center justify-center gap-2 py-2 rounded-lg border border-base-300 text-xs opacity-75 hover:opacity-100 hover:bg-base-200"
             onClick={() => {
-              const nextMode: TransportMode =
-                transportMode === "http" ? "p2p" : "http";
-              void handleModeSwitch(nextMode);
+              setSidebarCollapsed((prev) => !prev);
             }}
+            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
-            Switch to{" "}
-            {transportMode === "http" ? "Browser P2P" : "Local Server"}
+            <ChevronLeftIcon
+              className={`w-4 h-4 shrink-0 transition-transform ${
+                sidebarCollapsed ? "rotate-180" : ""
+              }`}
+            />
+            {!sidebarCollapsed && <span>Collapse</span>}
           </button>
-          <a href="#/" className="btn btn-xs btn-ghost">
-            Home
-          </a>
-          <a href="#/host" className="btn btn-xs btn-primary">
-            Host Room
-          </a>
-        </nav>
-      </header>
+        </div>
+      </aside>
 
-      <main className="flex-1 container mx-auto px-4 py-6 max-w-7xl">
-        {controller === null && (
-          <div className="flex items-center justify-center py-16 gap-3">
-            <span className="loading loading-spinner loading-md" />
-            <span className="text-sm">Detecting transport mode...</span>
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="bg-base-100 border-b border-base-300 h-14 px-4 sm:px-5 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              className="lg:hidden w-9 h-9 rounded-lg border border-base-300 flex items-center justify-center shrink-0 hover:bg-base-200"
+              aria-label="Open navigation menu"
+              onClick={() => {
+                setMobileDrawerOpen(true);
+              }}
+            >
+              <MenuIcon />
+            </button>
+            <h1 className="text-sm font-semibold truncate">{pageTitle}</h1>
+            {route.name === "room" && (
+              <span className="hidden sm:inline-flex text-xs font-mono px-2 py-0.5 rounded-full bg-base-200 border border-base-300 opacity-80 shrink-0">
+                {route.roomId}
+              </span>
+            )}
           </div>
-        )}
 
-        {controller !== null && route.name === "home" && (
-          <HomePage
-            controller={controller}
-            judgeName={judgeName}
-            onJudgeNameChange={setJudgeName}
-            onRoomJoined={(hostFlag) => {
-              setIsHost(hostFlag);
-            }}
-          />
-        )}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span
+              className={`hidden sm:inline-flex h-9 items-center gap-2 text-xs px-3 rounded-md border font-medium ${
+                hostOnline
+                  ? "border-primary/35 bg-primary/10 text-primary"
+                  : "border-error/35 bg-error/10 text-error"
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  hostOnline ? "bg-primary" : "bg-error"
+                }`}
+              />
+              {hostOnline ? "Host Online" : "Host Offline"}
+            </span>
 
-        {controller !== null && route.name === "host" && (
-          <HostSetupWizard
-            controller={controller}
-            initialJudgeName={judgeName}
-            onJudgeNameChange={setJudgeName}
-            onRoomReady={(hostFlag) => {
-              setIsHost(hostFlag);
-            }}
-          />
-        )}
+            <button
+              type="button"
+              className="w-9 h-9 rounded-lg border border-base-300 flex items-center justify-center hover:bg-base-200 shrink-0"
+              aria-label={
+                colorScheme === "dark"
+                  ? "Switch to light theme"
+                  : "Switch to dark theme"
+              }
+              title={
+                colorScheme === "dark"
+                  ? "Switch to light theme"
+                  : "Switch to dark theme"
+              }
+              onClick={() => {
+                setColorScheme(toggleColorScheme());
+              }}
+            >
+              {colorScheme === "dark" ? <SunIcon /> : <MoonIcon />}
+            </button>
 
-        {controller !== null && route.name === "room" && (
-          <RoomWorkspacePage
-            controller={controller}
-            roomId={route.roomId}
-            judgeName={judgeName}
-            isHost={isHost}
-            onJudgeNameChange={setJudgeName}
-            onSessionStateChange={(hostFlag) => {
-              setIsHost(hostFlag);
-            }}
-          />
-        )}
-      </main>
+            <button
+              type="button"
+              title={judgeName || "Set display name"}
+              onClick={openJudgeDialog}
+              className="h-9 max-w-40 sm:max-w-56 px-4 rounded-full border border-base-300 flex items-center text-xs font-medium hover:bg-base-200"
+            >
+              <span className="truncate">
+                {judgeName.trim().length > 0 ? judgeName : "Set Name"}
+              </span>
+            </button>
+          </div>
+        </header>
+
+        <main
+          className={`flex-1 min-w-0 ${
+            isGradingActive
+              ? "p-3 sm:p-4 w-full"
+              : "p-4 sm:p-6 container mx-auto max-w-7xl"
+          }`}
+        >
+          {controller === null && (
+            <div className="flex items-center justify-center py-16 gap-3">
+              <span className="loading loading-spinner loading-md" />
+              <span className="text-sm">Detecting transport mode...</span>
+            </div>
+          )}
+
+          {controller !== null && route.name === "home" && (
+            <HomePage
+              controller={controller}
+              judgeName={judgeName}
+              onJudgeNameChange={setJudgeName}
+              onRoomJoined={(hostFlag) => {
+                setIsHost(hostFlag);
+              }}
+            />
+          )}
+
+          {controller !== null && route.name === "host" && (
+            <HostSetupWizard
+              controller={controller}
+              initialJudgeName={judgeName}
+              onJudgeNameChange={setJudgeName}
+              onRoomReady={(hostFlag) => {
+                setIsHost(hostFlag);
+              }}
+            />
+          )}
+
+          {controller !== null && route.name === "room" && (
+            <RoomWorkspacePage
+              controller={controller}
+              roomId={route.roomId}
+              judgeName={judgeName}
+              isHost={isHost}
+              navRequest={roomNavTarget}
+              onJudgeNameChange={setJudgeName}
+              onSessionStateChange={(hostFlag) => {
+                setIsHost(hostFlag);
+              }}
+              onHostOnlineChange={setHostOnline}
+              onActiveSectionChange={setActiveRoomSection}
+            />
+          )}
+        </main>
+      </div>
+
+      <dialog
+        ref={judgeDialogRef}
+        className="modal-box bg-base-100 border border-base-300 p-5 rounded-xl w-full max-w-sm m-auto"
+      >
+        <form onSubmit={saveJudgeDialog} className="space-y-4">
+          <h2 className="text-base font-bold">Judge Name</h2>
+          <div className="form-control">
+            <label htmlFor="dialog-judge-name" className="label py-1">
+              <span className="label-text text-xs">Display Name</span>
+            </label>
+            <input
+              id="dialog-judge-name"
+              type="text"
+              className="input input-bordered w-full"
+              placeholder="Enter your name"
+              required
+              value={draftJudgeName}
+              onChange={(event) => {
+                setDraftJudgeName(event.target.value);
+              }}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => {
+                judgeDialogRef.current?.close();
+              }}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-sm btn-primary">
+              Save
+            </button>
+          </div>
+        </form>
+      </dialog>
     </div>
   );
+}
+
+function resolvePageTitle(
+  route: AppRoute,
+  roomSection: "dashboard" | "grading" | "diff",
+): string {
+  if (route.name === "home") {
+    return "Home";
+  }
+  if (route.name === "host") {
+    return "Host";
+  }
+  if (roomSection === "grading") {
+    return "Grade";
+  }
+  if (roomSection === "diff") {
+    return "Diff";
+  }
+  return "Dashboard";
 }
