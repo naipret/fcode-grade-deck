@@ -1,0 +1,225 @@
+/**
+ * Defines aggregation strategies for combining multiple judge scores on an item.
+ */
+export type AggregationMode = "average" | "trimmed_mean" | "sum";
+
+/**
+ * Defines score visibility rules while items are actively under review.
+ */
+export type VisibilityMode = "public" | "blind";
+
+/**
+ * Defines supported media classification categories for submission items.
+ */
+export type MediaKind = "pdf" | "image" | "video" | "link" | "binary" | "none";
+
+/**
+ * Defines the active transport backend used by the room client.
+ */
+export type TransportMode = "p2p" | "http";
+
+/**
+ * Represents an ICE server configuration entry for WebRTC connections.
+ */
+export interface IceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+/**
+ * Defines one grading criterion inside a rubric.
+ */
+export interface Criterion {
+  id: string;
+  category: string;
+  name: string;
+  description: string;
+  notes: string;
+  maxScore: number;
+  minScore: number | null;
+  quickScores: number[];
+}
+
+/**
+ * Defines a reusable rubric containing ordered grading criteria.
+ */
+export interface Rubric {
+  id: string;
+  name: string;
+  description: string;
+  criteria: Criterion[];
+}
+
+/**
+ * Defines configurable operational rules for a grading room.
+ */
+export interface RoomRules {
+  judgesPerItem: number;
+  aggregation: AggregationMode;
+  visibility: VisibilityMode;
+  allowRegrading: boolean;
+  totalDiffThreshold: number;
+  criterionDiffThreshold: number;
+  passCutoff: number;
+  allowNegativeScores: boolean;
+  lockTimeoutSeconds: number;
+  heartbeatIntervalSeconds: number;
+  p2pRelays: string[];
+  iceServers: IceServerConfig[];
+}
+
+/**
+ * Describes metadata for an attached submission media file.
+ */
+export interface ItemMediaMeta {
+  fileName: string;
+  mimeType: string;
+  byteLength: number;
+  kind: MediaKind;
+  sha256?: string;
+}
+
+/**
+ * Represents a single candidate or submission entry to be graded.
+ */
+export interface SubmissionItem {
+  id: string;
+  name: string;
+  email: string;
+  tag: string;
+  externalUrl: string;
+  fileReference: string;
+  metadata: Record<string, string>;
+  media: ItemMediaMeta | null;
+}
+
+/**
+ * Represents one judge's submitted evaluation for a submission item.
+ */
+export interface GradeRecord {
+  id: string;
+  itemId: string;
+  judgeName: string;
+  scores: Record<string, number>;
+  totalScore: number;
+  comment: string;
+  submittedAt: number;
+  updatedAt: number;
+}
+
+/**
+ * Represents an active soft-lock held by a judge on a submission item.
+ */
+export interface ItemLock {
+  itemId: string;
+  judgeName: string;
+  acquiredAt: number;
+  expiresAt: number;
+  lastHeartbeatAt: number;
+}
+
+/**
+ * Represents immutable and mutable configuration of a grading room.
+ */
+export interface RoomConfig {
+  roomId: string;
+  title: string;
+  hostName: string;
+  passwordHash: string;
+  createdAt: number;
+  rules: RoomRules;
+  rubric: Rubric;
+}
+
+/**
+ * Represents the complete synchronized room state exposed to views.
+ */
+export interface RoomSnapshot {
+  config: RoomConfig;
+  items: SubmissionItem[];
+  grades: GradeRecord[];
+  locks: ItemLock[];
+  connectedPeers: number;
+  hostOnline: boolean;
+}
+
+/**
+ * Represents a portable JSON backup of a grading room and all grades.
+ */
+export interface RoomBackup {
+  version: number;
+  exportedAt: number;
+  config: RoomConfig;
+  items: SubmissionItem[];
+  grades: GradeRecord[];
+}
+
+/**
+ * Defines column header mapping for spreadsheet and CSV item imports.
+ */
+export interface ColumnMapping {
+  id: string;
+  name: string;
+  email: string;
+  tag: string;
+  externalUrl: string;
+  fileReference: string;
+}
+
+/**
+ * Represents a locally persisted unsaved grading draft.
+ */
+export interface GradeDraft {
+  roomId: string;
+  itemId: string;
+  judgeName: string;
+  scores: Record<string, number>;
+  comment: string;
+  updatedAt: number;
+}
+
+/**
+ * Represents per-criterion disagreement metrics across judges.
+ */
+export interface CriterionDiffEntry {
+  criterion: Criterion;
+  scoresByJudge: Record<string, number | null>;
+  diff: number;
+  exceedsThreshold: boolean;
+}
+
+/**
+ * Represents total and per-criterion disagreement metrics for one item.
+ */
+export interface ItemDiffSummary {
+  item: SubmissionItem;
+  grades: GradeRecord[];
+  totalDiff: number;
+  maxCriterionDiff: number;
+  hasTotalDiffWarning: boolean;
+  hasCriterionDiffWarning: boolean;
+  criterionEntries: CriterionDiffEntry[];
+}
+
+/**
+ * Represents an in-memory or disk-backed media payload attached during setup.
+ */
+export interface MediaUploadEntry {
+  itemId: string;
+  fileName: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}
+
+/**
+ * Represents a lightweight summary of an existing host room.
+ */
+export interface RoomSummary {
+  roomId: string;
+  title: string;
+  hostName: string;
+  createdAt: number;
+  itemCount: number;
+  gradeCount: number;
+}
