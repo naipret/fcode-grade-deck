@@ -4,6 +4,7 @@ import type {
   RoomRules,
   SubmissionItem,
 } from "../model/DomainTypes";
+import { resolveJudgeKey } from "./ScoringEngine";
 
 /**
  * Result of attempting to acquire or refresh a soft-lock on an item.
@@ -44,15 +45,13 @@ export function acquireItemLock(
   judgeName: string,
   timeoutSeconds: number,
   now: number,
+  judgeId?: string,
 ): LockMutationResult {
   const activeLocks = pruneExpiredLocks(locks, now);
   const existing = activeLocks.find((lock) => lock.itemId === itemId);
-  const normalizedJudge = judgeName.trim().toLowerCase();
+  const judgeKey = resolveJudgeKey({ judgeId, judgeName });
 
-  if (
-    existing !== undefined &&
-    existing.judgeName.trim().toLowerCase() !== normalizedJudge
-  ) {
+  if (existing !== undefined && resolveJudgeKey(existing) !== judgeKey) {
     return {
       acquired: false,
       locks: activeLocks,
@@ -64,6 +63,7 @@ export function acquireItemLock(
   const updatedLock: ItemLock = {
     itemId,
     judgeName: judgeName.trim(),
+    judgeId,
     acquiredAt: existing !== undefined ? existing.acquiredAt : now,
     expiresAt,
     lastHeartbeatAt: now,
@@ -93,15 +93,23 @@ export function heartbeatItemLock(
   judgeName: string,
   timeoutSeconds: number,
   now: number,
+  judgeId?: string,
 ): LockMutationResult {
   const activeLocks = pruneExpiredLocks(locks, now);
   const existing = activeLocks.find((lock) => lock.itemId === itemId);
-  const normalizedJudge = judgeName.trim().toLowerCase();
+  const judgeKey = resolveJudgeKey({ judgeId, judgeName });
 
   if (existing === undefined) {
-    return acquireItemLock(activeLocks, itemId, judgeName, timeoutSeconds, now);
+    return acquireItemLock(
+      activeLocks,
+      itemId,
+      judgeName,
+      timeoutSeconds,
+      now,
+      judgeId,
+    );
   }
-  if (existing.judgeName.trim().toLowerCase() !== normalizedJudge) {
+  if (resolveJudgeKey(existing) !== judgeKey) {
     return {
       acquired: false,
       locks: activeLocks,
@@ -113,6 +121,7 @@ export function heartbeatItemLock(
     ...existing,
     expiresAt: now + timeoutSeconds * 1000,
     lastHeartbeatAt: now,
+    judgeId,
   };
   const remaining = activeLocks.filter((lock) => lock.itemId !== itemId);
   return {
@@ -136,8 +145,9 @@ export function releaseItemLock(
   itemId: string,
   judgeName: string,
   forceHost = false,
+  judgeId?: string,
 ): ItemLock[] {
-  const normalizedJudge = judgeName.trim().toLowerCase();
+  const judgeKey = resolveJudgeKey({ judgeId, judgeName });
   return locks.filter((lock) => {
     if (lock.itemId !== itemId) {
       return true;
@@ -145,7 +155,7 @@ export function releaseItemLock(
     if (forceHost) {
       return false;
     }
-    return lock.judgeName.trim().toLowerCase() !== normalizedJudge;
+    return resolveJudgeKey(lock) !== judgeKey;
   });
 }
 
@@ -169,13 +179,14 @@ export function selectNextRandomItem(
   rules: RoomRules,
   now = Date.now(),
   randomFn: () => number = Math.random,
+  judgeId?: string,
 ): SubmissionItem | null {
   const activeLocks = pruneExpiredLocks(locks, now);
-  const normalizedJudge = judgeName.trim().toLowerCase();
+  const judgeKey = resolveJudgeKey({ judgeId, judgeName });
 
   const lockedByOtherIds = new Set(
     activeLocks
-      .filter((lock) => lock.judgeName.trim().toLowerCase() !== normalizedJudge)
+      .filter((lock) => resolveJudgeKey(lock) !== judgeKey)
       .map((lock) => lock.itemId),
   );
 
@@ -199,7 +210,7 @@ export function selectNextRandomItem(
       continue;
     }
     const alreadyGraded = itemGrades.some(
-      (grade) => grade.judgeName.trim().toLowerCase() === normalizedJudge,
+      (grade) => resolveJudgeKey(grade) === judgeKey,
     );
     if (alreadyGraded) {
       continue;

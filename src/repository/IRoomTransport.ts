@@ -17,6 +17,7 @@ export interface CreateRoomRequest {
   title: string;
   hostName: string;
   password: string;
+  hostPassword: string;
   rules: RoomRules;
   rubric: Rubric;
   items: SubmissionItem[];
@@ -30,6 +31,9 @@ export interface JoinRoomRequest {
   roomId: string;
   judgeName: string;
   password: string;
+  judgeId?: string;
+  p2pRelays?: string[];
+  iceServers?: RoomSnapshot["config"]["rules"]["iceServers"];
 }
 
 /**
@@ -38,7 +42,7 @@ export interface JoinRoomRequest {
 export interface LockActionResponse {
   acquired: boolean;
   holder?: string;
-  snapshot: RoomSnapshot;
+  snapshot?: RoomSnapshot;
 }
 
 /**
@@ -47,6 +51,7 @@ export interface LockActionResponse {
 export interface SubmitGradeRequest {
   itemId: string;
   judgeName: string;
+  judgeId?: string;
   scores: Record<string, number>;
   comment: string;
 }
@@ -91,7 +96,7 @@ export interface IRoomTransport {
 
   listStoredRooms(): Promise<RoomSummary[]>;
 
-  deleteStoredRoom(roomId: string): Promise<void>;
+  deleteStoredRoom(roomId: string, hostPassword?: string): Promise<void>;
 
   updateRules(rules: RoomRules): Promise<RoomSnapshot>;
 
@@ -100,17 +105,26 @@ export interface IRoomTransport {
     mediaEntries: MediaUploadEntry[],
   ): Promise<RoomSnapshot>;
 
-  acquireLock(itemId: string, judgeName: string): Promise<LockActionResponse>;
+  acquireLock(
+    itemId: string,
+    judgeName: string,
+    judgeId?: string,
+  ): Promise<LockActionResponse>;
 
-  heartbeatLock(itemId: string, judgeName: string): Promise<LockActionResponse>;
+  heartbeatLock(
+    itemId: string,
+    judgeName: string,
+    judgeId?: string,
+  ): Promise<LockActionResponse>;
 
   releaseLock(
     itemId: string,
     judgeName: string,
     forceHost?: boolean,
+    judgeId?: string,
   ): Promise<RoomSnapshot>;
 
-  releaseLockBeacon(itemId: string, judgeName: string): void;
+  releaseLockBeacon(itemId: string, judgeName: string, judgeId?: string): void;
 
   submitGrade(request: SubmitGradeRequest): Promise<RoomSnapshot>;
 

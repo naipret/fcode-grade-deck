@@ -7,8 +7,10 @@ import {
   aggregateScores,
   clampCriterionScore,
   computeGradeTotal,
+  buildDisambiguatedJudgeLabels,
   filterVisibleGrades,
   isPassScore,
+  resolveJudgeKey,
 } from "../src/controller/ScoringEngine";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
 import type {
@@ -154,6 +156,55 @@ describe("ScoringEngine", () => {
     expect(isPassScore(50, 50)).toBe(true);
     expect(isPassScore(49.5, 50)).toBe(false);
     expect(isPassScore(null, 50)).toBeNull();
+  });
+
+  it("keeps same-name judges distinct and labels them consistently", () => {
+    const first = {
+      ...makeGrade("ITEM-1", "Minh", 50, 30, 0),
+      id: "ITEM-1:id-a4f2",
+      judgeId: "id-a4f2",
+    };
+    const second = {
+      ...makeGrade("ITEM-1", "Minh", 40, 20, 0),
+      id: "ITEM-1:id-b7c9",
+      judgeId: "id-b7c9",
+    };
+    expect(resolveJudgeKey(first)).toBe("id-a4f2");
+    expect(buildDisambiguatedJudgeLabels([first, second])).toEqual(
+      new Map([
+        [first.id, "Minh · a4f2"],
+        [second.id, "Minh · b7c9"],
+      ]),
+    );
+    expect(
+      filterVisibleGrades(
+        [first, second],
+        {
+          ...createDefaultRoomRules(),
+          judgesPerItem: 3,
+          visibility: "blind",
+        },
+        "Minh",
+        false,
+        "id-a4f2",
+      ),
+    ).toEqual([first]);
+  });
+
+  it("extends judge label suffixes when short identities collide", () => {
+    const first = {
+      ...makeGrade("ITEM-1", "Minh", 50, 30, 0),
+      id: "ITEM-1:judge-a1234",
+      judgeId: "judge-a1234",
+    };
+    const second = {
+      ...makeGrade("ITEM-1", "Minh", 40, 20, 0),
+      id: "ITEM-1:judge-b1234",
+      judgeId: "judge-b1234",
+    };
+    const labels = buildDisambiguatedJudgeLabels([first, second]);
+    expect(labels.get(first.id)).toBe("Minh · a1234");
+    expect(labels.get(second.id)).toBe("Minh · b1234");
   });
 });
 

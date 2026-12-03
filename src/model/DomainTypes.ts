@@ -101,6 +101,7 @@ export interface GradeRecord {
   id: string;
   itemId: string;
   judgeName: string;
+  judgeId?: string;
   scores: Record<string, number>;
   totalScore: number;
   comment: string;
@@ -114,6 +115,7 @@ export interface GradeRecord {
 export interface ItemLock {
   itemId: string;
   judgeName: string;
+  judgeId?: string;
   acquiredAt: number;
   expiresAt: number;
   lastHeartbeatAt: number;
@@ -126,7 +128,7 @@ export interface RoomConfig {
   roomId: string;
   title: string;
   hostName: string;
-  passwordHash: string;
+  passwordHash?: string;
   createdAt: number;
   rules: RoomRules;
   rubric: Rubric;
@@ -174,6 +176,7 @@ export interface GradeDraft {
   roomId: string;
   itemId: string;
   judgeName: string;
+  judgeId?: string;
   scores: Record<string, number>;
   comment: string;
   updatedAt: number;
@@ -209,7 +212,8 @@ export interface MediaUploadEntry {
   itemId: string;
   fileName: string;
   mimeType: string;
-  bytes: Uint8Array;
+  bytes?: Uint8Array;
+  file?: Blob;
 }
 
 /**

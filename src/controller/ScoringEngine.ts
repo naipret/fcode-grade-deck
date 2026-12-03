@@ -91,6 +91,7 @@ export function filterVisibleGrades(
   rules: RoomRules,
   viewerJudgeName: string,
   isHost: boolean,
+  viewerJudgeId?: string,
 ): GradeRecord[] {
   if (isHost || rules.visibility === "public") {
     return [...itemGrades];
@@ -98,9 +99,86 @@ export function filterVisibleGrades(
   if (itemGrades.length >= rules.judgesPerItem) {
     return [...itemGrades];
   }
-  const normalizedViewer = viewerJudgeName.trim().toLowerCase();
+  const normalizedViewer = resolveJudgeKey({
+    judgeId: viewerJudgeId,
+    judgeName: viewerJudgeName,
+  });
   return itemGrades.filter(
-    (grade) => grade.judgeName.trim().toLowerCase() === normalizedViewer,
+    (grade) =>
+      resolveJudgeKey({
+        judgeId: grade.judgeId,
+        judgeName: grade.judgeName,
+      }) === normalizedViewer,
+  );
+}
+
+/**
+ * Resolves a stable grading identity while supporting records created before judge IDs existed.
+ *
+ * @param identity judge identifier and display name
+ * @returns normalized judge identifier or normalized display name fallback
+ */
+export function resolveJudgeKey(identity: {
+  judgeId?: string;
+  judgeName: string;
+}): string {
+  const normalizedId = identity.judgeId?.trim().toLowerCase();
+  if (normalizedId !== undefined && normalizedId.length > 0) {
+    return normalizedId;
+  }
+  return identity.judgeName.trim().toLowerCase();
+}
+
+/**
+ * Builds display labels that distinguish judges sharing the same display name.
+ *
+ * @param grades grade records displayed together
+ * @returns map from grade ID to disambiguated judge label
+ */
+export function buildDisambiguatedJudgeLabels(
+  grades: readonly GradeRecord[],
+): Map<string, string> {
+  const identitiesByName = new Map<string, Set<string>>();
+  for (const grade of grades) {
+    const nameKey = grade.judgeName.trim().toLowerCase();
+    const identities = identitiesByName.get(nameKey) ?? new Set<string>();
+    identities.add(resolveJudgeKey(grade));
+    identitiesByName.set(nameKey, identities);
+  }
+  const suffixLengths = new Map<string, number>();
+  for (const [nameKey, identities] of identitiesByName) {
+    if (identities.size < 2) {
+      continue;
+    }
+    const identityKeys = [...identities];
+    const maximumLength = Math.max(
+      ...identityKeys.map((identityKey) => identityKey.length),
+    );
+    let suffixLength = Math.min(4, maximumLength);
+    while (
+      suffixLength < maximumLength &&
+      identityKeys.some((identityKey) =>
+        identityKeys.some(
+          (otherKey) =>
+            otherKey !== identityKey &&
+            otherKey.slice(-suffixLength) === identityKey.slice(-suffixLength),
+        ),
+      )
+    ) {
+      suffixLength += 1;
+    }
+    suffixLengths.set(nameKey, suffixLength);
+  }
+  return new Map(
+    grades.map((grade) => {
+      const nameKey = grade.judgeName.trim().toLowerCase();
+      const identities = identitiesByName.get(nameKey);
+      const label =
+        identities !== undefined && identities.size > 1
+          ? `${grade.judgeName} · ${resolveJudgeKey(grade).slice(-(suffixLengths.get(nameKey) ?? 4))}`
+          : grade.judgeName;
+      return [grade.id, label];
+    }),
   );
 }
 

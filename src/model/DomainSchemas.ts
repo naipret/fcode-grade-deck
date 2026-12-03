@@ -83,6 +83,7 @@ export const GradeRecordSchema = z.object({
   id: z.string().min(1),
   itemId: z.string().min(1),
   judgeName: z.string().min(1),
+  judgeId: z.string().min(1).optional(),
   scores: z.record(z.string(), z.number()),
   totalScore: z.number(),
   comment: z.string(),
@@ -96,6 +97,7 @@ export const GradeRecordSchema = z.object({
 export const ItemLockSchema = z.object({
   itemId: z.string().min(1),
   judgeName: z.string().min(1),
+  judgeId: z.string().min(1).optional(),
   acquiredAt: z.number().int().nonnegative(),
   expiresAt: z.number().int().nonnegative(),
   lastHeartbeatAt: z.number().int().nonnegative(),
@@ -108,7 +110,6 @@ export const RoomConfigSchema = z.object({
   roomId: z.string().min(1),
   title: z.string().min(1),
   hostName: z.string().min(1),
-  passwordHash: z.string().min(1),
   createdAt: z.number().int().nonnegative(),
   rules: RoomRulesSchema,
   rubric: RubricSchema,

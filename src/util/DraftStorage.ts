@@ -3,11 +3,13 @@ import type { GradeDraft } from "../model/DomainTypes";
 
 const DRAFT_KEY_PREFIX = "fcode-rubric-grader:draft:";
 const JUDGE_NAME_KEY = "fcode-rubric-grader:judge-name";
+const JUDGE_ID_KEY = "fcode-rubric-grader:judge-id";
 
 const GradeDraftSchema = z.object({
   roomId: z.string().min(1),
   itemId: z.string().min(1),
   judgeName: z.string().min(1),
+  judgeId: z.string().min(1).optional(),
   scores: z.record(z.string(), z.number()),
   comment: z.string(),
   updatedAt: z.number().int().nonnegative(),
@@ -46,8 +48,52 @@ export function buildDraftKey(
   roomId: string,
   itemId: string,
   judgeName: string,
+  judgeId?: string,
 ): string {
-  return `${DRAFT_KEY_PREFIX}${roomId}:${itemId}:${judgeName.trim().toLowerCase()}`;
+  const normalizedId = judgeId?.trim().toLowerCase();
+  const identity =
+    normalizedId !== undefined && normalizedId.length > 0
+      ? normalizedId
+      : judgeName.trim().toLowerCase();
+  return `${DRAFT_KEY_PREFIX}${roomId}:${itemId}:${identity}`;
+}
+
+/**
+ * Loads the persistent browser identity or creates one when it is absent.
+ *
+ * @param customStorage optional storage override for unit testing
+ * @returns stable judge identifier
+ */
+export function loadOrCreateJudgeId(customStorage?: KeyValueStorage): string {
+  const storage = resolveStorage(customStorage);
+  const existing = storage?.getItem(JUDGE_ID_KEY)?.trim();
+  if (existing) {
+    return existing;
+  }
+  const created = createJudgeId();
+  storage?.setItem(JUDGE_ID_KEY, created);
+  return created;
+}
+
+function createJudgeId(): string {
+  const cryptoApi = Reflect.get(globalThis, "crypto") as Crypto | undefined;
+  if (cryptoApi !== undefined && typeof cryptoApi.randomUUID === "function") {
+    return cryptoApi.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (
+    cryptoApi !== undefined &&
+    typeof cryptoApi.getRandomValues === "function"
+  ) {
+    cryptoApi.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
 }
 
 /**
@@ -64,7 +110,12 @@ export function saveDraft(
   if (storage === null) {
     return;
   }
-  const key = buildDraftKey(draft.roomId, draft.itemId, draft.judgeName);
+  const key = buildDraftKey(
+    draft.roomId,
+    draft.itemId,
+    draft.judgeName,
+    draft.judgeId,
+  );
   storage.setItem(key, JSON.stringify(draft));
 }
 
@@ -82,13 +133,18 @@ export function loadDraft(
   itemId: string,
   judgeName: string,
   customStorage?: KeyValueStorage,
+  judgeId?: string,
 ): GradeDraft | null {
   const storage = resolveStorage(customStorage);
   if (storage === null) {
     return null;
   }
-  const key = buildDraftKey(roomId, itemId, judgeName);
-  const raw = storage.getItem(key);
+  const key = buildDraftKey(roomId, itemId, judgeName, judgeId);
+  const raw =
+    storage.getItem(key) ??
+    (judgeId !== undefined
+      ? storage.getItem(buildDraftKey(roomId, itemId, judgeName))
+      : null);
   if (raw === null) {
     return null;
   }
@@ -114,13 +170,17 @@ export function clearDraft(
   itemId: string,
   judgeName: string,
   customStorage?: KeyValueStorage,
+  judgeId?: string,
 ): void {
   const storage = resolveStorage(customStorage);
   if (storage === null) {
     return;
   }
-  const key = buildDraftKey(roomId, itemId, judgeName);
+  const key = buildDraftKey(roomId, itemId, judgeName, judgeId);
   storage.removeItem(key);
+  if (judgeId !== undefined) {
+    storage.removeItem(buildDraftKey(roomId, itemId, judgeName));
+  }
 }
 
 /**

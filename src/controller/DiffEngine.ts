@@ -6,6 +6,7 @@ import type {
   Rubric,
   SubmissionItem,
 } from "../model/DomainTypes";
+import { buildDisambiguatedJudgeLabels } from "./ScoringEngine";
 
 /**
  * Computes total and per-criterion disagreement metrics for a single submission item.
@@ -24,6 +25,7 @@ export function computeItemDiff(
 ): ItemDiffSummary {
   const totals = itemGrades.map((grade) => grade.totalScore);
   const totalDiff = computeNumericSpread(totals);
+  const judgeLabels = buildDisambiguatedJudgeLabels(itemGrades);
 
   const criterionEntries: CriterionDiffEntry[] = rubric.criteria.map(
     (criterion) => {
@@ -32,10 +34,11 @@ export function computeItemDiff(
       for (const grade of itemGrades) {
         const rawScore = grade.scores[criterion.id];
         if (rawScore !== undefined && Number.isFinite(rawScore)) {
-          scoresByJudge[grade.judgeName] = rawScore;
+          scoresByJudge[judgeLabels.get(grade.id) ?? grade.judgeName] =
+            rawScore;
           values.push(rawScore);
         } else {
-          scoresByJudge[grade.judgeName] = null;
+          scoresByJudge[judgeLabels.get(grade.id) ?? grade.judgeName] = null;
         }
       }
       const diff = computeNumericSpread(values);

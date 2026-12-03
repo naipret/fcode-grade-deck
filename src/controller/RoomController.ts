@@ -63,8 +63,11 @@ export class RoomController {
     return this.transport.listStoredRooms();
   }
 
-  public deleteStoredRoom(roomId: string): Promise<void> {
-    return this.transport.deleteStoredRoom(roomId);
+  public deleteStoredRoom(
+    roomId: string,
+    hostPassword?: string,
+  ): Promise<void> {
+    return this.transport.deleteStoredRoom(roomId, hostPassword);
   }
 
   public updateRules(rules: RoomRules): Promise<RoomSnapshot> {
@@ -81,27 +84,34 @@ export class RoomController {
   public acquireLock(
     itemId: string,
     judgeName: string,
+    judgeId?: string,
   ): Promise<LockActionResponse> {
-    return this.transport.acquireLock(itemId, judgeName);
+    return this.transport.acquireLock(itemId, judgeName, judgeId);
   }
 
   public heartbeatLock(
     itemId: string,
     judgeName: string,
+    judgeId?: string,
   ): Promise<LockActionResponse> {
-    return this.transport.heartbeatLock(itemId, judgeName);
+    return this.transport.heartbeatLock(itemId, judgeName, judgeId);
   }
 
   public releaseLock(
     itemId: string,
     judgeName: string,
     forceHost = false,
+    judgeId?: string,
   ): Promise<RoomSnapshot> {
-    return this.transport.releaseLock(itemId, judgeName, forceHost);
+    return this.transport.releaseLock(itemId, judgeName, forceHost, judgeId);
   }
 
-  public releaseLockBeacon(itemId: string, judgeName: string): void {
-    this.transport.releaseLockBeacon(itemId, judgeName);
+  public releaseLockBeacon(
+    itemId: string,
+    judgeName: string,
+    judgeId?: string,
+  ): void {
+    this.transport.releaseLockBeacon(itemId, judgeName, judgeId);
   }
 
   public async submitGradeWithDraftCleanup(
@@ -109,7 +119,13 @@ export class RoomController {
     request: SubmitGradeRequest,
   ): Promise<RoomSnapshot> {
     const updated = await this.transport.submitGrade(request);
-    clearDraft(roomId, request.itemId, request.judgeName);
+    clearDraft(
+      roomId,
+      request.itemId,
+      request.judgeName,
+      undefined,
+      request.judgeId,
+    );
     return updated;
   }
 
@@ -135,6 +151,7 @@ export class RoomController {
   public pickRandomItem(
     snapshot: RoomSnapshot,
     judgeName: string,
+    judgeId?: string,
   ): SubmissionItem | null {
     return selectNextRandomItem(
       snapshot.items,
@@ -142,6 +159,9 @@ export class RoomController {
       snapshot.locks,
       judgeName,
       snapshot.config.rules,
+      Date.now(),
+      Math.random,
+      judgeId,
     );
   }
 
@@ -153,16 +173,18 @@ export class RoomController {
     roomId: string,
     itemId: string,
     judgeName: string,
+    judgeId?: string,
   ): GradeDraft | null {
-    return loadDraft(roomId, itemId, judgeName);
+    return loadDraft(roomId, itemId, judgeName, undefined, judgeId);
   }
 
   public clearLocalDraft(
     roomId: string,
     itemId: string,
     judgeName: string,
+    judgeId?: string,
   ): void {
-    clearDraft(roomId, itemId, judgeName);
+    clearDraft(roomId, itemId, judgeName, undefined, judgeId);
   }
 
   public subscribe(listener: TransportListener): () => void {
