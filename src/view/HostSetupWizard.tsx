@@ -54,18 +54,7 @@ function createInitialRubric(): Rubric {
     id: `rubric-${String(Date.now())}`,
     name: "Evaluation Rubric",
     description: "",
-    criteria: [
-      {
-        id: `criterion-${String(Date.now())}`,
-        category: "General",
-        name: "Criterion 1",
-        description: "",
-        notes: "",
-        maxScore: 10,
-        minScore: 0,
-        quickScores: [0, 10],
-      },
-    ],
+    criteria: [],
   };
 }
 
@@ -440,18 +429,15 @@ export function HostSetupWizard({
   ): Promise<void> => {
     event.preventDefault();
     setErrorMessage(null);
-    if (password.trim().length === 0 || hostPassword.trim().length === 0) {
-      setErrorMessage("Enter both passwords in Step 1 before launching.");
+    const stepOneError = validateWizardStep(1);
+    if (stepOneError !== null) {
+      setErrorMessage(stepOneError);
       setStep(1);
       return;
     }
-    if (rubric.criteria.length === 0) {
-      setErrorMessage("Add at least one rubric criterion in Step 1.");
-      setStep(1);
-      return;
-    }
-    if (submissionRows.length === 0) {
-      setErrorMessage("Add or upload at least one submission in Step 2.");
+    const stepTwoError = validateWizardStep(2);
+    if (stepTwoError !== null) {
+      setErrorMessage(stepTwoError);
       setStep(2);
       return;
     }
@@ -529,6 +515,47 @@ export function HostSetupWizard({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const validateWizardStep = (targetStep: WizardStep): string | null => {
+    if (targetStep === 1) {
+      if (title.trim().length === 0) {
+        return "Enter a room title in Step 1 before continuing.";
+      }
+      if (password.trim().length === 0 || hostPassword.trim().length === 0) {
+        return "Enter both passwords in Step 1 before continuing.";
+      }
+      if (rubric.criteria.length === 0) {
+        return "Add at least one rubric criterion in Step 1.";
+      }
+    }
+    if (targetStep === 2 && submissionRows.length === 0) {
+      return "Add or upload at least one submission in Step 2.";
+    }
+    return null;
+  };
+
+  const handleStepChange = (nextStep: WizardStep): void => {
+    if (nextStep === step) {
+      return;
+    }
+    if (nextStep < step) {
+      setErrorMessage(null);
+      setStep(nextStep);
+      return;
+    }
+    for (const checkStep of [1, 2] as const) {
+      if (checkStep >= step && checkStep < nextStep) {
+        const validationError = validateWizardStep(checkStep);
+        if (validationError !== null) {
+          setErrorMessage(validationError);
+          setStep(checkStep);
+          return;
+        }
+      }
+    }
+    setErrorMessage(null);
+    setStep(nextStep);
   };
 
   return (
@@ -618,7 +645,7 @@ export function HostSetupWizard({
             key={stepNumber}
             type="button"
             onClick={() => {
-              setStep(stepNumber);
+              handleStepChange(stepNumber);
             }}
             className={`text-left px-3.5 py-2 rounded-lg border text-xs font-semibold transition-colors ${
               step === stepNumber
@@ -656,7 +683,12 @@ export function HostSetupWizard({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="form-control">
                 <label htmlFor="host-room-title" className="label py-1">
-                  <span className="label-text text-xs font-medium">Title</span>
+                  <span className="label-text text-xs font-medium">
+                    Title{" "}
+                    <span className="text-error" aria-hidden="true">
+                      *
+                    </span>
+                  </span>
                 </label>
                 <input
                   id="host-room-title"
@@ -673,7 +705,10 @@ export function HostSetupWizard({
               <div className="form-control">
                 <label htmlFor="host-room-password" className="label py-1">
                   <span className="label-text text-xs font-medium">
-                    Room Password
+                    Room Password{" "}
+                    <span className="text-error" aria-hidden="true">
+                      *
+                    </span>
                   </span>
                 </label>
                 <input
@@ -693,7 +728,10 @@ export function HostSetupWizard({
               <div className="form-control">
                 <label htmlFor="host-host-password" className="label py-1">
                   <span className="label-text text-xs font-medium">
-                    Host Password
+                    Host Password{" "}
+                    <span className="text-error" aria-hidden="true">
+                      *
+                    </span>
                   </span>
                 </label>
                 <input
@@ -718,7 +756,7 @@ export function HostSetupWizard({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  className="btn btn-xs btn-ghost text-error"
+                  className="btn btn-xs btn-outline btn-error"
                   disabled={rubric.criteria.length === 0}
                   onClick={() => {
                     setConfirmClearTarget("rubric");
@@ -820,7 +858,7 @@ export function HostSetupWizard({
                     </div>
                     <button
                       type="button"
-                      className="btn btn-xs btn-ghost text-error"
+                      className="btn btn-xs btn-outline btn-error"
                       onClick={() => {
                         handleRemoveCriterion(index);
                       }}
@@ -872,7 +910,7 @@ export function HostSetupWizard({
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => {
-                  setStep(2);
+                  handleStepChange(2);
                 }}
               >
                 Next
@@ -897,7 +935,7 @@ export function HostSetupWizard({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  className="btn btn-xs btn-ghost text-error"
+                  className="btn btn-xs btn-outline btn-error"
                   disabled={submissionRows.length === 0}
                   onClick={() => {
                     setConfirmClearTarget("submissions");
@@ -987,7 +1025,7 @@ export function HostSetupWizard({
                       </div>
                       <button
                         type="button"
-                        className="btn btn-xs btn-ghost text-error shrink-0"
+                        className="btn btn-xs btn-outline btn-error shrink-0"
                         onClick={() => {
                           handleRemoveSubmissionRow(index);
                         }}
@@ -1054,9 +1092,9 @@ export function HostSetupWizard({
             <div className="flex justify-between pt-1">
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="btn btn-outline btn-sm"
                 onClick={() => {
-                  setStep(1);
+                  handleStepChange(1);
                 }}
               >
                 Back
@@ -1065,7 +1103,7 @@ export function HostSetupWizard({
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => {
-                  setStep(3);
+                  handleStepChange(3);
                 }}
               >
                 Next
@@ -1351,9 +1389,9 @@ export function HostSetupWizard({
             <div className="flex justify-between pt-2 border-t border-base-300">
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="btn btn-outline btn-sm"
                 onClick={() => {
-                  setStep(2);
+                  handleStepChange(2);
                 }}
               >
                 Back
@@ -1427,7 +1465,7 @@ export function HostSetupWizard({
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                className="btn btn-sm btn-ghost"
+                className="btn btn-sm btn-outline"
                 onClick={() => {
                   mappingDialogRef.current?.close();
                 }}
