@@ -1,0 +1,151 @@
+name: CI and CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: Format, Lint, Test, and Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting with Prettier
+        run: pnpm run format:check
+
+      - name: Run ESLint with TypeScript type checking
+        run: pnpm run lint
+
+      - name: Run Vitest test suite
+        run: pnpm run test
+
+      - name: Build production bundles
+        run: pnpm run build
+
+      - name: Upload web distribution artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+
+      - name: Upload server distribution artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-dist
+          path: dist-server
+
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    needs: verify
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Download web distribution artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  publish-release:
+    name: Publish Latest Release
+    needs: verify
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-latest
+      cancel-in-progress: true
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download web distribution artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: release-staging/dist
+
+      - name: Download server distribution artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: server-dist
+          path: release-staging/dist-server
+
+      - name: Package minimal runtime release archives
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const rootPkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const runtimePkg = {
+              name: rootPkg.name,
+              version: rootPkg.version,
+              description: rootPkg.description,
+              type: rootPkg.type,
+              private: rootPkg.private,
+              scripts: { start: "node dist-server/index.js" },
+              engines: rootPkg.engines,
+            };
+            fs.writeFileSync("release-staging/package.json", JSON.stringify(runtimePkg, null, 2) + "\n");
+          '
+          cp README.md LICENSE release-staging/
+          mkdir -p release-assets
+          (cd release-staging && zip -r ../release-assets/fcode-rubric-grader.zip .)
+          tar -czf release-assets/fcode-rubric-grader.tar.gz -C release-staging .
+
+      - name: Publish Latest Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes || true
+          git push origin :refs/tags/latest || true
+          gh release create latest \
+            release-assets/fcode-rubric-grader.zip \
+            release-assets/fcode-rubric-grader.tar.gz \
+            --target "${{ github.sha }}" \
+            --title "Latest Release" \
+            --notes "Automated continuous release generated from commit ${{ github.sha }} on branch ${{ github.ref_name }}. Extract and run npm start or node dist-server/index.js on Node.js 24 or newer without installing dependencies." \
+            --latest
