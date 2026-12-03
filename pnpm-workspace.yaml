@@ -1,0 +1,6 @@
+allowBuilds:
+  "@firebase/util": false
+  esbuild: true
+  protobufjs: false
+minimumReleaseAgeExclude:
+  - "@vitejs/plugin-react@6.3.1"

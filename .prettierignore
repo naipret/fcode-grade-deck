@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-server/
+data/
+logs/
+coverage/
+.agents/
+.agent/
+.gemini/
+.claude/
+.codex/
+.cursor/
+.windsurf/
+.vscode/
+.idea/
+package-lock.json
+pnpm-lock.yaml

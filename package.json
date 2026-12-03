@@ -1,0 +1,54 @@
+{
+  "name": "fcode-rubric-grader",
+  "version": "1.0.0",
+  "description": "Dual-mode serverless WebRTC P2P and localhost SQLite collaborative rubric grading web application.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "serve": "tsx server/index.ts",
+    "start": "node dist-server/index.js",
+    "build": "tsc --noEmit && vite build && vite build --config vite.server.config.ts",
+    "test": "vitest run",
+    "lint": "eslint . --no-error-on-unmatched-pattern",
+    "lint:fix": "eslint --fix .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "prepare": "husky"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "trystero": "^0.27.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@eslint/js": "^10.0.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "daisyui": "^5.8.3",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "husky": "^9.1.7",
+    "jiti": "^2.7.0",
+    "jsdom": "^31.0.1",
+    "prettier": "^3.10.1",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
