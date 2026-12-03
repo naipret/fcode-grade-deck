@@ -326,7 +326,7 @@ export function GradingView({
         </div>
         <button
           type="button"
-          className="btn btn-xs btn-ghost shrink-0"
+          className="btn btn-xs btn-outline shrink-0"
           onClick={() => {
             if (hasUnsavedChanges) {
               setConfirmDiscardOpen(true);
@@ -357,7 +357,7 @@ export function GradingView({
           <span>Draft preserved locally. {saveError}</span>
           <button
             type="button"
-            className="btn btn-xs btn-neutral"
+            className="btn btn-xs btn-outline"
             disabled={isSaving}
             onClick={() => {
               void submitEvaluation(false);

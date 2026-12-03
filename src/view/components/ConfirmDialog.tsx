@@ -64,7 +64,7 @@ export function ConfirmDialog({
         <div className="modal-action mt-5">
           <button
             type="button"
-            className="btn btn-sm btn-ghost"
+            className="btn btn-sm btn-outline"
             disabled={busy}
             onClick={onCancel}
           >

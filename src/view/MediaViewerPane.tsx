@@ -191,7 +191,7 @@ export function MediaViewerPane({
           <span>{mediaState.errorMessage}</span>
           <button
             type="button"
-            className="btn btn-xs"
+            className="btn btn-xs btn-outline"
             onClick={() => {
               setReloadCounter((count) => count + 1);
             }}
@@ -226,7 +226,7 @@ export function MediaViewerPane({
                     </button>
                     <button
                       type="button"
-                      className="btn btn-xs btn-ghost font-mono"
+                      className="btn btn-xs btn-outline font-mono"
                       onClick={() => {
                         setZoomPercent(100);
                       }}

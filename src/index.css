@@ -92,6 +92,9 @@ dialog::backdrop {
 ) {
   --btn-border: var(--color-base-300);
   border-color: var(--color-base-300);
+  --btn-shadow: none;
+  --btn-inset: none;
+  box-shadow: none;
 }
 
 .btn-outline:not(
@@ -105,6 +108,43 @@ dialog::backdrop {
   ):hover {
   --btn-bg: var(--color-base-200);
   background-color: var(--color-base-200);
+  color: var(--color-base-content);
+}
+
+.btn-outline.btn-error {
+  --btn-border: color-mix(
+    in oklab,
+    var(--color-error) 45%,
+    var(--color-base-300)
+  );
+  border-color: color-mix(
+    in oklab,
+    var(--color-error) 45%,
+    var(--color-base-300)
+  );
+  color: var(--color-error);
+  --btn-shadow: none;
+  --btn-inset: none;
+  box-shadow: none;
+}
+
+.btn-outline.btn-error:hover {
+  --btn-bg: color-mix(in oklab, var(--color-error) 12%, transparent);
+  background-color: color-mix(in oklab, var(--color-error) 12%, transparent);
+  border-color: var(--color-error);
+  color: var(--color-error);
+}
+
+.badge-outline:not(
+  .badge-primary,
+  .badge-secondary,
+  .badge-accent,
+  .badge-info,
+  .badge-success,
+  .badge-warning,
+  .badge-error
+) {
+  border-color: var(--color-base-300);
   color: var(--color-base-content);
 }
 

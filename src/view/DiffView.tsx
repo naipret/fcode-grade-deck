@@ -270,7 +270,7 @@ export function DiffView({
           )}
           <button
             type="button"
-            className="btn btn-sm btn-ghost"
+            className="btn btn-sm btn-outline"
             onClick={onBackToDashboard}
           >
             Back
