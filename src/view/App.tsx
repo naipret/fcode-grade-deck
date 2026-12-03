@@ -41,6 +41,7 @@ export function App(): ReactElement {
   );
   const [controller, setController] = useState<RoomController | null>(null);
   const [transportMode, setTransportMode] = useState<TransportMode>("p2p");
+  const [serverAvailable, setServerAvailable] = useState<boolean>(false);
   const [judgeName, setJudgeName] = useState<string>(() => loadJudgeName());
   const [judgeId] = useState<string>(() => loadOrCreateJudgeId());
   const [isHost, setIsHost] = useState<boolean>(false);
@@ -85,14 +86,17 @@ export function App(): ReactElement {
 
   useEffect(() => {
     let active = true;
-    void createTransport().then(({ mode, transport }) => {
-      if (!active) {
-        void transport.leaveRoom();
-        return;
-      }
-      setTransportMode(mode);
-      setController(new RoomController(transport));
-    });
+    void createTransport().then(
+      ({ mode, transport, serverAvailable: hasServer }) => {
+        if (!active) {
+          void transport.leaveRoom();
+          return;
+        }
+        setTransportMode(mode);
+        setServerAvailable(hasServer);
+        setController(new RoomController(transport));
+      },
+    );
     return (): void => {
       active = false;
     };
@@ -258,7 +262,7 @@ export function App(): ReactElement {
         </div>
 
         <div className="p-2.5 border-t border-base-300 space-y-2">
-          {!sidebarCollapsed && (
+          {serverAvailable && !sidebarCollapsed && (
             <div className="bg-base-200 border border-base-300 rounded-lg p-2.5 text-xs space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-base-content/75">Mode</span>
@@ -450,7 +454,10 @@ export function App(): ReactElement {
             <div className="form-control">
               <label htmlFor="dialog-judge-name" className="label py-1">
                 <span className="label-text text-xs font-medium">
-                  Display Name
+                  Display Name{" "}
+                  <span className="text-error" aria-hidden="true">
+                    *
+                  </span>
                 </span>
               </label>
               <input
@@ -469,7 +476,7 @@ export function App(): ReactElement {
               {!isNameRequired && (
                 <button
                   type="button"
-                  className="btn btn-sm btn-ghost"
+                  className="btn btn-sm btn-outline"
                   onClick={() => {
                     judgeDialogRef.current?.close();
                   }}
