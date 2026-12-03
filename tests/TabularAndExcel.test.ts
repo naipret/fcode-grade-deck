@@ -43,7 +43,7 @@ describe("TabularParser and Rules Config", () => {
   });
 
   it("imports XLSX datasets cleanly", async () => {
-    const workbook = createExcelWorkbook();
+    const workbook = await createExcelWorkbook();
     const sheet = workbook.addWorksheet("Submissions");
     sheet.addRow(["ID", "Full Name", "Email", "Tag", "File"]);
     sheet.addRow([
@@ -104,7 +104,6 @@ describe("ExcelExporter", () => {
         roomId: "room-xlsx",
         title: "Hackathon Finals",
         hostName: "HostUser",
-        passwordHash: "hash",
         createdAt: 1000,
         rules,
         rubric,
@@ -123,9 +122,10 @@ describe("ExcelExporter", () => {
       ],
       grades: [
         {
-          id: "TEAM-1:judge a",
+          id: "TEAM-1:judge-a4f2",
           itemId: "TEAM-1",
-          judgeName: "Judge A",
+          judgeName: "Minh",
+          judgeId: "judge-a4f2",
           scores: {
             "hack-problem": 20,
             "hack-tech": 25,
@@ -139,9 +139,10 @@ describe("ExcelExporter", () => {
           updatedAt: 2000,
         },
         {
-          id: "TEAM-1:judge b",
+          id: "TEAM-1:judge-b7c9",
           itemId: "TEAM-1",
-          judgeName: "Judge B",
+          judgeName: "Minh",
+          judgeId: "judge-b7c9",
           scores: {
             "hack-problem": 18,
             "hack-tech": 22,
@@ -161,7 +162,7 @@ describe("ExcelExporter", () => {
     };
 
     const bytes = await buildResultsWorkbookBytes(snapshot);
-    const workbook = createExcelWorkbook();
+    const workbook = await createExcelWorkbook();
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     await workbook.xlsx.load(copy.buffer);
@@ -177,5 +178,7 @@ describe("ExcelExporter", () => {
     expect(summaryRowValues).toContain("TEAM-1");
     expect(summaryRowValues).toContain(75);
     expect(summaryRowValues).toContain("Pass");
+    expect(summaryRowValues).toContain("Minh · a4f2");
+    expect(summaryRowValues).toContain("Minh · b7c9");
   });
 });

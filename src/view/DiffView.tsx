@@ -2,7 +2,10 @@ import { useMemo, useState } from "react";
 import type { ReactElement } from "react";
 import { computeGlobalDiff, computeItemDiff } from "../controller/DiffEngine";
 import type { RoomController } from "../controller/RoomController";
-import { filterVisibleGrades } from "../controller/ScoringEngine";
+import {
+  buildDisambiguatedJudgeLabels,
+  filterVisibleGrades,
+} from "../controller/ScoringEngine";
 import type {
   GradeRecord,
   RoomSnapshot,
@@ -17,6 +20,7 @@ interface DiffViewProps {
   snapshot: RoomSnapshot;
   selectedItem: SubmissionItem | null;
   judgeName: string;
+  judgeId: string;
   isHost: boolean;
   onSelectItem: (item: SubmissionItem) => void;
   onRegradeItem: (item: SubmissionItem) => void;
@@ -34,6 +38,7 @@ export function DiffView({
   snapshot,
   selectedItem,
   judgeName,
+  judgeId,
   isHost,
   onSelectItem,
   onRegradeItem,
@@ -43,25 +48,48 @@ export function DiffView({
   const [deleteTarget, setDeleteTarget] = useState<GradeRecord | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const gradesByItemId = useMemo(() => {
+    const grouped = new Map<string, GradeRecord[]>();
+    for (const grade of snapshot.grades) {
+      const itemGrades = grouped.get(grade.itemId) ?? [];
+      itemGrades.push(grade);
+      grouped.set(grade.itemId, itemGrades);
+    }
+    return grouped;
+  }, [snapshot.grades]);
+
+  const visibleGrades = useMemo(() => {
+    const visible: GradeRecord[] = [];
+    for (const item of snapshot.items) {
+      visible.push(
+        ...filterVisibleGrades(
+          gradesByItemId.get(item.id) ?? [],
+          snapshot.config.rules,
+          judgeName,
+          isHost,
+          judgeId,
+        ),
+      );
+    }
+    return visible;
+  }, [
+    gradesByItemId,
+    isHost,
+    judgeId,
+    judgeName,
+    snapshot.config.rules,
+    snapshot.items,
+  ]);
+
   const globalDiffs = useMemo(
     () =>
       computeGlobalDiff(
         snapshot.items,
-        snapshot.grades.filter((grade) => {
-          const itemGrades = snapshot.grades.filter(
-            (candidate) => candidate.itemId === grade.itemId,
-          );
-          return filterVisibleGrades(
-            itemGrades,
-            snapshot.config.rules,
-            judgeName,
-            isHost,
-          ).some((visible) => visible.id === grade.id);
-        }),
+        visibleGrades,
         snapshot.config.rubric,
         snapshot.config.rules,
       ),
-    [isHost, judgeName, snapshot],
+    [snapshot, visibleGrades],
   );
 
   const openDeleteDialog = (grade: GradeRecord): void => {
@@ -186,7 +214,9 @@ export function DiffView({
     snapshot.config.rules,
     judgeName,
     isHost,
+    judgeId,
   );
+  const judgeLabels = buildDisambiguatedJudgeLabels(snapshot.grades);
   const itemDiff = computeItemDiff(
     selectedItem,
     itemGrades,
@@ -275,7 +305,7 @@ export function DiffView({
               <th scope="col">Criterion</th>
               {itemGrades.map((grade) => (
                 <th key={grade.id} scope="col">
-                  {grade.judgeName}
+                  {judgeLabels.get(grade.id) ?? grade.judgeName}
                 </th>
               ))}
               <th scope="col" className="text-right">
@@ -324,7 +354,8 @@ export function DiffView({
             <div className="card-body p-4 gap-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-sm truncate">
-                  {grade.judgeName} ({grade.totalScore})
+                  {judgeLabels.get(grade.id) ?? grade.judgeName} (
+                  {grade.totalScore})
                 </span>
                 {isHost && (
                   <button

@@ -5,7 +5,11 @@ import type {
 } from "../model/DomainTypes";
 import { createExcelWorkbook } from "../util/ExcelJsHelper";
 import { computeItemDiff } from "./DiffEngine";
-import { aggregateScores, isPassScore } from "./ScoringEngine";
+import {
+  aggregateScores,
+  buildDisambiguatedJudgeLabels,
+  isPassScore,
+} from "./ScoringEngine";
 
 /**
  * Generates a two-sheet Excel (.xlsx) workbook with Summary and CriteriaDetail sheets.
@@ -16,15 +20,22 @@ import { aggregateScores, isPassScore } from "./ScoringEngine";
 export async function buildResultsWorkbookBytes(
   snapshot: RoomSnapshot,
 ): Promise<Uint8Array> {
-  const workbook = createExcelWorkbook();
+  const workbook = await createExcelWorkbook();
   workbook.creator = snapshot.config.hostName;
   workbook.created = new Date();
 
   const maxReviews = computeMaxReviewColumns(snapshot);
   const gradesByItem = groupGradesByItem(snapshot.grades);
+  const judgeLabels = buildDisambiguatedJudgeLabels(snapshot.grades);
 
-  populateSummarySheet(workbook, snapshot, gradesByItem, maxReviews);
-  populateCriteriaDetailSheet(workbook, snapshot, gradesByItem);
+  populateSummarySheet(
+    workbook,
+    snapshot,
+    gradesByItem,
+    judgeLabels,
+    maxReviews,
+  );
+  populateCriteriaDetailSheet(workbook, snapshot, gradesByItem, judgeLabels);
 
   const arrayBuffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(arrayBuffer);
@@ -60,9 +71,10 @@ function groupGradesByItem(
 }
 
 function populateSummarySheet(
-  workbook: ReturnType<typeof createExcelWorkbook>,
+  workbook: Awaited<ReturnType<typeof createExcelWorkbook>>,
   snapshot: RoomSnapshot,
   gradesByItem: Map<string, GradeRecord[]>,
+  judgeLabels: Map<string, string>,
   maxReviews: number,
 ): void {
   const sheet = workbook.addWorksheet("Summary");
@@ -84,6 +96,7 @@ function populateSummarySheet(
         item,
         gradesByItem.get(item.id) ?? [],
         snapshot,
+        judgeLabels,
         maxReviews,
       ),
     );
@@ -94,6 +107,7 @@ function buildSummaryRow(
   item: SubmissionItem,
   itemGrades: readonly GradeRecord[],
   snapshot: RoomSnapshot,
+  judgeLabels: Map<string, string>,
   maxReviews: number,
 ): (string | number)[] {
   const row: (string | number)[] = [
@@ -107,7 +121,11 @@ function buildSummaryRow(
   for (let index = 0; index < maxReviews; index += 1) {
     const grade = itemGrades[index];
     if (grade !== undefined) {
-      row.push(grade.judgeName, grade.totalScore, grade.comment);
+      row.push(
+        judgeLabels.get(grade.id) ?? grade.judgeName,
+        grade.totalScore,
+        grade.comment,
+      );
     } else {
       row.push("", "", "");
     }
@@ -145,9 +163,10 @@ function formatResultLabel(passStatus: boolean | null): string {
 }
 
 function populateCriteriaDetailSheet(
-  workbook: ReturnType<typeof createExcelWorkbook>,
+  workbook: Awaited<ReturnType<typeof createExcelWorkbook>>,
   snapshot: RoomSnapshot,
   gradesByItem: Map<string, GradeRecord[]>,
+  judgeLabels: Map<string, string>,
 ): void {
   const sheet = workbook.addWorksheet("CriteriaDetail");
   const criteria = snapshot.config.rubric.criteria;
@@ -175,7 +194,7 @@ function populateCriteriaDetailSheet(
         item.id,
         item.name,
         item.tag,
-        grade.judgeName,
+        judgeLabels.get(grade.id) ?? grade.judgeName,
         new Date(grade.submittedAt).toISOString(),
         grade.totalScore,
         ...criterionValues,

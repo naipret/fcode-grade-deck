@@ -1,4 +1,4 @@
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
 
 interface ExcelJsConstructorContainer {
   Workbook?: new () => ExcelJS.Workbook;
@@ -13,8 +13,9 @@ interface ExcelJsConstructorContainer {
  * @returns initialized ExcelJS Workbook instance
  * @throws Error when the ExcelJS Workbook constructor cannot be resolved
  */
-export function createExcelWorkbook(): ExcelJS.Workbook {
-  const container = ExcelJS as unknown as ExcelJsConstructorContainer;
+export async function createExcelWorkbook(): Promise<ExcelJS.Workbook> {
+  const module = await import("exceljs");
+  const container = module as unknown as ExcelJsConstructorContainer;
   if (typeof container.Workbook === "function") {
     return new container.Workbook();
   }

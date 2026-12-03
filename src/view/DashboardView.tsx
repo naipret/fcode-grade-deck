@@ -4,6 +4,7 @@ import { computeItemDiff } from "../controller/DiffEngine";
 import type { RoomController } from "../controller/RoomController";
 import {
   aggregateScores,
+  buildDisambiguatedJudgeLabels,
   filterVisibleGrades,
   isPassScore,
 } from "../controller/ScoringEngine";
@@ -24,6 +25,7 @@ interface DashboardViewProps {
   controller: RoomController;
   snapshot: RoomSnapshot;
   judgeName: string;
+  judgeId: string;
   isHost: boolean;
   onStartGradingItem: (item: SubmissionItem) => void;
   onOpenItemDiff: (item: SubmissionItem) => void;
@@ -40,6 +42,7 @@ export function DashboardView({
   controller,
   snapshot,
   judgeName,
+  judgeId,
   isHost,
   onStartGradingItem,
   onOpenItemDiff,
@@ -47,6 +50,8 @@ export function DashboardView({
 }: DashboardViewProps): ReactElement {
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [liveCutoff, setLiveCutoff] = useState<number>(
@@ -59,6 +64,7 @@ export function DashboardView({
   const [unlockTarget, setUnlockTarget] = useState<{
     itemId: string;
     holderName: string;
+    holderId?: string;
   } | null>(null);
   const settingsDialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -66,19 +72,43 @@ export function DashboardView({
     ? snapshot.config.rules.passCutoff
     : liveCutoff;
 
+  const gradesByItemId = useMemo(() => {
+    const grouped = new Map<string, RoomSnapshot["grades"]>();
+    for (const grade of snapshot.grades) {
+      const grades = grouped.get(grade.itemId) ?? [];
+      grades.push(grade);
+      grouped.set(grade.itemId, grades);
+    }
+    return grouped;
+  }, [snapshot.grades]);
+
+  const locksByItemId = useMemo(() => {
+    const grouped = new Map<string, RoomSnapshot["locks"]>();
+    for (const lock of snapshot.locks) {
+      const locks = grouped.get(lock.itemId) ?? [];
+      locks.push(lock);
+      grouped.set(lock.itemId, locks);
+    }
+    return grouped;
+  }, [snapshot.locks]);
+
+  const judgeLabels = useMemo(
+    () => buildDisambiguatedJudgeLabels(snapshot.grades),
+    [snapshot.grades],
+  );
+
   const itemRows = useMemo(() => {
     const activeCutoff = effectiveCutoff;
     return snapshot.items.map((item) => {
-      const rawGrades = snapshot.grades.filter(
-        (grade) => grade.itemId === item.id,
-      );
+      const rawGrades = gradesByItemId.get(item.id) ?? [];
       const visibleGrades = filterVisibleGrades(
         rawGrades,
         snapshot.config.rules,
         judgeName,
         isHost,
+        judgeId,
       );
-      const activeLock = snapshot.locks.find(
+      const activeLock = (locksByItemId.get(item.id) ?? []).find(
         (lock) => lock.itemId === item.id && lock.expiresAt > Date.now(),
       );
       const finalScore = aggregateScores(
@@ -102,7 +132,15 @@ export function DashboardView({
         passStatus,
       };
     });
-  }, [effectiveCutoff, isHost, judgeName, snapshot]);
+  }, [
+    effectiveCutoff,
+    gradesByItemId,
+    isHost,
+    judgeId,
+    judgeName,
+    locksByItemId,
+    snapshot,
+  ]);
 
   const completedCount = itemRows.filter(
     (row) => row.rawCount >= snapshot.config.rules.judgesPerItem,
@@ -147,9 +185,15 @@ export function DashboardView({
     });
   }, [filterTab, itemRows, searchQuery, snapshot.config.rules.judgesPerItem]);
 
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const visibleRows = filteredRows.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  );
+
   const handleStartRandom = (): void => {
     setNotice(null);
-    const picked = controller.pickRandomItem(snapshot, judgeName);
+    const picked = controller.pickRandomItem(snapshot, judgeName, judgeId);
     if (picked === null) {
       setNotice("All items have been graded or are currently being graded.");
       return;
@@ -231,14 +275,22 @@ export function DashboardView({
   ): Promise<void> => {
     setErrorMessage(null);
     try {
-      await controller.releaseLock(itemId, holderName, true);
+      await controller.releaseLock(
+        itemId,
+        holderName,
+        true,
+        unlockTarget?.holderId,
+      );
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
     }
   };
 
   const handleCopyRoomLink = async (): Promise<void> => {
-    const shareUrl = buildShareableRoomUrl(snapshot.config.roomId);
+    const shareUrl = buildShareableRoomUrl(
+      snapshot.config.roomId,
+      snapshot.config.rules,
+    );
     await navigator.clipboard.writeText(shareUrl);
     setCopiedLink(true);
     setTimeout(() => {
@@ -410,6 +462,7 @@ export function DashboardView({
               }`}
               onClick={() => {
                 setFilterTab(tabKey);
+                setCurrentPage(1);
               }}
             >
               {label}
@@ -426,6 +479,7 @@ export function DashboardView({
             value={searchQuery}
             onChange={(event) => {
               setSearchQuery(event.target.value);
+              setCurrentPage(1);
             }}
           />
           <button
@@ -498,7 +552,7 @@ export function DashboardView({
                 </td>
               </tr>
             )}
-            {filteredRows.map((row) => {
+            {visibleRows.map((row) => {
               const formatLabel =
                 row.item.media?.kind ??
                 (row.item.externalUrl.length > 0 ? "link" : "none");
@@ -542,6 +596,9 @@ export function DashboardView({
                               setUnlockTarget({
                                 itemId: row.item.id,
                                 holderName: row.activeLock.judgeName,
+                                ...(row.activeLock.judgeId !== undefined
+                                  ? { holderId: row.activeLock.judgeId }
+                                  : {}),
                               });
                             }
                           }}
@@ -557,9 +614,10 @@ export function DashboardView({
                         <span
                           key={grade.id}
                           className="badge badge-neutral badge-sm font-mono whitespace-nowrap max-w-44 truncate"
-                          title={`${grade.judgeName}: ${String(grade.totalScore)}`}
+                          title={`${judgeLabels.get(grade.id) ?? grade.judgeName}: ${String(grade.totalScore)}`}
                         >
-                          {grade.judgeName}: {grade.totalScore}
+                          {judgeLabels.get(grade.id) ?? grade.judgeName}:{" "}
+                          {grade.totalScore}
                         </span>
                       ))}
                       {row.visibleGrades.length === 0 && row.rawCount > 0 && (
@@ -624,6 +682,57 @@ export function DashboardView({
             })}
           </tbody>
         </table>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+        <span className="text-base-content/70">
+          {filteredRows.length === 0
+            ? "0 items"
+            : `${String((currentPage - 1) * pageSize + 1)} to ${String(Math.min(currentPage * pageSize, filteredRows.length))} of ${String(filteredRows.length)} items`}
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="dashboard-page-size" className="text-base-content/70">
+            Rows
+          </label>
+          <select
+            id="dashboard-page-size"
+            className="select select-bordered select-xs"
+            value={pageSize}
+            onChange={(event) => {
+              setPageSize(Number(event.target.value));
+              setCurrentPage(1);
+            }}
+          >
+            {[25, 50, 100].map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </select>
+          <span className="tabular-nums">
+            Page {currentPage} of {pageCount}
+          </span>
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            disabled={currentPage <= 1}
+            onClick={() => {
+              setCurrentPage((page) => Math.max(1, page - 1));
+            }}
+          >
+            Prev
+          </button>
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            disabled={currentPage >= pageCount}
+            onClick={() => {
+              setCurrentPage((page) => Math.min(pageCount, page + 1));
+            }}
+          >
+            Next
+          </button>
+        </div>
       </div>
 
       <dialog ref={settingsDialogRef} className="modal">

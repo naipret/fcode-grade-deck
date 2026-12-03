@@ -1,8 +1,5 @@
 import type { TransportMode } from "../model/DomainTypes";
-import { HttpRoomTransport } from "./HttpRoomTransport";
 import type { IRoomTransport } from "./IRoomTransport";
-import { IndexedDBStore } from "./IndexedDBStore";
-import { P2PRoomTransport } from "./P2PRoomTransport";
 
 const DEFAULT_HEALTH_TIMEOUT_MS = 1200;
 
@@ -57,11 +54,16 @@ export async function createTransport(
   const mode =
     preferredMode ?? ((await probeLocalServerHealth(baseUrl)) ? "http" : "p2p");
   if (mode === "http") {
+    const { HttpRoomTransport } = await import("./HttpRoomTransport");
     return {
       mode: "http",
       transport: new HttpRoomTransport({ baseUrl }),
     };
   }
+  const [{ P2PRoomTransport }, { IndexedDBStore }] = await Promise.all([
+    import("./P2PRoomTransport"),
+    import("./IndexedDBStore"),
+  ]);
   return {
     mode: "p2p",
     transport: new P2PRoomTransport({ store: new IndexedDBStore() }),

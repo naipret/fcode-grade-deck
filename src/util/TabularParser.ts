@@ -147,7 +147,7 @@ export async function parseTabularBytes(
 }
 
 async function parseXlsxBytes(bytes: Uint8Array): Promise<ParsedTabularData> {
-  const workbook = createExcelWorkbook();
+  const workbook = await createExcelWorkbook();
   const bufferCopy = new Uint8Array(bytes.byteLength);
   bufferCopy.set(bytes);
   await workbook.xlsx.load(bufferCopy.buffer);
