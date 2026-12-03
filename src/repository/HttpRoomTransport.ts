@@ -299,7 +299,9 @@ export class HttpRoomTransport implements IRoomTransport {
     judgeId?: string,
   ): Promise<RoomSnapshot> {
     const { roomId, passwordHash } = this.requireSession();
-    const response = await this.fetchJson<{ snapshot: RoomSnapshot }>(
+    const response = await this.fetchJson<{
+      locks: z.infer<typeof ItemLockSchema>[];
+    }>(
       `/api/rooms/${encodeURIComponent(roomId)}/items/${encodeURIComponent(itemId)}/unlock`,
       {
         method: "POST",
@@ -309,9 +311,12 @@ export class HttpRoomTransport implements IRoomTransport {
         body: JSON.stringify({ judgeName, judgeId, forceHost }),
       },
     );
-    this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
-    this.emitSnapshot();
-    return structuredClone(this.snapshot);
+    if (this.snapshot !== null) {
+      this.snapshot.locks = response.locks;
+      this.emitSnapshot();
+      return structuredClone(this.snapshot);
+    }
+    throw new Error("Room state is unavailable.");
   }
 
   public releaseLockBeacon(
@@ -347,7 +352,11 @@ export class HttpRoomTransport implements IRoomTransport {
 
   public async submitGrade(request: SubmitGradeRequest): Promise<RoomSnapshot> {
     const { roomId, passwordHash } = this.requireSession();
-    const response = await this.fetchJson<{ snapshot: RoomSnapshot }>(
+    const response = await this.fetchJson<{
+      grade?: z.infer<typeof GradeRecordSchema>;
+      grades: z.infer<typeof GradeRecordSchema>[];
+      locks: z.infer<typeof ItemLockSchema>[];
+    }>(
       `/api/rooms/${encodeURIComponent(roomId)}/items/${encodeURIComponent(request.itemId)}/grades`,
       {
         method: "PUT",
@@ -360,9 +369,18 @@ export class HttpRoomTransport implements IRoomTransport {
         }),
       },
     );
-    this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
-    this.emitSnapshot();
-    return structuredClone(this.snapshot);
+    if (this.snapshot !== null) {
+      this.snapshot.grades = [
+        ...this.snapshot.grades.filter(
+          (grade) => grade.itemId !== request.itemId,
+        ),
+        ...response.grades,
+      ];
+      this.snapshot.locks = response.locks;
+      this.emitSnapshot();
+      return structuredClone(this.snapshot);
+    }
+    throw new Error("Room state is unavailable.");
   }
 
   public async deleteGrade(
@@ -370,16 +388,25 @@ export class HttpRoomTransport implements IRoomTransport {
     gradeId: string,
   ): Promise<RoomSnapshot> {
     const { roomId, passwordHash } = this.requireSession();
-    const response = await this.fetchJson<{ snapshot: RoomSnapshot }>(
+    const response = await this.fetchJson<{
+      gradeId: string;
+      grades: z.infer<typeof GradeRecordSchema>[];
+    }>(
       `/api/rooms/${encodeURIComponent(roomId)}/items/${encodeURIComponent(itemId)}/grades/${encodeURIComponent(gradeId)}`,
       {
         method: "DELETE",
         headers: this.buildHostAuthHeaders(passwordHash),
       },
     );
-    this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
-    this.emitSnapshot();
-    return structuredClone(this.snapshot);
+    if (this.snapshot !== null) {
+      this.snapshot.grades = [
+        ...this.snapshot.grades.filter((grade) => grade.itemId !== itemId),
+        ...response.grades,
+      ];
+      this.emitSnapshot();
+      return structuredClone(this.snapshot);
+    }
+    throw new Error("Room state is unavailable.");
   }
 
   public async fetchMedia(
