@@ -16,6 +16,7 @@ import type {
   SubmissionItem,
 } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { MediaViewerPane } from "./MediaViewerPane";
 
 interface GradingViewProps {
@@ -108,6 +109,8 @@ export function GradingView({
   }>({ status: "acquiring" });
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState<boolean>(false);
   const [leftWidthPercent, setLeftWidthPercent] = useState<number>(58);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
@@ -316,6 +319,10 @@ export function GradingView({
           type="button"
           className="btn btn-xs btn-ghost shrink-0"
           onClick={() => {
+            if (hasUnsavedChanges) {
+              setConfirmDiscardOpen(true);
+              return;
+            }
             void handleCancelAndRelease();
           }}
         >
@@ -455,6 +462,7 @@ export function GradingView({
                           onChange={(event) => {
                             const parsed = Number(event.target.value);
                             if (Number.isFinite(parsed)) {
+                              setHasUnsavedChanges(true);
                               handleCriterionScoreChange(criterion, parsed);
                             }
                           }}
@@ -477,7 +485,10 @@ export function GradingView({
                 className="textarea textarea-bordered w-full min-h-20 text-xs"
                 placeholder="Optional feedback..."
                 value={comment}
-                onChange={handleCommentChange}
+                onChange={(event) => {
+                  setHasUnsavedChanges(true);
+                  handleCommentChange(event);
+                }}
               />
             </div>
           </div>
@@ -506,6 +517,21 @@ export function GradingView({
           </div>
         </form>
       </div>
+
+      <ConfirmDialog
+        open={confirmDiscardOpen}
+        title="Discard Changes"
+        message="Return to the dashboard without saving your latest score or comment edits?"
+        confirmLabel="Discard"
+        destructive
+        onConfirm={() => {
+          setConfirmDiscardOpen(false);
+          void handleCancelAndRelease();
+        }}
+        onCancel={() => {
+          setConfirmDiscardOpen(false);
+        }}
+      />
     </div>
   );
 }

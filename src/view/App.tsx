@@ -4,6 +4,7 @@ import { RoomController } from "../controller/RoomController";
 import type { TransportMode } from "../model/DomainTypes";
 import { createTransport } from "../repository/TransportFactory";
 import { loadJudgeName, saveJudgeName } from "../util/DraftStorage";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import {
   ChevronLeftIcon,
   DiffIcon,
@@ -52,7 +53,13 @@ export function App(): ReactElement {
     getResolvedColorScheme(),
   );
   const [draftJudgeName, setDraftJudgeName] = useState<string>(judgeName);
+  const [pendingModeSwitch, setPendingModeSwitch] =
+    useState<TransportMode | null>(null);
+  const [pendingLeaveTarget, setPendingLeaveTarget] = useState<string | null>(
+    null,
+  );
   const judgeDialogRef = useRef<HTMLDialogElement | null>(null);
+  const isNameRequired = judgeName.trim().length === 0;
 
   useEffect(() => {
     const onHashChange = (): void => {
@@ -86,6 +93,17 @@ export function App(): ReactElement {
     };
   }, []);
 
+  useEffect(() => {
+    const dialog = judgeDialogRef.current;
+    if (dialog === null) {
+      return;
+    }
+    if (isNameRequired && !dialog.open) {
+      setDraftJudgeName("");
+      dialog.showModal();
+    }
+  }, [isNameRequired]);
+
   const handleModeSwitch = async (nextMode: TransportMode): Promise<void> => {
     if (controller !== null) {
       await controller.leaveRoom();
@@ -105,11 +123,23 @@ export function App(): ReactElement {
   const saveJudgeDialog = (event: SyntheticEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const cleaned = draftJudgeName.trim();
-    if (cleaned.length > 0) {
-      setJudgeName(cleaned);
-      saveJudgeName(cleaned);
+    if (cleaned.length === 0) {
+      return;
     }
+    setJudgeName(cleaned);
+    saveJudgeName(cleaned);
     judgeDialogRef.current?.close();
+  };
+
+  const handleSidebarRouteClick = (
+    event: SyntheticEvent<HTMLAnchorElement>,
+    targetHash: string,
+  ): void => {
+    if (route.name === "room") {
+      event.preventDefault();
+      setPendingLeaveTarget(targetHash);
+      setMobileDrawerOpen(false);
+    }
   };
 
   const pageTitle = resolvePageTitle(route, activeRoomSection);
@@ -135,35 +165,17 @@ export function App(): ReactElement {
         } ${sidebarCollapsed ? "lg:w-16 w-56" : "w-56"}`}
       >
         <div>
-          <div className="h-14 px-4 flex items-center border-b border-base-300">
-            {!sidebarCollapsed ? (
-              <a href="#/" className="truncate block">
-                <div className="text-sm font-bold leading-tight tracking-tight">
-                  Rubric Grader
-                </div>
-                <div className="text-xs opacity-65 leading-tight">
-                  Collaborative Review
-                </div>
-              </a>
-            ) : (
-              <a
-                href="#/"
-                className="w-full text-center text-xs font-bold tracking-wider"
-                title="Rubric Grader"
-              >
-                RG
-              </a>
-            )}
-          </div>
-
           <nav className="p-2.5 space-y-1" aria-label="Primary">
             {!sidebarCollapsed && (
-              <div className="px-2.5 pt-1 pb-1 text-xs font-semibold uppercase tracking-wider opacity-55">
+              <div className="px-2.5 pt-1 pb-1 text-xs font-semibold uppercase tracking-wider text-base-content/70">
                 General
               </div>
             )}
             <a
               href="#/"
+              onClick={(event) => {
+                handleSidebarRouteClick(event, "/");
+              }}
               className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
                 route.name === "home"
                   ? "bg-primary/15 text-primary border border-primary/30"
@@ -176,6 +188,9 @@ export function App(): ReactElement {
             </a>
             <a
               href="#/host"
+              onClick={(event) => {
+                handleSidebarRouteClick(event, "/host");
+              }}
               className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
                 route.name === "host"
                   ? "bg-primary/15 text-primary border border-primary/30"
@@ -190,7 +205,7 @@ export function App(): ReactElement {
             {route.name === "room" && (
               <>
                 {!sidebarCollapsed && (
-                  <div className="px-2.5 pt-3 pb-1 text-xs font-semibold uppercase tracking-wider opacity-55">
+                  <div className="px-2.5 pt-3 pb-1 text-xs font-semibold uppercase tracking-wider text-base-content/70">
                     Room
                   </div>
                 )}
@@ -241,7 +256,7 @@ export function App(): ReactElement {
           {!sidebarCollapsed && (
             <div className="bg-base-200 border border-base-300 rounded-lg p-2.5 text-xs space-y-2">
               <div className="flex items-center justify-between">
-                <span className="opacity-70">Mode</span>
+                <span className="text-base-content/75">Mode</span>
                 <span className="font-semibold text-primary">
                   {transportMode === "http" ? "Server" : "P2P"}
                 </span>
@@ -252,7 +267,7 @@ export function App(): ReactElement {
                 onClick={() => {
                   const nextMode: TransportMode =
                     transportMode === "http" ? "p2p" : "http";
-                  void handleModeSwitch(nextMode);
+                  setPendingModeSwitch(nextMode);
                 }}
               >
                 {transportMode === "http"
@@ -406,42 +421,104 @@ export function App(): ReactElement {
 
       <dialog
         ref={judgeDialogRef}
-        className="modal-box bg-base-100 border border-base-300 p-5 rounded-xl w-full max-w-sm m-auto"
+        className="modal"
+        onCancel={(event) => {
+          if (isNameRequired) {
+            event.preventDefault();
+          }
+        }}
       >
-        <form onSubmit={saveJudgeDialog} className="space-y-4">
-          <h2 className="text-base font-bold">Judge Name</h2>
-          <div className="form-control">
-            <label htmlFor="dialog-judge-name" className="label py-1">
-              <span className="label-text text-xs">Display Name</span>
-            </label>
-            <input
-              id="dialog-judge-name"
-              type="text"
-              className="input input-bordered w-full"
-              placeholder="Enter your name"
-              required
-              value={draftJudgeName}
-              onChange={(event) => {
-                setDraftJudgeName(event.target.value);
-              }}
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => {
-                judgeDialogRef.current?.close();
-              }}
-            >
-              Cancel
+        <div className="modal-box bg-base-100 border border-base-300 max-w-sm">
+          <form onSubmit={saveJudgeDialog} className="space-y-4">
+            <div>
+              <h2 className="text-base font-bold">Judge Name</h2>
+              {isNameRequired && (
+                <p className="text-xs text-base-content/75 mt-1">
+                  Enter your display name to continue.
+                </p>
+              )}
+            </div>
+            <div className="form-control">
+              <label htmlFor="dialog-judge-name" className="label py-1">
+                <span className="label-text text-xs font-medium">
+                  Display Name
+                </span>
+              </label>
+              <input
+                id="dialog-judge-name"
+                type="text"
+                className="input input-bordered w-full"
+                placeholder="Enter your name"
+                required
+                value={draftJudgeName}
+                onChange={(event) => {
+                  setDraftJudgeName(event.target.value);
+                }}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              {!isNameRequired && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => {
+                    judgeDialogRef.current?.close();
+                  }}
+                >
+                  Cancel
+                </button>
+              )}
+              <button type="submit" className="btn btn-sm btn-primary">
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+        {!isNameRequired && (
+          <form method="dialog" className="modal-backdrop">
+            <button type="submit" aria-label="Close">
+              close
             </button>
-            <button type="submit" className="btn btn-sm btn-primary">
-              Save
-            </button>
-          </div>
-        </form>
+          </form>
+        )}
       </dialog>
+
+      <ConfirmDialog
+        open={pendingModeSwitch !== null}
+        title="Switch Mode"
+        message={`Switch to ${pendingModeSwitch === "http" ? "Server" : "P2P"} mode? Any active room connection will be closed.`}
+        confirmLabel="Switch"
+        onConfirm={() => {
+          const target = pendingModeSwitch;
+          setPendingModeSwitch(null);
+          if (target !== null) {
+            void handleModeSwitch(target);
+          }
+        }}
+        onCancel={() => {
+          setPendingModeSwitch(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingLeaveTarget !== null}
+        title="Leave Room"
+        message="Leave the current room? Any active grading lock will be released."
+        confirmLabel="Leave"
+        destructive
+        onConfirm={() => {
+          const targetHash = pendingLeaveTarget;
+          setPendingLeaveTarget(null);
+          if (targetHash !== null && controller !== null) {
+            void controller.leaveRoom().then(() => {
+              navigateToHash(targetHash);
+            });
+          }
+        }}
+        onCancel={() => {
+          setPendingLeaveTarget(null);
+        }}
+      />
     </div>
   );
 }

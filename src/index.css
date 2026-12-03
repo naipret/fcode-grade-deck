@@ -80,3 +80,40 @@ dialog::backdrop {
   background-color: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(2px);
 }
+
+.btn-outline:not(
+  .btn-primary,
+  .btn-secondary,
+  .btn-accent,
+  .btn-info,
+  .btn-success,
+  .btn-warning,
+  .btn-error
+) {
+  --btn-border: var(--color-base-300);
+  border-color: var(--color-base-300);
+}
+
+.btn-outline:not(
+    .btn-primary,
+    .btn-secondary,
+    .btn-accent,
+    .btn-info,
+    .btn-success,
+    .btn-warning,
+    .btn-error
+  ):hover {
+  --btn-bg: var(--color-base-200);
+  background-color: var(--color-base-200);
+  color: var(--color-base-content);
+}
+
+.label {
+  color: color-mix(in oklab, var(--color-base-content) 82%, transparent);
+}
+
+.input::placeholder,
+.textarea::placeholder {
+  color: color-mix(in oklab, var(--color-base-content) 52%, transparent);
+  opacity: 1;
+}

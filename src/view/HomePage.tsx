@@ -4,6 +4,7 @@ import type { RoomController } from "../controller/RoomController";
 import type { RoomSummary } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
 import { toErrorMessage } from "../util/GuardHelper";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { navigateToHash } from "./RouterHelper";
 
 interface HomePageProps {
@@ -29,6 +30,7 @@ export function HomePage({
   const [joinPassword, setJoinPassword] = useState<string>("");
   const [restoreTarget, setRestoreTarget] = useState<RoomSummary | null>(null);
   const [restorePassword, setRestorePassword] = useState<string>("");
+  const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
   const [storedRooms, setStoredRooms] = useState<RoomSummary[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState<boolean>(false);
@@ -109,6 +111,24 @@ export function HomePage({
     }
   };
 
+  const handleConfirmDeleteRoom = async (): Promise<void> => {
+    if (deleteTarget === null) {
+      return;
+    }
+    const targetId = deleteTarget.roomId;
+    setErrorMessage(null);
+    setIsBusy(true);
+    try {
+      await controller.deleteStoredRoom(targetId);
+      setStoredRooms((prev) => prev.filter((room) => room.roomId !== targetId));
+      setDeleteTarget(null);
+    } catch (error: unknown) {
+      setErrorMessage(toErrorMessage(error));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const displayName =
     judgeName.trim().length > 0 ? judgeName.trim() : "Reviewer";
 
@@ -119,7 +139,7 @@ export function HomePage({
           <h2 className="text-2xl font-bold tracking-tight truncate">
             Welcome, {displayName}
           </h2>
-          <p className="text-sm opacity-70 mt-1">
+          <p className="text-sm text-base-content/75 mt-1">
             Create a grading room or join an active session.
           </p>
         </div>
@@ -151,9 +171,7 @@ export function HomePage({
             <h3 className="text-base font-semibold">Join</h3>
             <div className="form-control">
               <label htmlFor="join-room-id" className="label py-1">
-                <span className="label-text text-xs font-medium opacity-75">
-                  Room
-                </span>
+                <span className="label-text text-xs font-medium">Room</span>
               </label>
               <input
                 id="join-room-id"
@@ -170,9 +188,7 @@ export function HomePage({
 
             <div className="form-control">
               <label htmlFor="join-room-password" className="label py-1">
-                <span className="label-text text-xs font-medium opacity-75">
-                  Password
-                </span>
+                <span className="label-text text-xs font-medium">Password</span>
               </label>
               <input
                 id="join-room-password"
@@ -215,7 +231,7 @@ export function HomePage({
             </div>
 
             {storedRooms.length === 0 ? (
-              <div className="bg-base-200 border border-base-300 rounded-lg p-6 text-center text-xs opacity-70">
+              <div className="bg-base-200 border border-base-300 rounded-lg p-6 text-center text-xs text-base-content/75">
                 No saved host rooms found in this browser or server.
               </div>
             ) : (
@@ -232,20 +248,31 @@ export function HomePage({
                       >
                         {room.title}
                       </div>
-                      <div className="text-xs opacity-70 font-mono mt-0.5 truncate">
+                      <div className="text-xs text-base-content/75 font-mono mt-0.5 truncate">
                         {room.roomId} · {room.itemCount} items ·{" "}
                         {room.gradeCount} grades
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline shrink-0"
-                      onClick={() => {
-                        openRestoreDialog(room);
-                      }}
-                    >
-                      Resume
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-outline"
+                        onClick={() => {
+                          openRestoreDialog(room);
+                        }}
+                      >
+                        Resume
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost text-error"
+                        onClick={() => {
+                          setDeleteTarget(room);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -254,62 +281,85 @@ export function HomePage({
         </div>
       </div>
 
-      <dialog
-        ref={restoreDialogRef}
-        className="modal-box bg-base-100 border border-base-300 p-5 rounded-xl w-full max-w-sm m-auto"
-      >
-        <form
-          onSubmit={(event) => {
-            void handleRestoreSubmit(event);
-          }}
-          className="space-y-4"
-        >
-          <div>
-            <h3 className="text-base font-bold">Resume Room</h3>
-            {restoreTarget !== null && (
-              <p className="text-xs opacity-70 mt-0.5 truncate">
-                {restoreTarget.title} ({restoreTarget.roomId})
-              </p>
-            )}
-          </div>
+      <dialog ref={restoreDialogRef} className="modal">
+        <div className="modal-box bg-base-100 border border-base-300 max-w-sm">
+          <form
+            onSubmit={(event) => {
+              void handleRestoreSubmit(event);
+            }}
+            className="space-y-4"
+          >
+            <div>
+              <h3 className="text-base font-bold">Resume Room</h3>
+              {restoreTarget !== null && (
+                <p className="text-xs text-base-content/75 mt-0.5 truncate">
+                  {restoreTarget.title} ({restoreTarget.roomId})
+                </p>
+              )}
+            </div>
 
-          <div className="form-control">
-            <label htmlFor="restore-room-password" className="label py-1">
-              <span className="label-text text-xs">Password</span>
-            </label>
-            <input
-              id="restore-room-password"
-              type="password"
-              autoComplete="current-password"
-              className="input input-bordered w-full"
-              required
-              value={restorePassword}
-              onChange={(event) => {
-                setRestorePassword(event.target.value);
-              }}
-            />
-          </div>
+            <div className="form-control">
+              <label htmlFor="restore-room-password" className="label py-1">
+                <span className="label-text text-xs font-medium">Password</span>
+              </label>
+              <input
+                id="restore-room-password"
+                type="password"
+                autoComplete="current-password"
+                className="input input-bordered w-full"
+                required
+                value={restorePassword}
+                onChange={(event) => {
+                  setRestorePassword(event.target.value);
+                }}
+              />
+            </div>
 
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => {
-                restoreDialogRef.current?.close();
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-sm btn-primary"
-              disabled={isBusy}
-            >
-              {isBusy ? "Restoring..." : "Resume"}
-            </button>
-          </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => {
+                  restoreDialogRef.current?.close();
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-sm btn-primary"
+                disabled={isBusy}
+              >
+                {isBusy ? "Restoring..." : "Resume"}
+              </button>
+            </div>
+          </form>
+        </div>
+        <form method="dialog" className="modal-backdrop">
+          <button type="submit" aria-label="Close">
+            close
+          </button>
         </form>
       </dialog>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete Saved Room"
+        message={
+          deleteTarget !== null
+            ? `Permanently delete "${deleteTarget.title}" (${deleteTarget.roomId}), including all grades and attached files?`
+            : ""
+        }
+        confirmLabel={isBusy ? "Deleting..." : "Delete"}
+        destructive
+        busy={isBusy}
+        onConfirm={() => {
+          void handleConfirmDeleteRoom();
+        }}
+        onCancel={() => {
+          setDeleteTarget(null);
+        }}
+      />
     </div>
   );
 }

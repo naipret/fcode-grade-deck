@@ -31,6 +31,7 @@ import {
   parseTabularBytes,
   serializeRubricJson,
 } from "../util/TabularParser";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { navigateToHash } from "./RouterHelper";
 
 interface HostSetupWizardProps {
@@ -125,7 +126,6 @@ export function HostSetupWizard({
   const [step, setStep] = useState<WizardStep>(1);
   const [roomId, setRoomId] = useState<string>(() => generateRoomId());
   const [title, setTitle] = useState<string>("Grading Session");
-  const [hostName, setHostName] = useState<string>(initialJudgeName || "Host");
   const [password, setPassword] = useState<string>("");
 
   const [rubric, setRubric] = useState<Rubric>(() => createInitialRubric());
@@ -152,6 +152,13 @@ export function HostSetupWizard({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [confirmClearTarget, setConfirmClearTarget] = useState<
+    "rubric" | "submissions" | null
+  >(null);
+  const [pendingRubricImport, setPendingRubricImport] = useState<{
+    rubric: Rubric;
+    fileName: string;
+  } | null>(null);
 
   const rubricInputRef = useRef<HTMLInputElement | null>(null);
   const datasetInputRef = useRef<HTMLInputElement | null>(null);
@@ -219,6 +226,10 @@ export function HostSetupWizard({
       const imported = file.name.toLowerCase().endsWith(".json")
         ? parseRubricJson(text)
         : parseRubricCsv(text, file.name.replace(/\.csv$/i, ""));
+      if (rubric.criteria.length > 0) {
+        setPendingRubricImport({ rubric: imported, fileName: file.name });
+        return;
+      }
       setRubric(imported);
       setStatusMessage(
         `Loaded ${String(imported.criteria.length)} criteria from ${file.name}.`,
@@ -407,7 +418,6 @@ export function HostSetupWizard({
       const backup = RoomBackupSchema.parse(parsed);
       setRoomId(backup.config.roomId);
       setTitle(backup.config.title);
-      setHostName(backup.config.hostName);
       setRubric(backup.config.rubric);
       setRules(backup.config.rules);
       setRelaysText(backup.config.rules.p2pRelays.join(", "));
@@ -493,7 +503,7 @@ export function HostSetupWizard({
         }
       }
 
-      const trimmedHost = hostName.trim() || "Host";
+      const trimmedHost = initialJudgeName.trim() || "Host";
       saveJudgeName(trimmedHost);
       onJudgeNameChange(trimmedHost);
 
@@ -639,12 +649,10 @@ export function HostSetupWizard({
       >
         {step === 1 && (
           <div className="bg-base-100 border border-base-300 rounded-xl p-5 space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="form-control">
                 <label htmlFor="host-room-title" className="label py-1">
-                  <span className="label-text text-xs font-medium opacity-75">
-                    Title
-                  </span>
+                  <span className="label-text text-xs font-medium">Title</span>
                 </label>
                 <input
                   id="host-room-title"
@@ -659,26 +667,8 @@ export function HostSetupWizard({
               </div>
 
               <div className="form-control">
-                <label htmlFor="host-display-name" className="label py-1">
-                  <span className="label-text text-xs font-medium opacity-75">
-                    Host Name
-                  </span>
-                </label>
-                <input
-                  id="host-display-name"
-                  type="text"
-                  className="input input-bordered w-full"
-                  required
-                  value={hostName}
-                  onChange={(event) => {
-                    setHostName(event.target.value);
-                  }}
-                />
-              </div>
-
-              <div className="form-control">
                 <label htmlFor="host-room-password" className="label py-1">
-                  <span className="label-text text-xs font-medium opacity-75">
+                  <span className="label-text text-xs font-medium">
                     Password
                   </span>
                 </label>
@@ -702,6 +692,16 @@ export function HostSetupWizard({
                 Criteria ({rubric.criteria.length})
               </span>
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn btn-xs btn-ghost text-error"
+                  disabled={rubric.criteria.length === 0}
+                  onClick={() => {
+                    setConfirmClearTarget("rubric");
+                  }}
+                >
+                  Remove All
+                </button>
                 <button
                   type="button"
                   className="btn btn-xs btn-outline"
@@ -871,6 +871,16 @@ export function HostSetupWizard({
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn btn-xs btn-ghost text-error"
+                  disabled={submissionRows.length === 0}
+                  onClick={() => {
+                    setConfirmClearTarget("submissions");
+                  }}
+                >
+                  Remove All
+                </button>
                 <button
                   type="button"
                   className="btn btn-xs btn-outline"
@@ -1240,38 +1250,45 @@ export function HostSetupWizard({
                   }}
                 />
               </div>
-            </div>
-
-            <div className="flex flex-wrap gap-6 text-xs pt-1">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="checkbox checkbox-xs checkbox-primary"
-                  checked={rules.allowRegrading}
+              <div className="form-control">
+                <label htmlFor="rule-regrading" className="label py-1">
+                  <span className="label-text text-xs">Regrading</span>
+                </label>
+                <select
+                  id="rule-regrading"
+                  className="select select-bordered select-sm w-full"
+                  value={rules.allowRegrading ? "allowed" : "disabled"}
                   onChange={(event) => {
                     setRules((prev) => ({
                       ...prev,
-                      allowRegrading: event.target.checked,
+                      allowRegrading: event.target.value === "allowed",
                     }));
                   }}
-                />
-                <span>Regrading</span>
-              </label>
+                >
+                  <option value="allowed">Allowed</option>
+                  <option value="disabled">Disabled</option>
+                </select>
+              </div>
 
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="checkbox checkbox-xs checkbox-primary"
-                  checked={rules.allowNegativeScores}
+              <div className="form-control">
+                <label htmlFor="rule-negative" className="label py-1">
+                  <span className="label-text text-xs">Negative</span>
+                </label>
+                <select
+                  id="rule-negative"
+                  className="select select-bordered select-sm w-full"
+                  value={rules.allowNegativeScores ? "allowed" : "disabled"}
                   onChange={(event) => {
                     setRules((prev) => ({
                       ...prev,
-                      allowNegativeScores: event.target.checked,
+                      allowNegativeScores: event.target.value === "allowed",
                     }));
                   }}
-                />
-                <span>Negative</span>
-              </label>
+                >
+                  <option value="allowed">Allowed</option>
+                  <option value="disabled">Disabled</option>
+                </select>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-base-300 pt-4">
@@ -1329,72 +1346,133 @@ export function HostSetupWizard({
         )}
       </form>
 
-      <dialog
-        ref={mappingDialogRef}
-        className="modal-box bg-base-100 border border-base-300 p-5 rounded-xl w-full max-w-lg m-auto"
-      >
-        <form onSubmit={handleApplyColumnMapping} className="space-y-4">
-          <div>
-            <h3 className="text-base font-bold">Confirm Columns</h3>
-            <p className="text-xs opacity-70 mt-0.5">
-              Review detected spreadsheet columns for {pendingRows.length}{" "}
-              imported rows.
-            </p>
-          </div>
+      <dialog ref={mappingDialogRef} className="modal">
+        <div className="modal-box bg-base-100 border border-base-300 max-w-lg">
+          <form onSubmit={handleApplyColumnMapping} className="space-y-4">
+            <div>
+              <h3 className="text-base font-bold">Confirm Columns</h3>
+              <p className="text-xs text-base-content/75 mt-0.5">
+                Review detected spreadsheet columns for {pendingRows.length}{" "}
+                imported rows.
+              </p>
+              {submissionRows.length > 0 && (
+                <p className="text-xs text-secondary mt-1">
+                  Applying this import will replace the current{" "}
+                  {submissionRows.length} submissions.
+                </p>
+              )}
+            </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {(
-              [
-                ["id", "ID"],
-                ["name", "Name"],
-                ["email", "Email"],
-                ["tag", "Tag"],
-                ["externalUrl", "External URL"],
-                ["fileReference", "File Reference"],
-              ] as const
-            ).map(([fieldKey, label]) => (
-              <div key={fieldKey} className="form-control">
-                <label htmlFor={`map-${fieldKey}`} className="label py-1">
-                  <span className="label-text text-xs">{label}</span>
-                </label>
-                <select
-                  id={`map-${fieldKey}`}
-                  className="select select-bordered select-sm w-full"
-                  value={pendingMapping[fieldKey]}
-                  onChange={(event) => {
-                    setPendingMapping((prev) => ({
-                      ...prev,
-                      [fieldKey]: event.target.value,
-                    }));
-                  }}
-                >
-                  <option value="">Unmapped</option>
-                  {pendingHeaders.map((header) => (
-                    <option key={header} value={header}>
-                      {header}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(
+                [
+                  ["id", "ID"],
+                  ["name", "Name"],
+                  ["email", "Email"],
+                  ["tag", "Tag"],
+                  ["externalUrl", "External URL"],
+                  ["fileReference", "File Reference"],
+                ] as const
+              ).map(([fieldKey, label]) => (
+                <div key={fieldKey} className="form-control">
+                  <label htmlFor={`map-${fieldKey}`} className="label py-1">
+                    <span className="label-text text-xs">{label}</span>
+                  </label>
+                  <select
+                    id={`map-${fieldKey}`}
+                    className="select select-bordered select-sm w-full"
+                    value={pendingMapping[fieldKey]}
+                    onChange={(event) => {
+                      setPendingMapping((prev) => ({
+                        ...prev,
+                        [fieldKey]: event.target.value,
+                      }));
+                    }}
+                  >
+                    <option value="">Unmapped</option>
+                    {pendingHeaders.map((header) => (
+                      <option key={header} value={header}>
+                        {header}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => {
-                mappingDialogRef.current?.close();
-              }}
-            >
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-sm btn-primary">
-              Apply
-            </button>
-          </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => {
+                  mappingDialogRef.current?.close();
+                }}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-sm btn-primary">
+                Apply
+              </button>
+            </div>
+          </form>
+        </div>
+        <form method="dialog" className="modal-backdrop">
+          <button type="submit" aria-label="Close">
+            close
+          </button>
         </form>
       </dialog>
+
+      <ConfirmDialog
+        open={confirmClearTarget !== null}
+        title={
+          confirmClearTarget === "rubric"
+            ? "Remove All Criteria"
+            : "Remove All Submissions"
+        }
+        message={
+          confirmClearTarget === "rubric"
+            ? `Remove all ${String(rubric.criteria.length)} criteria from the rubric?`
+            : `Remove all ${String(submissionRows.length)} submissions and attached files?`
+        }
+        confirmLabel="Remove All"
+        destructive
+        onConfirm={() => {
+          if (confirmClearTarget === "rubric") {
+            setRubric((prev) => ({ ...prev, criteria: [] }));
+          } else if (confirmClearTarget === "submissions") {
+            setSubmissionRows([]);
+          }
+          setConfirmClearTarget(null);
+        }}
+        onCancel={() => {
+          setConfirmClearTarget(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingRubricImport !== null}
+        title="Replace Rubric"
+        message={
+          pendingRubricImport !== null
+            ? `Replace the current ${String(rubric.criteria.length)} criteria with ${String(pendingRubricImport.rubric.criteria.length)} criteria from ${pendingRubricImport.fileName}?`
+            : ""
+        }
+        confirmLabel="Replace"
+        destructive
+        onConfirm={() => {
+          if (pendingRubricImport !== null) {
+            setRubric(pendingRubricImport.rubric);
+            setStatusMessage(
+              `Loaded ${String(pendingRubricImport.rubric.criteria.length)} criteria from ${pendingRubricImport.fileName}.`,
+            );
+          }
+          setPendingRubricImport(null);
+        }}
+        onCancel={() => {
+          setPendingRubricImport(null);
+        }}
+      />
     </div>
   );
 }

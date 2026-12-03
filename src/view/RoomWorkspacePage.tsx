@@ -4,6 +4,7 @@ import type { RoomController } from "../controller/RoomController";
 import type { RoomSnapshot, SubmissionItem } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
 import { toErrorMessage } from "../util/GuardHelper";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { DashboardView } from "./DashboardView";
 import { DiffView } from "./DiffView";
 import { GradingView } from "./GradingView";
@@ -57,6 +58,7 @@ export function RoomWorkspacePage({
   const [passwordInput, setPasswordInput] = useState<string>("");
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState<boolean>(false);
 
   if (navRequest !== null && navRequest.nonce !== lastNavNonce) {
     setLastNavNonce(navRequest.nonce);
@@ -323,16 +325,31 @@ export function RoomWorkspacePage({
       <div className="flex justify-start">
         <button
           type="button"
-          className="btn btn-xs btn-ghost opacity-75"
+          className="btn btn-xs btn-ghost text-base-content/75"
           onClick={() => {
-            void controller.leaveRoom().then(() => {
-              navigateToHash("/");
-            });
+            setConfirmLeaveOpen(true);
           }}
         >
           Leave
         </button>
       </div>
+
+      <ConfirmDialog
+        open={confirmLeaveOpen}
+        title="Leave Room"
+        message="Leave the current room and return to Home?"
+        confirmLabel="Leave"
+        destructive
+        onConfirm={() => {
+          setConfirmLeaveOpen(false);
+          void controller.leaveRoom().then(() => {
+            navigateToHash("/");
+          });
+        }}
+        onCancel={() => {
+          setConfirmLeaveOpen(false);
+        }}
+      />
     </div>
   );
 }

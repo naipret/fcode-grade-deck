@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ReactElement } from "react";
 import { computeGlobalDiff, computeItemDiff } from "../controller/DiffEngine";
 import type { RoomController } from "../controller/RoomController";
@@ -9,6 +9,7 @@ import type {
   SubmissionItem,
 } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { MediaViewerPane } from "./MediaViewerPane";
 
 interface DiffViewProps {
@@ -41,7 +42,6 @@ export function DiffView({
   const [showMediaPreview, setShowMediaPreview] = useState<boolean>(false);
   const [deleteTarget, setDeleteTarget] = useState<GradeRecord | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const confirmDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const globalDiffs = useMemo(
     () =>
@@ -66,11 +66,9 @@ export function DiffView({
 
   const openDeleteDialog = (grade: GradeRecord): void => {
     setDeleteTarget(grade);
-    confirmDialogRef.current?.showModal();
   };
 
   const closeDeleteDialog = (): void => {
-    confirmDialogRef.current?.close();
     setDeleteTarget(null);
   };
 
@@ -350,35 +348,17 @@ export function DiffView({
         ))}
       </div>
 
-      <dialog
-        ref={confirmDialogRef}
-        className="modal-box bg-base-100 border border-base-300 p-5 rounded-xl w-full max-w-sm m-auto"
-      >
-        <div className="space-y-4">
-          <h3 className="text-base font-bold">Delete Review</h3>
-          <p className="text-xs opacity-80">
-            Remove the review submitted by {deleteTarget?.judgeName ?? ""}?
-          </p>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={closeDeleteDialog}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-error"
-              onClick={() => {
-                void confirmDeleteGrade();
-              }}
-            >
-              Delete
-            </button>
-          </div>
-        </div>
-      </dialog>
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete Review"
+        message={`Remove the review submitted by ${deleteTarget?.judgeName ?? ""}?`}
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => {
+          void confirmDeleteGrade();
+        }}
+        onCancel={closeDeleteDialog}
+      />
     </div>
   );
 }

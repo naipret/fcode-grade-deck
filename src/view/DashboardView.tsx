@@ -15,6 +15,7 @@ import type {
   VisibilityMode,
 } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { buildShareableRoomUrl } from "./RouterHelper";
 
 type FilterTab = "all" | "ungraded" | "partial" | "complete" | "high_diff";
@@ -55,6 +56,10 @@ export function DashboardView({
   const [draftRules, setDraftRules] = useState<RoomRules>(
     snapshot.config.rules,
   );
+  const [unlockTarget, setUnlockTarget] = useState<{
+    itemId: string;
+    holderName: string;
+  } | null>(null);
   const settingsDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const effectiveCutoff = isHost
@@ -534,10 +539,10 @@ export function DashboardView({
                           className="btn btn-xs btn-ghost"
                           onClick={() => {
                             if (row.activeLock !== undefined) {
-                              void handleHostUnlock(
-                                row.item.id,
-                                row.activeLock.judgeName,
-                              );
+                              setUnlockTarget({
+                                itemId: row.item.id,
+                                holderName: row.activeLock.judgeName,
+                              });
                             }
                           }}
                         >
@@ -621,150 +626,190 @@ export function DashboardView({
         </table>
       </div>
 
-      <dialog
-        ref={settingsDialogRef}
-        className="modal-box bg-base-100 border border-base-300 p-5 rounded-xl w-full max-w-md m-auto"
-      >
-        <form
-          onSubmit={(event) => {
-            void handleSaveSettings(event);
-          }}
-          className="space-y-4"
-        >
-          <h3 className="text-base font-bold">Settings</h3>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="form-control">
-              <label htmlFor="live-rule-visibility" className="label py-1">
-                <span className="label-text text-xs">Visibility</span>
-              </label>
-              <select
-                id="live-rule-visibility"
-                className="select select-bordered select-sm w-full"
-                value={draftRules.visibility}
-                onChange={(event) => {
-                  setDraftRules((prev) => ({
-                    ...prev,
-                    visibility: event.target.value as VisibilityMode,
-                  }));
+      <dialog ref={settingsDialogRef} className="modal">
+        <div className="modal-box bg-base-100 border border-base-300 max-w-md">
+          <form
+            onSubmit={(event) => {
+              void handleSaveSettings(event);
+            }}
+            className="space-y-4"
+          >
+            <h3 className="text-base font-bold">Settings</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="form-control">
+                <label htmlFor="live-rule-visibility" className="label py-1">
+                  <span className="label-text text-xs">Visibility</span>
+                </label>
+                <select
+                  id="live-rule-visibility"
+                  className="select select-bordered select-sm w-full"
+                  value={draftRules.visibility}
+                  onChange={(event) => {
+                    setDraftRules((prev) => ({
+                      ...prev,
+                      visibility: event.target.value as VisibilityMode,
+                    }));
+                  }}
+                >
+                  <option value="public">Public</option>
+                  <option value="blind">Blind</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="live-rule-aggregation" className="label py-1">
+                  <span className="label-text text-xs">Aggregation</span>
+                </label>
+                <select
+                  id="live-rule-aggregation"
+                  className="select select-bordered select-sm w-full"
+                  value={draftRules.aggregation}
+                  onChange={(event) => {
+                    setDraftRules((prev) => ({
+                      ...prev,
+                      aggregation: event.target.value as AggregationMode,
+                    }));
+                  }}
+                >
+                  <option value="average">Average</option>
+                  <option value="trimmed_mean">Trimmed Mean</option>
+                  <option value="sum">Sum</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="live-rule-total-diff" className="label py-1">
+                  <span className="label-text text-xs">Total Diff</span>
+                </label>
+                <input
+                  id="live-rule-total-diff"
+                  type="number"
+                  min={0}
+                  step="any"
+                  className="input input-bordered input-sm w-full"
+                  value={draftRules.totalDiffThreshold}
+                  onChange={(event) => {
+                    setDraftRules((prev) => ({
+                      ...prev,
+                      totalDiffThreshold: Math.max(
+                        0,
+                        Number(event.target.value),
+                      ),
+                    }));
+                  }}
+                />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="live-rule-crit-diff" className="label py-1">
+                  <span className="label-text text-xs">Criterion Diff</span>
+                </label>
+                <input
+                  id="live-rule-crit-diff"
+                  type="number"
+                  min={0}
+                  step="any"
+                  className="input input-bordered input-sm w-full"
+                  value={draftRules.criterionDiffThreshold}
+                  onChange={(event) => {
+                    setDraftRules((prev) => ({
+                      ...prev,
+                      criterionDiffThreshold: Math.max(
+                        0,
+                        Number(event.target.value),
+                      ),
+                    }));
+                  }}
+                />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="live-rule-regrading" className="label py-1">
+                  <span className="label-text text-xs">Regrading</span>
+                </label>
+                <select
+                  id="live-rule-regrading"
+                  className="select select-bordered select-sm w-full"
+                  value={draftRules.allowRegrading ? "allowed" : "disabled"}
+                  onChange={(event) => {
+                    setDraftRules((prev) => ({
+                      ...prev,
+                      allowRegrading: event.target.value === "allowed",
+                    }));
+                  }}
+                >
+                  <option value="allowed">Allowed</option>
+                  <option value="disabled">Disabled</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="live-rule-negative" className="label py-1">
+                  <span className="label-text text-xs">Negative</span>
+                </label>
+                <select
+                  id="live-rule-negative"
+                  className="select select-bordered select-sm w-full"
+                  value={
+                    draftRules.allowNegativeScores ? "allowed" : "disabled"
+                  }
+                  onChange={(event) => {
+                    setDraftRules((prev) => ({
+                      ...prev,
+                      allowNegativeScores: event.target.value === "allowed",
+                    }));
+                  }}
+                >
+                  <option value="allowed">Allowed</option>
+                  <option value="disabled">Disabled</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => {
+                  settingsDialogRef.current?.close();
                 }}
               >
-                <option value="public">Public</option>
-                <option value="blind">Blind</option>
-              </select>
+                Close
+              </button>
+              <button type="submit" className="btn btn-sm btn-primary">
+                Save
+              </button>
             </div>
-
-            <div className="form-control">
-              <label htmlFor="live-rule-aggregation" className="label py-1">
-                <span className="label-text text-xs">Aggregation</span>
-              </label>
-              <select
-                id="live-rule-aggregation"
-                className="select select-bordered select-sm w-full"
-                value={draftRules.aggregation}
-                onChange={(event) => {
-                  setDraftRules((prev) => ({
-                    ...prev,
-                    aggregation: event.target.value as AggregationMode,
-                  }));
-                }}
-              >
-                <option value="average">Average</option>
-                <option value="trimmed_mean">Trimmed Mean</option>
-                <option value="sum">Sum</option>
-              </select>
-            </div>
-
-            <div className="form-control">
-              <label htmlFor="live-rule-total-diff" className="label py-1">
-                <span className="label-text text-xs">Total Diff</span>
-              </label>
-              <input
-                id="live-rule-total-diff"
-                type="number"
-                min={0}
-                step="any"
-                className="input input-bordered input-sm w-full"
-                value={draftRules.totalDiffThreshold}
-                onChange={(event) => {
-                  setDraftRules((prev) => ({
-                    ...prev,
-                    totalDiffThreshold: Math.max(0, Number(event.target.value)),
-                  }));
-                }}
-              />
-            </div>
-
-            <div className="form-control">
-              <label htmlFor="live-rule-crit-diff" className="label py-1">
-                <span className="label-text text-xs">Criterion Diff</span>
-              </label>
-              <input
-                id="live-rule-crit-diff"
-                type="number"
-                min={0}
-                step="any"
-                className="input input-bordered input-sm w-full"
-                value={draftRules.criterionDiffThreshold}
-                onChange={(event) => {
-                  setDraftRules((prev) => ({
-                    ...prev,
-                    criterionDiffThreshold: Math.max(
-                      0,
-                      Number(event.target.value),
-                    ),
-                  }));
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-5 text-xs pt-1">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                className="checkbox checkbox-xs checkbox-primary"
-                checked={draftRules.allowRegrading}
-                onChange={(event) => {
-                  setDraftRules((prev) => ({
-                    ...prev,
-                    allowRegrading: event.target.checked,
-                  }));
-                }}
-              />
-              <span>Regrading</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                className="checkbox checkbox-xs checkbox-primary"
-                checked={draftRules.allowNegativeScores}
-                onChange={(event) => {
-                  setDraftRules((prev) => ({
-                    ...prev,
-                    allowNegativeScores: event.target.checked,
-                  }));
-                }}
-              />
-              <span>Negative</span>
-            </label>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => {
-                settingsDialogRef.current?.close();
-              }}
-            >
-              Close
-            </button>
-            <button type="submit" className="btn btn-sm btn-primary">
-              Save
-            </button>
-          </div>
+          </form>
+        </div>
+        <form method="dialog" className="modal-backdrop">
+          <button type="submit" aria-label="Close">
+            close
+          </button>
         </form>
       </dialog>
+
+      <ConfirmDialog
+        open={unlockTarget !== null}
+        title="Force Unlock"
+        message={
+          unlockTarget !== null
+            ? `Release the active grading lock held by ${unlockTarget.holderName} on ${unlockTarget.itemId}?`
+            : ""
+        }
+        confirmLabel="Unlock"
+        destructive
+        onConfirm={() => {
+          const target = unlockTarget;
+          setUnlockTarget(null);
+          if (target !== null) {
+            void handleHostUnlock(target.itemId, target.holderName);
+          }
+        }}
+        onCancel={() => {
+          setUnlockTarget(null);
+        }}
+      />
     </div>
   );
 }
