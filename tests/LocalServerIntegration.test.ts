@@ -459,6 +459,14 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     expect(sameNameGrades).toHaveLength(2);
     expect(new Set(sameNameGrades.map((grade) => grade.id)).size).toBe(2);
 
+    await expect(firstJudge.authenticateHost("wrong-pass")).rejects.toThrow();
+    await firstJudge.authenticateHost("host-pass");
+    const elevatedSnapshot = await firstJudge.updateRules({
+      ...snapshot.config.rules,
+      passCutoff: 65,
+    });
+    expect(elevatedSnapshot.config.rules.passCutoff).toBe(65);
+
     await hostTransport.leaveRoom();
     await firstJudge.leaveRoom();
     await secondJudge.leaveRoom();

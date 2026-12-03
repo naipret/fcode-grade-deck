@@ -409,6 +409,20 @@ describe("P2PRoomTransport", () => {
     const afterDelete = await hostTransport.getSnapshot();
     expect(afterDelete.grades).toHaveLength(3);
 
+    await expect(
+      judgeTwo.authenticateHost("wrong-host-password"),
+    ).rejects.toThrow();
+    await expect(
+      judgeTwo.updateRules({ ...rules, passCutoff: 77 }),
+    ).rejects.toThrow();
+
+    await judgeTwo.authenticateHost("host-secret-password");
+    const coHostUpdated = await judgeTwo.updateRules({
+      ...rules,
+      passCutoff: 77,
+    });
+    expect(coHostUpdated.config.rules.passCutoff).toBe(77);
+
     await hostTransport.leaveRoom();
     const restored = await hostTransport.restoreHostRoom(
       "p2p-room-1",
@@ -423,7 +437,13 @@ describe("P2PRoomTransport", () => {
     await sameNameJudgeTwo.leaveRoom();
     await hostTransport.leaveRoom();
 
-    await hostTransport.deleteStoredRoom("p2p-room-1");
+    await expect(
+      hostTransport.deleteStoredRoom("p2p-room-1"),
+    ).rejects.toThrow();
+    await expect(
+      hostTransport.deleteStoredRoom("p2p-room-1", "wrong-host-password"),
+    ).rejects.toThrow();
+    await hostTransport.deleteStoredRoom("p2p-room-1", "host-secret-password");
     expect(await hostTransport.listStoredRooms()).toHaveLength(0);
     await expect(
       hostTransport.restoreHostRoom("p2p-room-1", "host-secret-password"),

@@ -255,6 +255,7 @@ describe("DraftStorage and Retry Banner Flow", () => {
       createRoom: () => Promise.resolve(snapshot),
       restoreHostRoom: () => Promise.resolve(snapshot),
       joinRoom: () => Promise.resolve(snapshot),
+      authenticateHost: () => Promise.resolve(snapshot),
       leaveRoom: () => Promise.resolve(),
       getSnapshot: () => Promise.resolve(snapshot),
       listStoredRooms: () => Promise.resolve([]),

@@ -50,14 +50,19 @@ export async function probeLocalServerHealth(
 export async function createTransport(
   preferredMode?: TransportMode,
   baseUrl = "",
-): Promise<{ mode: TransportMode; transport: IRoomTransport }> {
-  const mode =
-    preferredMode ?? ((await probeLocalServerHealth(baseUrl)) ? "http" : "p2p");
+): Promise<{
+  mode: TransportMode;
+  transport: IRoomTransport;
+  serverAvailable: boolean;
+}> {
+  const serverAvailable = await probeLocalServerHealth(baseUrl);
+  const mode = preferredMode ?? (serverAvailable ? "http" : "p2p");
   if (mode === "http") {
     const { HttpRoomTransport } = await import("./HttpRoomTransport");
     return {
       mode: "http",
       transport: new HttpRoomTransport({ baseUrl }),
+      serverAvailable,
     };
   }
   const [{ P2PRoomTransport }, { IndexedDBStore }] = await Promise.all([
@@ -67,5 +72,6 @@ export async function createTransport(
   return {
     mode: "p2p",
     transport: new P2PRoomTransport({ store: new IndexedDBStore() }),
+    serverAvailable,
   };
 }

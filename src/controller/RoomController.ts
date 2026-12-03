@@ -51,6 +51,10 @@ export class RoomController {
     return this.transport.joinRoom(request);
   }
 
+  public authenticateHost(hostPassword: string): Promise<RoomSnapshot> {
+    return this.transport.authenticateHost(hostPassword);
+  }
+
   public leaveRoom(): Promise<void> {
     return this.transport.leaveRoom();
   }

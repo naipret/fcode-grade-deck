@@ -90,6 +90,8 @@ export interface IRoomTransport {
 
   joinRoom(request: JoinRoomRequest): Promise<RoomSnapshot>;
 
+  authenticateHost(hostPassword: string): Promise<RoomSnapshot>;
+
   leaveRoom(): Promise<void>;
 
   getSnapshot(): Promise<RoomSnapshot>;

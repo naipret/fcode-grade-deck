@@ -102,6 +102,7 @@ export class P2PRoomTransport implements IRoomTransport {
   private readonly pendingMedia = new Map<string, PendingMediaTransfer>();
   private readonly pendingNonces = new Map<string, string>();
   private readonly verifiedPeers = new Set<string>();
+  private readonly verifiedHostPeers = new Set<string>();
 
   private connection: IP2PRoomConnection | null = null;
   private sendControlFn:
@@ -122,6 +123,7 @@ export class P2PRoomTransport implements IRoomTransport {
   private activePasswordHash: string | null = null;
   private activeHostPasswordHash: string | null = null;
   private isHost = false;
+  private isCoHost = false;
   private hostPeerId: string | null = null;
   private lockPruneTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -275,6 +277,42 @@ export class P2PRoomTransport implements IRoomTransport {
     return this.getSnapshot();
   }
 
+  public async authenticateHost(hostPassword: string): Promise<RoomSnapshot> {
+    if (this.snapshot === null) {
+      throw new Error("No active grading room.");
+    }
+    const hostPasswordHash = await hashRoomPassword(
+      this.snapshot.config.roomId,
+      hostPassword,
+    );
+    if (this.isHost) {
+      const expectedHash =
+        this.activeHostPasswordHash ?? this.activePasswordHash ?? "";
+      if (!constantTimeEqual(hostPasswordHash, expectedHash)) {
+        throw new Error("Invalid host password.");
+      }
+      return this.getSnapshot();
+    }
+    const peerId = this.requireHostPeerId();
+    const response = await this.sendControlAndWait(peerId, {
+      type: "host_auth_req",
+      requestId: generateNonce(8),
+      hostPasswordHash,
+    });
+    if (response.type === "auth_err" || response.type === "action_err") {
+      throw new Error(response.message);
+    }
+    if (response.type !== "action_ok") {
+      throw new Error("Unexpected response during host authentication.");
+    }
+    this.isCoHost = true;
+    if (response.snapshot !== undefined) {
+      this.snapshot = response.snapshot;
+    }
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
   public async leaveRoom(): Promise<void> {
     if (this.lockPruneTimer !== null) {
       clearInterval(this.lockPruneTimer);
@@ -283,9 +321,11 @@ export class P2PRoomTransport implements IRoomTransport {
     this.clearPendingRequests(new Error("Transport session closed."));
     this.pendingNonces.clear();
     this.verifiedPeers.clear();
+    this.verifiedHostPeers.clear();
     this.mediaCache.clear();
     this.hostPeerId = null;
     this.isHost = false;
+    this.isCoHost = false;
     this.activePasswordHash = null;
     this.activeHostPasswordHash = null;
     this.snapshot = null;
@@ -310,7 +350,21 @@ export class P2PRoomTransport implements IRoomTransport {
     return this.store.listRoomSummaries();
   }
 
-  public async deleteStoredRoom(roomId: string): Promise<void> {
+  public async deleteStoredRoom(
+    roomId: string,
+    hostPassword?: string,
+  ): Promise<void> {
+    const stored = await this.store.loadRoomState(roomId);
+    if (stored !== null) {
+      if (hostPassword === undefined || hostPassword.trim().length === 0) {
+        throw new Error("Host password required to delete this room.");
+      }
+      const expectedHash = stored.hostPasswordHash ?? stored.passwordHash ?? "";
+      const providedHash = await hashRoomPassword(roomId, hostPassword.trim());
+      if (!constantTimeEqual(providedHash, expectedHash)) {
+        throw new Error("Invalid host password.");
+      }
+    }
     if (this.snapshot?.config.roomId === roomId) {
       await this.leaveRoom();
     }
@@ -318,10 +372,32 @@ export class P2PRoomTransport implements IRoomTransport {
   }
 
   public async updateRules(rules: RoomRules): Promise<RoomSnapshot> {
-    const current = this.requireHostSnapshot();
-    current.config = { ...current.config, rules };
-    await this.persistHostSnapshot();
-    this.broadcastDelta({ type: "rules_update", rules });
+    if (this.isHost) {
+      const current = this.requireHostSnapshot();
+      current.config = { ...current.config, rules };
+      await this.persistHostSnapshot();
+      this.broadcastDelta({ type: "rules_update", rules });
+      this.emitSnapshot();
+      return this.getSnapshot();
+    }
+    if (!this.isCoHost) {
+      throw new Error("Host authority is required for this operation.");
+    }
+    const peerId = this.requireHostPeerId();
+    const response = await this.sendControlAndWait(peerId, {
+      type: "rules_req",
+      requestId: generateNonce(8),
+      rules,
+    });
+    if (response.type === "action_err" || response.type === "auth_err") {
+      throw new Error(response.message);
+    }
+    if (response.type !== "action_ok") {
+      throw new Error("Unexpected response while updating rules.");
+    }
+    if (response.snapshot !== undefined) {
+      this.snapshot = response.snapshot;
+    }
     this.emitSnapshot();
     return this.getSnapshot();
   }
@@ -432,7 +508,11 @@ export class P2PRoomTransport implements IRoomTransport {
       itemId,
       judgeName,
       ...(judgeId !== undefined ? { judgeId } : {}),
+      ...(forceHost ? { forceHost: true } : {}),
     });
+    if (response.type === "action_err" || response.type === "auth_err") {
+      throw new Error(response.message);
+    }
     if (response.type !== "action_ok") {
       throw new Error("Unexpected response while releasing lock.");
     }
@@ -506,12 +586,35 @@ export class P2PRoomTransport implements IRoomTransport {
     itemId: string,
     gradeId: string,
   ): Promise<RoomSnapshot> {
-    const current = this.requireHostSnapshot();
-    current.grades = current.grades.filter(
-      (grade) => !(grade.itemId === itemId && grade.id === gradeId),
-    );
-    await this.persistHostSnapshot();
-    this.broadcastDelta({ type: "grade_delete", gradeId });
+    if (this.isHost) {
+      const current = this.requireHostSnapshot();
+      current.grades = current.grades.filter(
+        (grade) => !(grade.itemId === itemId && grade.id === gradeId),
+      );
+      await this.persistHostSnapshot();
+      this.broadcastDelta({ type: "grade_delete", gradeId });
+      this.emitSnapshot();
+      return this.getSnapshot();
+    }
+    if (!this.isCoHost) {
+      throw new Error("Host authority is required for this operation.");
+    }
+    const peerId = this.requireHostPeerId();
+    const response = await this.sendControlAndWait(peerId, {
+      type: "delete_grade_req",
+      requestId: generateNonce(8),
+      itemId,
+      gradeId,
+    });
+    if (response.type === "action_err" || response.type === "auth_err") {
+      throw new Error(response.message);
+    }
+    if (response.type !== "action_ok") {
+      throw new Error("Unexpected response while deleting grade.");
+    }
+    if (response.snapshot !== undefined) {
+      this.snapshot = response.snapshot;
+    }
     this.emitSnapshot();
     return this.getSnapshot();
   }
@@ -671,6 +774,7 @@ export class P2PRoomTransport implements IRoomTransport {
 
     conn.onPeerLeave((peerId) => {
       this.verifiedPeers.delete(peerId);
+      this.verifiedHostPeers.delete(peerId);
       this.pendingNonces.delete(peerId);
       if (this.isHost && this.snapshot !== null) {
         this.snapshot.connectedPeers = Object.keys(conn.getPeers()).length;
@@ -817,16 +921,80 @@ export class P2PRoomTransport implements IRoomTransport {
       });
       return;
     }
+    if (message.type === "host_auth_req") {
+      const expectedHash =
+        this.activeHostPasswordHash ?? this.activePasswordHash ?? "";
+      if (!constantTimeEqual(message.hostPasswordHash, expectedHash)) {
+        await this.sendControlToPeer(peerId, {
+          type: "auth_err",
+          requestId: message.requestId,
+          message: "Invalid host password.",
+        });
+        return;
+      }
+      this.verifiedHostPeers.add(peerId);
+      await this.sendControlToPeer(peerId, {
+        type: "action_ok",
+        requestId: message.requestId,
+        ...(this.snapshot !== null
+          ? { snapshot: structuredClone(this.snapshot) }
+          : {}),
+      });
+      return;
+    }
+    if (message.type === "rules_req") {
+      if (!this.verifiedHostPeers.has(peerId)) {
+        await this.sendControlToPeer(peerId, {
+          type: "action_err",
+          requestId: message.requestId,
+          message: "Host authorization required.",
+        });
+        return;
+      }
+      const updated = await this.updateRules(message.rules);
+      await this.sendControlToPeer(peerId, {
+        type: "action_ok",
+        requestId: message.requestId,
+        snapshot: updated,
+      });
+      return;
+    }
+    if (message.type === "delete_grade_req") {
+      if (!this.verifiedHostPeers.has(peerId)) {
+        await this.sendControlToPeer(peerId, {
+          type: "action_err",
+          requestId: message.requestId,
+          message: "Host authorization required.",
+        });
+        return;
+      }
+      const updated = await this.deleteGrade(message.itemId, message.gradeId);
+      await this.sendControlToPeer(peerId, {
+        type: "action_ok",
+        requestId: message.requestId,
+        snapshot: updated,
+      });
+      return;
+    }
     if (message.type === "unlock_req") {
-      await this.releaseLock(
+      if (message.forceHost === true && !this.verifiedHostPeers.has(peerId)) {
+        await this.sendControlToPeer(peerId, {
+          type: "action_err",
+          requestId: message.requestId,
+          message: "Host authorization required.",
+        });
+        return;
+      }
+      const updated = await this.releaseLock(
         message.itemId,
         message.judgeName,
-        false,
+        Boolean(message.forceHost),
         message.judgeId,
       );
       await this.sendControlToPeer(peerId, {
         type: "action_ok",
         requestId: message.requestId,
+        snapshot: updated,
       });
       return;
     }

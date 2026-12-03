@@ -29,19 +29,22 @@ Host restore validates the host digest stored in IndexedDB and reconnects with t
 
 `P2PRoomTransport` registers two Trystero action channels: `ctrl` for Zod-validated JSON messages and `media` for binary `Uint8Array` slices.
 
-| Message Type    | Direction     | Purpose                                                            |
-| --------------- | ------------- | ------------------------------------------------------------------ |
-| `lock_req`      | Peer to Host  | Requests an exclusive soft-lock using `judgeId`                    |
-| `heartbeat_req` | Peer to Host  | Extends lock `expiresAt` by `rules.lockTimeoutSeconds`             |
-| `unlock_req`    | Peer to Host  | Releases a lock using stable judge identity                        |
-| `grade_req`     | Peer to Host  | Upserts a grade keyed by `(itemId, judgeId)` and releases the lock |
-| `media_req`     | Peer to Host  | Requests on-demand binary transfer for `itemId`                    |
-| `locks_delta`   | Host to Peers | Replaces the active lock list                                      |
-| `grade_upsert`  | Host to Peers | Adds or replaces one grade and updates the lock list               |
-| `grade_delete`  | Host to Peers | Removes one grade by ID                                            |
-| `rules_update`  | Host to Peers | Replaces room rules                                                |
-| `items_update`  | Host to Peers | Replaces submission items                                          |
-| `peers_update`  | Host to Peers | Updates the connected peer count                                   |
+| Message Type       | Direction     | Purpose                                                            |
+| ------------------ | ------------- | ------------------------------------------------------------------ |
+| `lock_req`         | Peer to Host  | Requests an exclusive soft-lock using `judgeId`                    |
+| `heartbeat_req`    | Peer to Host  | Extends lock `expiresAt` by `rules.lockTimeoutSeconds`             |
+| `unlock_req`       | Peer to Host  | Releases a lock (`forceHost` requires verified host authorization) |
+| `host_auth_req`    | Peer to Host  | Verifies `hostPasswordHash` to elevate a peer to co-host authority |
+| `rules_req`        | Peer to Host  | Requests a room rules update from an authorized co-host peer       |
+| `delete_grade_req` | Peer to Host  | Requests grade deletion from an authorized co-host peer            |
+| `grade_req`        | Peer to Host  | Upserts a grade keyed by `(itemId, judgeId)` and releases the lock |
+| `media_req`        | Peer to Host  | Requests on-demand binary transfer for `itemId`                    |
+| `locks_delta`      | Host to Peers | Replaces the active lock list                                      |
+| `grade_upsert`     | Host to Peers | Adds or replaces one grade and updates the lock list               |
+| `grade_delete`     | Host to Peers | Removes one grade by ID                                            |
+| `rules_update`     | Host to Peers | Replaces room rules                                                |
+| `items_update`     | Host to Peers | Replaces submission items                                          |
+| `peers_update`     | Host to Peers | Updates the connected peer count                                   |
 
 Media transfers split binaries into fixed `65536`-byte (`64 KB`) chunks via `media`. Each chunk carries `MediaChunkMetadata` (`requestId`, `itemId`, `fileName`, `mimeType`, `totalBytes`, `chunkIndex`, `totalChunks`). Clients update progress callbacks per chunk and cache assembled bytes locally in memory so reopening an item requires zero additional transfers.
 

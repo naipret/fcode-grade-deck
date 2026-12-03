@@ -136,6 +136,25 @@ export class HttpRoomTransport implements IRoomTransport {
     return this.getSnapshot();
   }
 
+  public async authenticateHost(hostPassword: string): Promise<RoomSnapshot> {
+    if (this.activeRoomId === null) {
+      throw new Error("No active grading room.");
+    }
+    const hostPasswordHash = await hashRoomPassword(
+      this.activeRoomId,
+      hostPassword,
+    );
+    const snapshot = await this.authenticateRoom(
+      this.activeRoomId,
+      hostPasswordHash,
+      true,
+    );
+    this.activeHostPasswordHash = hostPasswordHash;
+    this.snapshot = snapshot;
+    this.emitSnapshot();
+    return structuredClone(this.snapshot);
+  }
+
   public leaveRoom(): Promise<void> {
     if (this.eventSource !== null) {
       this.eventSource.close();
