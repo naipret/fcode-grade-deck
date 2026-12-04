@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement, SyntheticEvent } from "react";
+import { MAX_JUDGE_NAME_LENGTH } from "../config/AppLimits";
 import { RoomController } from "../controller/RoomController";
 import type { TransportMode } from "../model/DomainTypes";
 import { createTransport } from "../repository/TransportFactory";
@@ -14,6 +15,7 @@ import {
   DiffIcon,
   HomeIcon,
   ListIcon,
+  ManageIcon,
   MenuIcon,
   MoonIcon,
   PlusCircleIcon,
@@ -27,8 +29,13 @@ import {
 } from "./components/ThemeHelper";
 import { HomePage } from "./HomePage";
 import { HostSetupWizard } from "./HostSetupWizard";
-import { RoomWorkspacePage, type RoomNavTarget } from "./RoomWorkspacePage";
-import { navigateToHash, parseAppHash, type AppRoute } from "./RouterHelper";
+import { RoomWorkspacePage } from "./RoomWorkspacePage";
+import {
+  navigateToHash,
+  parseAppHash,
+  type AppRoute,
+  type RoomRouteSection,
+} from "./RouterHelper";
 
 /**
  * Root application component providing transport detection, collapsible sidebar shell, theme toggle, and hash routing.
@@ -45,13 +52,8 @@ export function App(): ReactElement {
   const [judgeName, setJudgeName] = useState<string>(() => loadJudgeName());
   const [judgeId] = useState<string>(() => loadOrCreateJudgeId());
   const [isHost, setIsHost] = useState<boolean>(false);
-  const [hostOnline, setHostOnline] = useState<boolean>(true);
-  const [roomNavTarget, setRoomNavTarget] = useState<{
-    target: RoomNavTarget;
-    nonce: number;
-  } | null>(null);
   const [activeRoomSection, setActiveRoomSection] = useState<
-    "dashboard" | "grading" | "diff"
+    "dashboard" | "grading" | "diff" | "manage"
   >("dashboard");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
@@ -103,6 +105,21 @@ export function App(): ReactElement {
   }, []);
 
   useEffect(() => {
+    const shouldWarnBeforeUnload =
+      route.name === "room" && isHost && transportMode === "p2p";
+    if (!shouldWarnBeforeUnload) {
+      return undefined;
+    }
+    const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return (): void => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [isHost, route.name, transportMode]);
+
+  useEffect(() => {
     const dialog = judgeDialogRef.current;
     if (dialog === null) {
       return;
@@ -131,7 +148,7 @@ export function App(): ReactElement {
 
   const saveJudgeDialog = (event: SyntheticEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    const cleaned = draftJudgeName.trim();
+    const cleaned = draftJudgeName.trim().slice(0, MAX_JUDGE_NAME_LENGTH);
     if (cleaned.length === 0) {
       return;
     }
@@ -151,9 +168,21 @@ export function App(): ReactElement {
     }
   };
 
+  const navigateRoomSection = (section: RoomRouteSection): void => {
+    if (route.name !== "room") {
+      return;
+    }
+    const base = `/room/${encodeURIComponent(route.roomId)}`;
+    const suffix = section === "dashboard" ? "" : `/${section}`;
+    navigateToHash(`${base}${suffix}`);
+    setMobileDrawerOpen(false);
+  };
+
   const pageTitle = resolvePageTitle(route, activeRoomSection);
   const isGradingActive =
     route.name === "room" && activeRoomSection === "grading";
+  const showManageNav =
+    route.name === "room" && (isHost || transportMode === "http");
 
   return (
     <div className="min-h-screen flex bg-base-200 text-base-content relative">
@@ -196,19 +225,19 @@ export function App(): ReactElement {
               {!sidebarCollapsed && <span>Home</span>}
             </a>
             <a
-              href="#/host"
+              href="#/create"
               onClick={(event) => {
-                handleSidebarRouteClick(event, "/host");
+                handleSidebarRouteClick(event, "/create");
               }}
               className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
-                route.name === "host"
+                route.name === "create"
                   ? "bg-primary/15 text-primary border border-primary/30"
                   : "hover:bg-base-200"
               }`}
-              title="Host"
+              title="Create"
             >
               <PlusCircleIcon />
-              {!sidebarCollapsed && <span>Host</span>}
+              {!sidebarCollapsed && <span>Create</span>}
             </a>
 
             {route.name === "room" && (
@@ -221,11 +250,7 @@ export function App(): ReactElement {
                 <button
                   type="button"
                   onClick={() => {
-                    setRoomNavTarget({
-                      target: "dashboard",
-                      nonce: Date.now(),
-                    });
-                    setMobileDrawerOpen(false);
+                    navigateRoomSection("dashboard");
                   }}
                   className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
                     activeRoomSection === "dashboard"
@@ -240,11 +265,7 @@ export function App(): ReactElement {
                 <button
                   type="button"
                   onClick={() => {
-                    setRoomNavTarget({
-                      target: "global_diff",
-                      nonce: Date.now(),
-                    });
-                    setMobileDrawerOpen(false);
+                    navigateRoomSection("diff");
                   }}
                   className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
                     activeRoomSection === "diff"
@@ -256,6 +277,23 @@ export function App(): ReactElement {
                   <DiffIcon />
                   {!sidebarCollapsed && <span>Diff</span>}
                 </button>
+                {showManageNav && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigateRoomSection("manage");
+                    }}
+                    className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                      activeRoomSection === "manage"
+                        ? "bg-primary/15 text-primary border border-primary/30"
+                        : "hover:bg-base-200"
+                    }`}
+                    title="Manage"
+                  >
+                    <ManageIcon />
+                    {!sidebarCollapsed && <span>Manage</span>}
+                  </button>
+                )}
               </>
             )}
           </nav>
@@ -319,26 +357,24 @@ export function App(): ReactElement {
             </button>
             <h1 className="text-sm font-semibold truncate">{pageTitle}</h1>
             {route.name === "room" && (
-              <span className="hidden sm:inline-flex text-xs font-mono px-2 py-0.5 rounded-full bg-base-200 border border-base-300 opacity-80 shrink-0">
-                {route.roomId}
-              </span>
+              <>
+                <span className="hidden sm:inline-flex text-xs font-mono px-2 py-0.5 rounded-full bg-base-200 border border-base-300 opacity-80 shrink-0">
+                  {route.roomId}
+                </span>
+                <span
+                  className={`badge badge-sm shrink-0 ${
+                    isHost ? "badge-primary" : "badge-outline"
+                  }`}
+                >
+                  {isHost ? "Host" : "Judge"}
+                </span>
+              </>
             )}
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <span
-              className={`hidden sm:inline-flex h-9 items-center gap-2 text-xs px-3 rounded-md border font-medium ${
-                hostOnline
-                  ? "border-primary/35 bg-primary/10 text-primary"
-                  : "border-error/35 bg-error/10 text-error"
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  hostOnline ? "bg-primary" : "bg-error"
-                }`}
-              />
-              {hostOnline ? "Host Online" : "Host Offline"}
+            <span className="hidden sm:inline-flex h-9 items-center text-xs px-3 rounded-md border border-base-300 bg-base-200 font-medium">
+              {transportMode === "http" ? "Server" : "P2P"}
             </span>
 
             <button
@@ -400,7 +436,7 @@ export function App(): ReactElement {
             />
           )}
 
-          {controller !== null && route.name === "host" && (
+          {controller !== null && route.name === "create" && (
             <HostSetupWizard
               controller={controller}
               initialJudgeName={judgeName}
@@ -416,16 +452,15 @@ export function App(): ReactElement {
             <RoomWorkspacePage
               controller={controller}
               roomId={route.roomId}
+              routeSection={route.section}
               judgeName={judgeName}
               judgeId={judgeId}
               networkConfig={route.networkConfig}
               isHost={isHost}
-              navRequest={roomNavTarget}
               onJudgeNameChange={setJudgeName}
               onSessionStateChange={(hostFlag) => {
                 setIsHost(hostFlag);
               }}
-              onHostOnlineChange={setHostOnline}
               onActiveSectionChange={setActiveRoomSection}
             />
           )}
@@ -463,6 +498,7 @@ export function App(): ReactElement {
               <input
                 id="dialog-judge-name"
                 type="text"
+                maxLength={MAX_JUDGE_NAME_LENGTH}
                 className="input input-bordered w-full"
                 placeholder="Enter your name"
                 required
@@ -541,19 +577,22 @@ export function App(): ReactElement {
 
 function resolvePageTitle(
   route: AppRoute,
-  roomSection: "dashboard" | "grading" | "diff",
+  roomSection: "dashboard" | "grading" | "diff" | "manage",
 ): string {
   if (route.name === "home") {
     return "Home";
   }
-  if (route.name === "host") {
-    return "Host";
+  if (route.name === "create") {
+    return "Create";
   }
   if (roomSection === "grading") {
     return "Grade";
   }
   if (roomSection === "diff") {
     return "Diff";
+  }
+  if (roomSection === "manage") {
+    return "Manage";
   }
   return "Dashboard";
 }

@@ -8,31 +8,32 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { DashboardView } from "./DashboardView";
 import { DiffView } from "./DiffView";
 import { GradingView } from "./GradingView";
-import { navigateToHash, type P2PNetworkConfig } from "./RouterHelper";
-
-/**
- * Navigation target requested from the application sidebar while inside a room.
- */
-export type RoomNavTarget = "dashboard" | "global_diff";
+import {
+  navigateToHash,
+  type P2PNetworkConfig,
+  type RoomRouteSection,
+} from "./RouterHelper";
 
 type WorkspaceSubView =
   | { kind: "dashboard" }
   | { kind: "grading"; item: SubmissionItem }
   | { kind: "item_diff"; item: SubmissionItem }
-  | { kind: "global_diff" };
+  | { kind: "global_diff" }
+  | { kind: "manage" };
 
 interface RoomWorkspacePageProps {
   controller: RoomController;
   roomId: string;
+  routeSection: RoomRouteSection;
   judgeName: string;
   judgeId: string;
   networkConfig?: P2PNetworkConfig;
   isHost: boolean;
-  navRequest: { target: RoomNavTarget; nonce: number } | null;
   onJudgeNameChange: (name: string) => void;
   onSessionStateChange: (isHost: boolean) => void;
-  onHostOnlineChange: (online: boolean) => void;
-  onActiveSectionChange: (section: "dashboard" | "grading" | "diff") => void;
+  onActiveSectionChange: (
+    section: "dashboard" | "grading" | "diff" | "manage",
+  ) => void;
 }
 
 /**
@@ -44,29 +45,41 @@ interface RoomWorkspacePageProps {
 export function RoomWorkspacePage({
   controller,
   roomId,
+  routeSection,
   judgeName,
   judgeId,
   networkConfig,
   isHost,
-  navRequest,
   onJudgeNameChange,
   onSessionStateChange,
-  onHostOnlineChange,
   onActiveSectionChange,
 }: RoomWorkspacePageProps): ReactElement {
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
   const [subView, setSubView] = useState<WorkspaceSubView>({
-    kind: "dashboard",
+    kind:
+      routeSection === "diff"
+        ? "global_diff"
+        : routeSection === "manage"
+          ? "manage"
+          : "dashboard",
   });
-  const [lastNavNonce, setLastNavNonce] = useState<number | null>(null);
+  const [lastRouteSection, setLastRouteSection] =
+    useState<RoomRouteSection>(routeSection);
   const [roomPasswordInput, setRoomPasswordInput] = useState<string>("");
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState<boolean>(false);
 
-  if (navRequest !== null && navRequest.nonce !== lastNavNonce) {
-    setLastNavNonce(navRequest.nonce);
-    setSubView({ kind: navRequest.target });
+  if (routeSection !== lastRouteSection) {
+    setLastRouteSection(routeSection);
+    setSubView({
+      kind:
+        routeSection === "diff"
+          ? "global_diff"
+          : routeSection === "manage"
+            ? "manage"
+            : "dashboard",
+    });
   }
 
   useEffect(() => {
@@ -76,6 +89,10 @@ export function RoomWorkspacePage({
     }
     if (subView.kind === "item_diff" || subView.kind === "global_diff") {
       onActiveSectionChange("diff");
+      return;
+    }
+    if (subView.kind === "manage") {
+      onActiveSectionChange("manage");
       return;
     }
     onActiveSectionChange("dashboard");
@@ -91,7 +108,6 @@ export function RoomWorkspacePage({
         }
         if (current.config.roomId === roomId) {
           setSnapshot(current);
-          onHostOnlineChange(current.hostOnline);
         } else {
           setSnapshot(null);
         }
@@ -105,7 +121,6 @@ export function RoomWorkspacePage({
     const unsubscribe = controller.subscribe((updated) => {
       if (updated.config.roomId === roomId) {
         setSnapshot(updated);
-        onHostOnlineChange(updated.hostOnline);
       }
     });
 
@@ -113,7 +128,7 @@ export function RoomWorkspacePage({
       active = false;
       unsubscribe();
     };
-  }, [controller, onHostOnlineChange, roomId]);
+  }, [controller, roomId]);
 
   const handleDirectJoin = async (
     event: SyntheticEvent<HTMLFormElement>,
@@ -141,7 +156,6 @@ export function RoomWorkspacePage({
           : {}),
       });
       onSessionStateChange(false);
-      onHostOnlineChange(joined.hostOnline);
       setSnapshot(joined);
     } catch (error: unknown) {
       setJoinError(toErrorMessage(error));

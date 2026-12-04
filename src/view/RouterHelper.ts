@@ -17,12 +17,22 @@ export interface P2PNetworkConfig {
 }
 
 /**
+ * Active section within a room workspace hash route.
+ */
+export type RoomRouteSection = "dashboard" | "diff" | "manage";
+
+/**
  * Parsed hash route variants supported by the application.
  */
 export type AppRoute =
   | { name: "home" }
-  | { name: "host" }
-  | { name: "room"; roomId: string; networkConfig?: P2PNetworkConfig };
+  | { name: "create" }
+  | {
+      name: "room";
+      roomId: string;
+      section: RoomRouteSection;
+      networkConfig?: P2PNetworkConfig;
+    };
 
 /**
  * Parses window.location.hash into a strongly typed AppRoute.
@@ -32,17 +42,26 @@ export type AppRoute =
  */
 export function parseAppHash(hash: string): AppRoute {
   const normalized = hash.replace(/^#/, "");
-  if (normalized === "/host") {
-    return { name: "host" };
+  if (normalized === "/create" || normalized === "/host") {
+    return { name: "create" };
   }
-  const roomMatch = /^\/room\/([^/?#]+)(?:\?([^#]*))?/.exec(normalized);
+  const roomMatch = /^\/room\/([^/?#]+)(?:\/(diff|manage))?(?:\?([^#]*))?/.exec(
+    normalized,
+  );
   if (roomMatch?.[1] !== undefined) {
-    const configValue = new URLSearchParams(roomMatch[2] ?? "").get("cfg");
+    const configValue = new URLSearchParams(roomMatch[3] ?? "").get("cfg");
     const networkConfig =
       configValue === null ? null : decodeP2PNetworkConfig(configValue);
+    const section: RoomRouteSection =
+      roomMatch[2] === "diff"
+        ? "diff"
+        : roomMatch[2] === "manage"
+          ? "manage"
+          : "dashboard";
     return {
       name: "room",
       roomId: decodeURIComponent(roomMatch[1]),
+      section,
       ...(networkConfig !== null ? { networkConfig } : {}),
     };
   }
