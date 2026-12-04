@@ -43,6 +43,7 @@ export default function PdfCanvasPreview({
   const [pageNumber, setPageNumber] = useState<number>(1);
   const [scale, setScale] = useState<number>(1.25);
   const [fitWidth, setFitWidth] = useState<boolean>(true);
+  const [observedWidth, setObservedWidth] = useState<number>(0);
   const [renderError, setRenderError] = useState<string>("");
 
   const isCurrentDocument =
@@ -98,6 +99,30 @@ export default function PdfCanvasPreview({
   }, [bytes]);
 
   useEffect(() => {
+    const container = containerRef.current;
+    if (
+      !fitWidth ||
+      activeDocument === null ||
+      container === null ||
+      typeof ResizeObserver === "undefined"
+    ) {
+      return undefined;
+    }
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = Math.round(
+        entries[0]?.contentRect.width ?? container.clientWidth,
+      );
+      setObservedWidth((prev) =>
+        Math.abs(prev - nextWidth) >= 4 ? nextWidth : prev,
+      );
+    });
+    observer.observe(container);
+    return (): void => {
+      observer.disconnect();
+    };
+  }, [activeDocument, fitWidth]);
+
+  useEffect(() => {
     if (activeDocument === null) {
       return undefined;
     }
@@ -117,7 +142,10 @@ export default function PdfCanvasPreview({
         }
 
         const baseViewport = page.getViewport({ scale: 1 });
-        const containerWidth = containerRef.current?.clientWidth ?? 0;
+        const containerWidth =
+          observedWidth > 48
+            ? observedWidth
+            : (containerRef.current?.clientWidth ?? 0);
         const effectiveScale =
           fitWidth && containerWidth > 48
             ? Math.min(
@@ -164,7 +192,7 @@ export default function PdfCanvasPreview({
         renderTask.cancel();
       }
     };
-  }, [activeDocument, clampedPage, fitWidth, scale]);
+  }, [activeDocument, clampedPage, fitWidth, observedWidth, scale]);
 
   if (!isCurrentDocument) {
     return (

@@ -126,6 +126,26 @@ describe("ExternalEmbedHelper URL resolution", () => {
         "https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/edit",
       )?.embedUrl,
     ).toBe("https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/embed");
+    expect(
+      resolveExternalEmbed(
+        "https://drive.google.com/u/0/file/d/1AbCdEfGhIjKlMnOp/view",
+      )?.embedUrl,
+    ).toBe("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/preview");
+    expect(
+      resolveExternalEmbed(
+        "https://docs.google.com/document/u/1/d/1AbCdEfGhIjKlMnOp/edit",
+      )?.embedUrl,
+    ).toBe("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp/preview");
+    expect(
+      resolveExternalEmbed(
+        "https://docs.google.com/spreadsheets/u/0/d/1AbCdEfGhIjKlMnOp/edit",
+      )?.embedUrl,
+    ).toBe("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOp/preview");
+    expect(
+      resolveExternalEmbed(
+        "https://docs.google.com/presentation/u/2/d/1AbCdEfGhIjKlMnOp/edit",
+      )?.embedUrl,
+    ).toBe("https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/embed");
   });
 
   it("resolves YouTube, Figma, and Canva links and rejects unsafe schemes", () => {
@@ -192,6 +212,32 @@ describe("SpreadsheetPreviewHelper XLSX and CSV parsing", () => {
     expect(sheet?.totalRowCount).toBe(3);
     expect(sheet?.truncatedRows).toBe(true);
     expect(sheet?.truncatedColumns).toBe(true);
+
+    const mimeSheets = await parseSpreadsheetPreview(
+      new TextEncoder().encode("A,B\n1,2"),
+      "export",
+      10,
+      10,
+      "text/csv",
+    );
+    expect(mimeSheets[0]?.headers).toEqual(["A", "B"]);
+    expect(mimeSheets[0]?.rows).toEqual([["1", "2"]]);
+  });
+
+  it("handles large CSV payloads without exceeding the call stack", async () => {
+    const lines: string[] = ["ID,Value"];
+    for (let index = 0; index < 130000; index += 1) {
+      lines.push(`${String(index)},ok`);
+    }
+    const sheets = await parseSpreadsheetPreview(
+      new TextEncoder().encode(lines.join("\n")),
+      "large.csv",
+      5,
+      10,
+    );
+    expect(sheets[0]?.totalRowCount).toBe(130000);
+    expect(sheets[0]?.rows).toHaveLength(5);
+    expect(sheets[0]?.truncatedRows).toBe(true);
   });
 
   it("parses multi-sheet XLSX workbooks with row capping", async () => {

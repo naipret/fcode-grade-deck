@@ -374,6 +374,7 @@ export function MediaViewerPane({
                 <LazySpreadsheetPreview
                   bytes={effectiveState.bytes}
                   fileName={effectiveState.fileName}
+                  mimeType={effectiveState.mimeType}
                   blobUrl={effectiveState.blobUrl}
                 />
               </Suspense>

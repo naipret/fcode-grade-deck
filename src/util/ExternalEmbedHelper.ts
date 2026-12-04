@@ -58,7 +58,9 @@ export function isSafeHttpUrl(rawUrl: string): boolean {
 }
 
 function resolveGoogleDriveEmbed(parsed: URL): ExternalEmbedTarget | null {
-  const fileMatch = /^\/file\/d\/([A-Za-z0-9_-]+)/.exec(parsed.pathname);
+  const fileMatch = /^(?:\/u\/\d+)?\/file\/d\/([A-Za-z0-9_-]+)/.exec(
+    parsed.pathname,
+  );
   const queryId = parsed.searchParams.get("id");
   const fileId = fileMatch?.[1] ?? queryId ?? "";
   if (!SAFE_ID_PATTERN.test(fileId)) {
@@ -73,7 +75,9 @@ function resolveGoogleDriveEmbed(parsed: URL): ExternalEmbedTarget | null {
 }
 
 function resolveGoogleDocsEmbed(parsed: URL): ExternalEmbedTarget | null {
-  const docMatch = /^\/document\/d\/([A-Za-z0-9_-]+)/.exec(parsed.pathname);
+  const docMatch = /^\/document(?:\/u\/\d+)?\/d\/([A-Za-z0-9_-]+)/.exec(
+    parsed.pathname,
+  );
   if (docMatch?.[1] !== undefined && SAFE_ID_PATTERN.test(docMatch[1])) {
     return {
       provider: "google-docs",
@@ -82,7 +86,7 @@ function resolveGoogleDocsEmbed(parsed: URL): ExternalEmbedTarget | null {
       isVideoAspect: false,
     };
   }
-  const sheetMatch = /^\/spreadsheets\/d\/([A-Za-z0-9_-]+)/.exec(
+  const sheetMatch = /^\/spreadsheets(?:\/u\/\d+)?\/d\/([A-Za-z0-9_-]+)/.exec(
     parsed.pathname,
   );
   if (sheetMatch?.[1] !== undefined && SAFE_ID_PATTERN.test(sheetMatch[1])) {
@@ -93,7 +97,7 @@ function resolveGoogleDocsEmbed(parsed: URL): ExternalEmbedTarget | null {
       isVideoAspect: false,
     };
   }
-  const slideMatch = /^\/presentation\/d\/([A-Za-z0-9_-]+)/.exec(
+  const slideMatch = /^\/presentation(?:\/u\/\d+)?\/d\/([A-Za-z0-9_-]+)/.exec(
     parsed.pathname,
   );
   if (slideMatch?.[1] !== undefined && SAFE_ID_PATTERN.test(slideMatch[1])) {
@@ -166,7 +170,8 @@ function resolveCanvaEmbed(parsed: URL): ExternalEmbedTarget | null {
     segments[2] !== undefined &&
     segments[2] !== "view" &&
     segments[2] !== "edit" &&
-    segments[2] !== "watch"
+    segments[2] !== "watch" &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(segments[2])
       ? `/${segments[2]}`
       : "";
   const mode = segments.includes("watch") ? "watch" : "view";

@@ -116,7 +116,7 @@ export default function DocxDocumentPreview({
       <div
         ref={bodyContainerRef}
         aria-label={`Word document preview for ${fileName}`}
-        className={`flex-1 min-h-[60vh] overflow-auto p-3 text-neutral ${
+        className={`flex-1 min-h-[60vh] overflow-auto p-3 text-black ${
           isError ? "hidden" : ""
         }`}
       />

@@ -40,8 +40,12 @@ export async function parseSpreadsheetPreview(
   fileName: string,
   maxRows: number = MAX_PREVIEW_SHEET_ROWS,
   maxColumns: number = MAX_PREVIEW_SHEET_COLUMNS,
+  mimeType = "",
 ): Promise<SpreadsheetPreviewSheet[]> {
-  if (fileName.trim().toLowerCase().endsWith(".csv")) {
+  const isCsvFile =
+    fileName.trim().toLowerCase().endsWith(".csv") ||
+    mimeType.trim().toLowerCase().startsWith("text/csv");
+  if (isCsvFile) {
     const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
     const matrix = parseCsvText(decoded);
     return [buildSheetFromMatrix("CSV", matrix, maxRows, maxColumns)];
@@ -122,10 +126,12 @@ function buildSheetFromMatrix(
 
   const headerRow = matrix[0] ?? [];
   const dataMatrix = matrix.slice(1);
-  const rawColumnCount = Math.max(
-    headerRow.length,
-    ...dataMatrix.map((row) => row.length),
-  );
+  let rawColumnCount = headerRow.length;
+  for (const row of dataMatrix) {
+    if (row.length > rawColumnCount) {
+      rawColumnCount = row.length;
+    }
+  }
   const columnCount = Math.min(rawColumnCount, maxColumns);
   const headers = Array.from({ length: columnCount }, (_, index) => {
     const candidate = (headerRow[index] ?? "").trim();

@@ -7,6 +7,7 @@ import type { SpreadsheetPreviewSheet } from "../../util/SpreadsheetPreviewHelpe
 interface SpreadsheetPreviewProps {
   bytes: Uint8Array;
   fileName: string;
+  mimeType: string;
   blobUrl: string;
 }
 
@@ -26,6 +27,7 @@ interface SpreadsheetLoadState {
 export default function SpreadsheetPreview({
   bytes,
   fileName,
+  mimeType,
   blobUrl,
 }: SpreadsheetPreviewProps): ReactElement {
   const [loadState, setLoadState] = useState<SpreadsheetLoadState | null>(null);
@@ -34,7 +36,13 @@ export default function SpreadsheetPreview({
   useEffect(() => {
     let active = true;
 
-    void parseSpreadsheetPreview(bytes, fileName)
+    void parseSpreadsheetPreview(
+      bytes,
+      fileName,
+      undefined,
+      undefined,
+      mimeType,
+    )
       .then((sheets) => {
         if (!active) {
           return;
@@ -62,7 +70,7 @@ export default function SpreadsheetPreview({
     return (): void => {
       active = false;
     };
-  }, [bytes, fileName]);
+  }, [bytes, fileName, mimeType]);
 
   if (loadState?.bytesRef !== bytes) {
     return (
