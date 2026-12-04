@@ -48,7 +48,13 @@ export function attachErrorCollectors(
 
   page.on("console", (message) => {
     if (message.type() === "error") {
-      consoleErrors.push(message.text());
+      const text = message.text();
+      const isAllowedResourceError = allowedHttpStatuses.some((status) =>
+        text.includes(`status of ${String(status)}`),
+      );
+      if (!isAllowedResourceError) {
+        consoleErrors.push(text);
+      }
     }
   });
 
