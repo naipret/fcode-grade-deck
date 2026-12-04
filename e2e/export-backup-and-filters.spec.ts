@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import {
   attachErrorCollectors,
   completeJudgeNameModal,
@@ -64,9 +65,21 @@ test.describe("Dashboard filters, Excel export, and JSON backup", () => {
 
     await page.getByRole("button", { name: "Manage" }).click();
 
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    const exportDialog = page.locator("dialog[open]");
+    await expect(
+      exportDialog.getByRole("heading", { name: "Export Results" }),
+    ).toBeVisible();
+    await expect(
+      exportDialog.getByRole("button", { name: /Excel \(\.xlsx\)/ }),
+    ).toBeVisible();
+    await expect(
+      exportDialog.getByRole("button", { name: /CSV \(\.zip\)/ }),
+    ).toBeVisible();
+
     const [xlsxDownload] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Export", exact: true }).click(),
+      exportDialog.getByRole("button", { name: /Excel \(\.xlsx\)/ }).click(),
     ]);
     expect(xlsxDownload.suggestedFilename()).toBe(`${roomId}-grades.xlsx`);
     const xlsxPath = await xlsxDownload.path();
@@ -79,6 +92,30 @@ test.describe("Dashboard filters, Excel export, and JSON backup", () => {
       workbook.worksheets[0]?.getSheetValues() ?? [],
     );
     expect(firstSheetText).toContain("Gamma Project");
+
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    const [zipDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page
+        .locator("dialog[open]")
+        .getByRole("button", { name: /CSV \(\.zip\)/ })
+        .click(),
+    ]);
+    expect(zipDownload.suggestedFilename()).toBe(`${roomId}-grades-csv.zip`);
+    const zipPath = await zipDownload.path();
+    expect(zipPath.length).toBeGreaterThan(0);
+
+    const zipArchive = await JSZip.loadAsync(readFileSync(zipPath));
+    expect(Object.keys(zipArchive.files).sort()).toEqual([
+      "criteria-detail.csv",
+      "summary.csv",
+    ]);
+    const summaryCsv = await zipArchive.file("summary.csv")?.async("string");
+    const detailCsv = await zipArchive
+      .file("criteria-detail.csv")
+      ?.async("string");
+    expect(summaryCsv).toContain("Gamma Project");
+    expect(detailCsv).toContain("Gamma Project");
 
     const [backupDownload] = await Promise.all([
       page.waitForEvent("download"),

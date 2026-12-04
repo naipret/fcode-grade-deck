@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { SubmissionItem } from "../src/model/DomainTypes";
 import {
+  extractSelectedFolderName,
+  filterDirectFolderFiles,
   matchFilesToItems,
+  matchFolderFilesByReference,
   normalizeForMatching,
 } from "../src/util/FilenameMatcher";
 import {
@@ -83,5 +86,55 @@ describe("FilenameMatcher", () => {
     expect(result.unmatchedFiles.map((file) => file.name)).toEqual([
       "Unrelated_Document.pdf",
     ]);
+  });
+
+  it("matches folder files strictly inside the selected root folder across all supported file types", () => {
+    const folderFiles = [
+      {
+        name: "SE210574_CV_DoMinhAn_FCode.pdf",
+        webkitRelativePath: "pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
+      },
+      {
+        name: "poster_design.PNG",
+        webkitRelativePath: "pdfs/poster_design.PNG",
+      },
+      {
+        name: "report.docx",
+        webkitRelativePath: "pdfs/report.docx",
+      },
+      {
+        name: "nested_file.pdf",
+        webkitRelativePath: "pdfs/sub/nested_file.pdf",
+      },
+    ];
+
+    expect(extractSelectedFolderName(folderFiles)).toBe("pdfs");
+    expect(
+      filterDirectFolderFiles(folderFiles).map((file) => file.name),
+    ).toEqual([
+      "SE210574_CV_DoMinhAn_FCode.pdf",
+      "poster_design.PNG",
+      "report.docx",
+    ]);
+
+    const items: SubmissionItem[] = [
+      createItem(
+        "SE210574",
+        "Do Minh An",
+        "pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
+      ),
+      createItem("SE210575", "Le Bao", "assets/poster_design.png"),
+      createItem("SE210576", "Tran Chi", "report.docx"),
+      createItem("SE210577", "Nested Candidate", "pdfs/sub/nested_file.pdf"),
+    ];
+
+    const matched = matchFolderFilesByReference(items, folderFiles);
+    expect(matched.matched.map((pair) => pair.itemId)).toEqual([
+      "SE210574",
+      "SE210575",
+      "SE210576",
+    ]);
+    expect(matched.unmatchedItemIds).toEqual(["SE210577"]);
+    expect(matched.unmatchedFiles).toHaveLength(0);
   });
 });

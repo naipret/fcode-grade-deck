@@ -1,3 +1,4 @@
+import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import {
   createDefaultRoomRules,
@@ -8,17 +9,26 @@ import {
   createMultiCriteriaTestRubric,
   createPenaltyTestRubric,
 } from "./helpers/TestRubrics";
-import { buildResultsWorkbookBytes } from "../src/controller/ExcelExporter";
-import type { RoomSnapshot } from "../src/model/DomainTypes";
+import {
+  buildResultsCsvZipBytes,
+  buildResultsWorkbookBytes,
+} from "../src/controller/ExcelExporter";
+import type { RoomSnapshot, SubmissionItem } from "../src/model/DomainTypes";
 import { createExcelWorkbook } from "../src/util/ExcelJsHelper";
 import {
   buildItemsFromRows,
+  buildRubricFromRows,
+  buildRubricWorkbookBytes,
+  buildSubmissionsWorkbookBytes,
   inferColumnMapping,
+  inferRubricColumnMapping,
+  parseCsvText,
   parseRubricCsv,
   parseRubricJson,
   parseTabularBytes,
   serializeRubricCsv,
   serializeRubricJson,
+  serializeSubmissionsCsv,
 } from "../src/util/TabularParser";
 
 describe("TabularParser and Rules Config", () => {
@@ -83,6 +93,95 @@ describe("TabularParser and Rules Config", () => {
     const json = serializeRubricJson(original);
     const fromJson = parseRubricJson(json);
     expect(fromJson.criteria[0]?.name).toBe(original.criteria[0]?.name);
+  });
+
+  it("round-trips Rubric XLSX with column mapping including open-ended ? penalties", async () => {
+    const original = createPenaltyTestRubric();
+    const xlsxBytes = await buildRubricWorkbookBytes(original);
+    const parsed = await parseTabularBytes(xlsxBytes, "rubric.xlsx");
+    const mapping = inferRubricColumnMapping(parsed.headers);
+    expect(mapping.name).toBe("name");
+    expect(mapping.maxScore).toBe("maxScore");
+    expect(mapping.minScore).toBe("minScore");
+
+    const rebuilt = buildRubricFromRows(parsed.rows, mapping, original.name);
+    expect(rebuilt.criteria).toHaveLength(original.criteria.length);
+    expect(
+      rebuilt.criteria.find((criterion) => criterion.minScore === null),
+    ).toBeDefined();
+    expect(rebuilt.criteria[0]?.name).toBe(original.criteria[0]?.name);
+  });
+
+  it("defaults empty maxScore and quickScores cleanly and deduplicates duplicate headers", async () => {
+    const csv = [
+      "name,maxScore,quick_scores,Notes,Notes",
+      "Clarity,,0; 10; ,First note,Second note",
+      "Impact,,,Only first,",
+    ].join("\n");
+
+    const parsed = await parseTabularBytes(
+      new TextEncoder().encode(csv),
+      "rubric-edge.csv",
+    );
+    expect(parsed.headers).toEqual([
+      "name",
+      "maxScore",
+      "quick_scores",
+      "Notes",
+      "Notes (2)",
+    ]);
+    expect(parsed.rows[0]?.Notes).toBe("First note");
+    expect(parsed.rows[0]?.["Notes (2)"]).toBe("Second note");
+
+    const mapping = inferRubricColumnMapping(parsed.headers);
+    expect(mapping.quickScores).toBe("quick_scores");
+
+    const rubric = buildRubricFromRows(parsed.rows, mapping, "Edge Rubric");
+    expect(rubric.criteria[0]?.maxScore).toBe(10);
+    expect(rubric.criteria[0]?.quickScores).toEqual([0, 10]);
+    expect(rubric.criteria[1]?.maxScore).toBe(10);
+    expect(rubric.criteria[1]?.quickScores).toEqual([0, 10]);
+  });
+
+  it("round-trips Submissions XLSX and CSV exports cleanly", async () => {
+    const items: SubmissionItem[] = [
+      {
+        id: "SUB-10",
+        name: "Do Minh An",
+        email: "an@example.test",
+        tag: "Design",
+        externalUrl: "https://example.test/portfolio",
+        fileReference: "pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
+        metadata: {},
+        media: null,
+      },
+    ];
+
+    const csv = serializeSubmissionsCsv(items);
+    const parsedCsv = await parseTabularBytes(
+      new TextEncoder().encode(csv),
+      "submissions.csv",
+    );
+    const csvItems = buildItemsFromRows(
+      parsedCsv.rows,
+      inferColumnMapping(parsedCsv.headers),
+    );
+    expect(csvItems[0]?.id).toBe("SUB-10");
+    expect(csvItems[0]?.fileReference).toBe(
+      "pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
+    );
+
+    const xlsxBytes = await buildSubmissionsWorkbookBytes(items);
+    const parsedXlsx = await parseTabularBytes(xlsxBytes, "submissions.xlsx");
+    const xlsxItems = buildItemsFromRows(
+      parsedXlsx.rows,
+      inferColumnMapping(parsedXlsx.headers),
+    );
+    expect(xlsxItems[0]?.id).toBe("SUB-10");
+    expect(xlsxItems[0]?.name).toBe("Do Minh An");
+    expect(xlsxItems[0]?.fileReference).toBe(
+      "pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
+    );
   });
 
   it("round-trips RoomRules JSON configuration", () => {
@@ -183,5 +282,28 @@ describe("ExcelExporter", () => {
     expect(summaryRowValues).toContain("Pass");
     expect(summaryRowValues).toContain("Minh · a4f2");
     expect(summaryRowValues).toContain("Minh · b7c9");
+
+    const zipBytes = await buildResultsCsvZipBytes(snapshot);
+    const zip = await JSZip.loadAsync(zipBytes);
+    expect(Object.keys(zip.files).sort()).toEqual([
+      "criteria-detail.csv",
+      "summary.csv",
+    ]);
+
+    const summaryCsv = await zip.file("summary.csv")?.async("string");
+    const detailCsv = await zip.file("criteria-detail.csv")?.async("string");
+    expect(summaryCsv).toBeDefined();
+    expect(detailCsv).toBeDefined();
+
+    const summaryMatrix = parseCsvText(summaryCsv ?? "");
+    const detailMatrix = parseCsvText(detailCsv ?? "");
+    expect(summaryMatrix).toHaveLength(2);
+    expect(summaryMatrix[1]).toContain("TEAM-1");
+    expect(summaryMatrix[1]).toContain("75");
+    expect(summaryMatrix[1]).toContain("Pass");
+    expect(summaryMatrix[1]).toContain("Minh · a4f2");
+    expect(detailMatrix).toHaveLength(3);
+    expect(detailMatrix[0]).toContain("ItemID");
+    expect(detailMatrix[1]).toContain("Strong execution");
   });
 });

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -177,5 +177,183 @@ test.describe("Wizard and room lifecycle", () => {
     await expect(page.getByText(roomId)).toHaveCount(0);
 
     errors.assertNoErrors();
+  });
+
+  test("imports and exports rubric and submissions in xlsx and csv with conditional folder matching", async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+    const tempDir = mkdtempSync(join(tmpdir(), "fcode-e2e-io-"));
+    const rubricCsvPath = join(tempDir, "rubric.csv");
+    const submissionsCsvPath = join(tempDir, "submissions.csv");
+    const mediaFolder = join(tempDir, "pdfs");
+    const nestedFolder = join(mediaFolder, "nested");
+
+    mkdirSync(nestedFolder, { recursive: true });
+    writeFileSync(
+      rubricCsvPath,
+      "category,name,description,notes,maxScore,minScore,quickScores\nCore,Architecture,System clarity,,20,0,0;10;20\n",
+      "utf8",
+    );
+    writeFileSync(
+      submissionsCsvPath,
+      [
+        "ID,Name,Email,Tag,File Reference",
+        "SE210574,Do Minh An,an@example.com,Web,pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
+        "SE210575,Le Bao,bao@example.com,Design,assets/poster.png",
+        "SE210576,Nested Item,nested@example.com,AI,pdfs/nested/ignored.pdf",
+      ].join("\n"),
+      "utf8",
+    );
+    const samplePdfBytes = Buffer.from("%PDF-1.4\n%%EOF\n", "utf8");
+    const samplePngBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+      "base64",
+    );
+    writeFileSync(
+      join(mediaFolder, "SE210574_CV_DoMinhAn_FCode.pdf"),
+      samplePdfBytes,
+    );
+    writeFileSync(join(mediaFolder, "poster.png"), samplePngBytes);
+    writeFileSync(join(nestedFolder, "ignored.pdf"), samplePdfBytes);
+
+    try {
+      await page.goto("/");
+      await completeJudgeNameModal(page, "IO Host");
+      await page.goto("/#/host");
+
+      await page.locator("#host-room-title").fill("Import Export Room");
+      await page.locator("#host-room-password").fill("room-123");
+      await page.locator("#host-host-password").fill("host-123");
+      await expect(
+        page.getByRole("button", { name: "Export", exact: true }),
+      ).toBeDisabled();
+
+      await page
+        .locator('input[accept=".xlsx,.csv"]')
+        .setInputFiles(rubricCsvPath);
+      const rubricDialog = page.locator("dialog[open]");
+      await expect(
+        rubricDialog.getByRole("heading", { name: "Confirm Rubric Columns" }),
+      ).toBeVisible();
+      await rubricDialog.getByRole("button", { name: "Apply" }).click();
+      await expect(page.getByLabel("Criterion 1", { exact: true })).toHaveValue(
+        "Architecture",
+      );
+
+      await page.getByRole("button", { name: "Export", exact: true }).click();
+      const [rubricXlsxDownload] = await Promise.all([
+        page.waitForEvent("download"),
+        page
+          .locator("dialog[open]")
+          .getByRole("button", { name: /Excel \(\.xlsx\)/ })
+          .click(),
+      ]);
+      expect(rubricXlsxDownload.suggestedFilename()).toBe("rubric.xlsx");
+      const exportedRubricXlsxPath = await rubricXlsxDownload.path();
+
+      await page.getByRole("button", { name: "Export", exact: true }).click();
+      const [rubricCsvDownload] = await Promise.all([
+        page.waitForEvent("download"),
+        page
+          .locator("dialog[open]")
+          .getByRole("button", { name: /CSV \(\.csv\)/ })
+          .click(),
+      ]);
+      expect(rubricCsvDownload.suggestedFilename()).toBe("rubric.csv");
+
+      await page
+        .locator('input[accept=".xlsx,.csv"]')
+        .setInputFiles(exportedRubricXlsxPath);
+      await expect(
+        page
+          .locator("dialog[open]")
+          .getByRole("heading", { name: "Confirm Rubric Columns" }),
+      ).toBeVisible();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Apply" })
+        .click();
+      await expect(page.getByLabel("Criterion 1", { exact: true })).toHaveValue(
+        "Architecture",
+      );
+
+      await page.getByRole("button", { name: "Next" }).click();
+      await page
+        .locator('input[accept=".xlsx,.csv"]')
+        .setInputFiles(submissionsCsvPath);
+
+      const mapDialog = page.locator("dialog[open]");
+      await expect(
+        mapDialog.getByRole("heading", { name: "Confirm Columns" }),
+      ).toBeVisible();
+      await expect(
+        mapDialog.getByText("Source Folder (Optional)"),
+      ).toBeVisible();
+
+      await mapDialog.locator("#map-fileReference").selectOption("");
+      await expect(mapDialog.getByText("Source Folder (Optional)")).toHaveCount(
+        0,
+      );
+
+      await mapDialog
+        .locator("#map-fileReference")
+        .selectOption("File Reference");
+      await expect(
+        mapDialog.getByText("Source Folder (Optional)"),
+      ).toBeVisible();
+
+      await mapDialog
+        .locator("#submission-folder-input")
+        .setInputFiles(mediaFolder);
+      await expect(
+        mapDialog.getByText("Matched 2 of 3 file references."),
+      ).toBeVisible();
+
+      await mapDialog.getByRole("button", { name: "Apply" }).click();
+      await expect(
+        page.getByText("Imported 3 submissions (2 files attached)."),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Submissions (3 items, 2 files)"),
+      ).toBeVisible();
+
+      await page
+        .locator('input[accept=".xlsx,.csv"]')
+        .setInputFiles(submissionsCsvPath);
+      const reimportDialog = page.locator("dialog[open]");
+      await expect(
+        reimportDialog.getByRole("heading", { name: "Confirm Columns" }),
+      ).toBeVisible();
+      await reimportDialog.getByRole("button", { name: "Apply" }).click();
+      await expect(page.getByText("Imported 3 submissions.")).toBeVisible();
+      await expect(
+        page.getByText("Submissions (3 items, 0 files)"),
+      ).toBeVisible();
+
+      await page.getByRole("button", { name: "Export", exact: true }).click();
+      const [subXlsxDownload] = await Promise.all([
+        page.waitForEvent("download"),
+        page
+          .locator("dialog[open]")
+          .getByRole("button", { name: /Excel \(\.xlsx\)/ })
+          .click(),
+      ]);
+      expect(subXlsxDownload.suggestedFilename()).toBe("submissions.xlsx");
+
+      await page.getByRole("button", { name: "Export", exact: true }).click();
+      const [subCsvDownload] = await Promise.all([
+        page.waitForEvent("download"),
+        page
+          .locator("dialog[open]")
+          .getByRole("button", { name: /CSV \(\.csv\)/ })
+          .click(),
+      ]);
+      expect(subCsvDownload.suggestedFilename()).toBe("submissions.csv");
+
+      errors.assertNoErrors();
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });
