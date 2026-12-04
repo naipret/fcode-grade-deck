@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
-import { cloneRubricPreset } from "../src/config/RubricPresets";
+import { createSimpleTestRubric } from "./helpers/TestRubrics";
 import { IndexedDBStore } from "../src/repository/IndexedDBStore";
 import {
   P2P_MEDIA_CHUNK_BYTES,
@@ -243,7 +243,7 @@ describe("P2PRoomTransport", () => {
       password: "secret-password",
       hostPassword: "host-secret-password",
       rules,
-      rubric: cloneRubricPreset("blank-custom"),
+      rubric: createSimpleTestRubric(),
       items: [
         {
           id: "SUB-1",

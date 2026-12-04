@@ -4,7 +4,10 @@ import {
   parseRoomRulesJson,
   serializeRoomRules,
 } from "../src/config/DefaultRules";
-import { cloneRubricPreset } from "../src/config/RubricPresets";
+import {
+  createMultiCriteriaTestRubric,
+  createPenaltyTestRubric,
+} from "./helpers/TestRubrics";
 import { buildResultsWorkbookBytes } from "../src/controller/ExcelExporter";
 import type { RoomSnapshot } from "../src/model/DomainTypes";
 import { createExcelWorkbook } from "../src/util/ExcelJsHelper";
@@ -68,7 +71,7 @@ describe("TabularParser and Rules Config", () => {
   });
 
   it("round-trips Rubric CSV and JSON including open-ended ? penalties", () => {
-    const original = cloneRubricPreset("resume-review");
+    const original = createPenaltyTestRubric();
     const csv = serializeRubricCsv(original);
     const fromCsv = parseRubricCsv(csv, original.name);
     expect(fromCsv.criteria).toHaveLength(original.criteria.length);
@@ -97,7 +100,7 @@ describe("TabularParser and Rules Config", () => {
 
 describe("ExcelExporter", () => {
   it("builds a two-sheet .xlsx workbook containing Summary and CriteriaDetail", async () => {
-    const rubric = cloneRubricPreset("hackathon-project");
+    const rubric = createMultiCriteriaTestRubric();
     const rules = createDefaultRoomRules();
     const snapshot: RoomSnapshot = {
       config: {

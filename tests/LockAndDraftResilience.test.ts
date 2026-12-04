@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
-import { cloneRubricPreset } from "../src/config/RubricPresets";
+import { createSimpleTestRubric } from "./helpers/TestRubrics";
 import {
   acquireItemLock,
   heartbeatItemLock,
@@ -240,7 +240,7 @@ describe("DraftStorage and Retry Banner Flow", () => {
         hostName: "Host",
         createdAt: 1,
         rules: createDefaultRoomRules(),
-        rubric: cloneRubricPreset("blank-custom"),
+        rubric: createSimpleTestRubric(),
       },
       items: [makeItem("ITEM-9")],
       grades: [],
@@ -347,7 +347,7 @@ describe("IndexedDBStore migration and media handling", () => {
       passwordHash: "legacy-room-hash",
       createdAt: 10,
       rules: createDefaultRoomRules(),
-      rubric: cloneRubricPreset("blank-custom"),
+      rubric: createSimpleTestRubric(),
     };
     await store.saveRoomState({
       roomId: "legacy-room",

@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalServer } from "../server/LocalServer";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
-import { cloneRubricPreset } from "../src/config/RubricPresets";
+import { createSimpleTestRubric } from "./helpers/TestRubrics";
 import {
   RoomBackupSchema,
   RoomSnapshotSchema,
@@ -81,7 +81,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       password: "server-password",
       hostPassword: "host-server-password",
       rules,
-      rubric: cloneRubricPreset("blank-custom"),
+      rubric: createSimpleTestRubric(),
       items: [
         {
           id: "CAND-01",
@@ -130,7 +130,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
         passwordHash,
         hostPasswordHash,
         rules,
-        rubric: cloneRubricPreset("blank-custom"),
+        rubric: createSimpleTestRubric(),
         items: [],
       }),
     });
@@ -409,7 +409,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       password: "room-pass",
       hostPassword: "host-pass",
       rules: createDefaultRoomRules(),
-      rubric: cloneRubricPreset("blank-custom"),
+      rubric: createSimpleTestRubric(),
       items: [
         {
           id: "ITEM-1",
@@ -539,7 +539,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
         passwordHash,
         1,
         JSON.stringify(createDefaultRoomRules()),
-        JSON.stringify(cloneRubricPreset("blank-custom")),
+        JSON.stringify(createSimpleTestRubric()),
       );
     database.close();
 
@@ -587,7 +587,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       password: "room-password",
       hostPassword: "host-password",
       rules: createDefaultRoomRules(),
-      rubric: cloneRubricPreset("blank-custom"),
+      rubric: createSimpleTestRubric(),
       items: [
         {
           id: "DOC-01",
