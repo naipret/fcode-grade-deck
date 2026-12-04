@@ -3,7 +3,12 @@ import type { ReactElement } from "react";
 import type { RoomController } from "../controller/RoomController";
 import type { SubmissionItem } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
-import { formatByteSize } from "../util/MediaHelper";
+import {
+  formatByteSize,
+  isSvgMedia,
+  resolveMimeType,
+  resolvePreviewKind,
+} from "../util/MediaHelper";
 import { isPdfMedia, sanitizePdfBytes } from "../util/PdfSanitizer";
 
 interface MediaViewerPaneProps {
@@ -13,8 +18,10 @@ interface MediaViewerPaneProps {
 }
 
 interface LoadedMediaState {
+  mediaKey: string;
   status: "idle" | "loading" | "ready" | "error";
   blobUrl: string | null;
+  bytes: Uint8Array | null;
   fileName: string;
   mimeType: string;
   byteLength: number;
@@ -24,8 +31,10 @@ interface LoadedMediaState {
 }
 
 const INITIAL_MEDIA_STATE: LoadedMediaState = {
+  mediaKey: "",
   status: "idle",
   blobUrl: null,
+  bytes: null,
   fileName: "",
   mimeType: "application/octet-stream",
   byteLength: 0,
@@ -45,32 +54,30 @@ export function MediaViewerPane({
   item,
   compactMetadata = false,
 }: MediaViewerPaneProps): ReactElement {
-  const hasAttachedBinary =
-    item.media !== null &&
-    item.media.kind !== "link" &&
-    item.media.kind !== "none";
+  const mediaKind = item.media?.kind ?? "none";
+  const mediaFileName = item.media?.fileName ?? "";
+  const mediaMimeType = item.media?.mimeType ?? "";
+  const mediaByteLength = item.media?.byteLength ?? 0;
+  const mediaSha256 = item.media?.sha256 ?? "";
 
-  const [mediaState, setMediaState] = useState<LoadedMediaState>(() =>
-    hasAttachedBinary
-      ? {
-          ...INITIAL_MEDIA_STATE,
-          status: "loading",
-          totalBytes: item.media?.byteLength ?? 0,
-        }
-      : INITIAL_MEDIA_STATE,
-  );
+  const hasAttachedBinary =
+    item.media !== null && mediaKind !== "link" && mediaKind !== "none";
+
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const [reloadCounter, setReloadCounter] = useState<number>(0);
+
+  const activeMediaKey = hasAttachedBinary
+    ? `${item.id}|${mediaFileName}|${mediaMimeType}|${String(mediaByteLength)}|${mediaSha256}|${String(reloadCounter)}`
+    : "";
+
+  const [mediaState, setMediaState] =
+    useState<LoadedMediaState>(INITIAL_MEDIA_STATE);
 
   useEffect(() => {
     let active = true;
     let createdUrl: string | null = null;
-    const shouldLoadBinary =
-      item.media !== null &&
-      item.media.kind !== "link" &&
-      item.media.kind !== "none";
 
-    if (!shouldLoadBinary) {
+    if (!hasAttachedBinary) {
       return (): void => {
         active = false;
       };
@@ -82,30 +89,35 @@ export function MediaViewerPane({
           return;
         }
         setMediaState((prev) => ({
-          ...prev,
+          ...(prev.mediaKey === activeMediaKey ? prev : INITIAL_MEDIA_STATE),
+          mediaKey: activeMediaKey,
+          status: "loading",
           receivedBytes,
-          totalBytes,
+          totalBytes: totalBytes > 0 ? totalBytes : mediaByteLength,
         }));
       })
       .then((result) => {
         if (!active) {
           return;
         }
-        const finalBytes = isPdfMedia(result.fileName, result.mimeType)
+        const resolvedMime = resolveMimeType(result.fileName, result.mimeType);
+        const finalBytes = isPdfMedia(result.fileName, resolvedMime)
           ? sanitizePdfBytes(result.bytes)
           : result.bytes;
         const bufferCopy = new Uint8Array(finalBytes.byteLength);
         bufferCopy.set(finalBytes);
-        const blob = new Blob([bufferCopy], { type: result.mimeType });
+        const blob = new Blob([bufferCopy], { type: resolvedMime });
         createdUrl = URL.createObjectURL(blob);
         setMediaState({
+          mediaKey: activeMediaKey,
           status: "ready",
           blobUrl: createdUrl,
+          bytes: bufferCopy,
           fileName: result.fileName,
-          mimeType: result.mimeType,
-          byteLength: finalBytes.byteLength,
-          receivedBytes: finalBytes.byteLength,
-          totalBytes: finalBytes.byteLength,
+          mimeType: resolvedMime,
+          byteLength: bufferCopy.byteLength,
+          receivedBytes: bufferCopy.byteLength,
+          totalBytes: bufferCopy.byteLength,
           errorMessage: "",
         });
       })
@@ -115,6 +127,7 @@ export function MediaViewerPane({
         }
         setMediaState({
           ...INITIAL_MEDIA_STATE,
+          mediaKey: activeMediaKey,
           status: "error",
           errorMessage: toErrorMessage(error),
         });
@@ -126,15 +139,37 @@ export function MediaViewerPane({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [controller, item.id, item.media, reloadCounter]);
+  }, [activeMediaKey, controller, hasAttachedBinary, item.id, mediaByteLength]);
+
+  const effectiveState: LoadedMediaState = !hasAttachedBinary
+    ? INITIAL_MEDIA_STATE
+    : mediaState.mediaKey === activeMediaKey
+      ? mediaState
+      : {
+          ...INITIAL_MEDIA_STATE,
+          mediaKey: activeMediaKey,
+          status: "loading",
+          totalBytes: mediaByteLength,
+        };
 
   const progressPercent =
-    mediaState.totalBytes > 0
+    effectiveState.totalBytes > 0
       ? Math.min(
           100,
-          Math.round((mediaState.receivedBytes / mediaState.totalBytes) * 100),
+          Math.round(
+            (effectiveState.receivedBytes / effectiveState.totalBytes) * 100,
+          ),
         )
       : 0;
+
+  const previewKind =
+    effectiveState.status === "ready"
+      ? resolvePreviewKind(effectiveState.fileName, effectiveState.mimeType)
+      : "unsupported";
+
+  const isSvgFile =
+    effectiveState.status === "ready" &&
+    isSvgMedia(effectiveState.fileName, effectiveState.mimeType);
 
   return (
     <div className="flex flex-col gap-3 h-full min-h-0">
@@ -171,12 +206,12 @@ export function MediaViewerPane({
         </div>
       )}
 
-      {hasAttachedBinary && mediaState.status === "loading" && (
+      {hasAttachedBinary && effectiveState.status === "loading" && (
         <div className="flex-1 bg-base-200 border border-base-300 rounded-xl p-6 flex flex-col items-center justify-center text-center gap-3">
           <span className="loading loading-spinner loading-md" />
           <p className="text-xs font-medium">
-            Loading ({formatByteSize(mediaState.receivedBytes)} of{" "}
-            {formatByteSize(mediaState.totalBytes)})
+            Loading ({formatByteSize(effectiveState.receivedBytes)} of{" "}
+            {formatByteSize(effectiveState.totalBytes)})
           </p>
           <progress
             className="progress progress-primary w-full max-w-sm"
@@ -186,9 +221,9 @@ export function MediaViewerPane({
         </div>
       )}
 
-      {hasAttachedBinary && mediaState.status === "error" && (
+      {hasAttachedBinary && effectiveState.status === "error" && (
         <div className="alert alert-error text-xs">
-          <span>{mediaState.errorMessage}</span>
+          <span>{effectiveState.errorMessage}</span>
           <button
             type="button"
             className="btn btn-xs btn-outline"
@@ -202,18 +237,19 @@ export function MediaViewerPane({
       )}
 
       {hasAttachedBinary &&
-        mediaState.status === "ready" &&
-        mediaState.blobUrl !== null && (
+        effectiveState.status === "ready" &&
+        effectiveState.blobUrl !== null && (
           <div className="flex-1 min-h-0 flex flex-col bg-base-100 border border-base-300 rounded-xl overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-base-200 border-b border-base-300 shrink-0">
               <span
                 className="text-xs font-mono truncate max-w-xs"
-                title={mediaState.fileName}
+                title={effectiveState.fileName}
               >
-                {mediaState.fileName} · {formatByteSize(mediaState.byteLength)}
+                {effectiveState.fileName} ·{" "}
+                {formatByteSize(effectiveState.byteLength)}
               </span>
               <div className="flex items-center gap-1.5">
-                {item.media?.kind === "image" && (
+                {previewKind === "image" && (
                   <>
                     <button
                       type="button"
@@ -244,17 +280,19 @@ export function MediaViewerPane({
                     </button>
                   </>
                 )}
+                {!isSvgFile && (
+                  <a
+                    href={effectiveState.blobUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-xs btn-outline"
+                  >
+                    Open
+                  </a>
+                )}
                 <a
-                  href={mediaState.blobUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-xs btn-outline"
-                >
-                  Open
-                </a>
-                <a
-                  href={mediaState.blobUrl}
-                  download={mediaState.fileName}
+                  href={effectiveState.blobUrl}
+                  download={effectiveState.fileName}
                   className="btn btn-xs btn-primary"
                 >
                   Download
@@ -262,18 +300,18 @@ export function MediaViewerPane({
               </div>
             </div>
 
-            {item.media?.kind === "pdf" && (
+            {previewKind === "pdf" && (
               <iframe
                 title={`PDF preview for ${item.name}`}
-                src={mediaState.blobUrl}
+                src={effectiveState.blobUrl}
                 className="w-full flex-1 min-h-[60vh] bg-white"
               />
             )}
 
-            {item.media?.kind === "image" && (
-              <div className="overflow-auto flex-1 min-h-[60vh] p-4 bg-base-200 flex justify-center">
+            {previewKind === "image" && (
+              <div className="overflow-auto flex-1 min-h-[60vh] p-4 bg-base-200 flex justify-center items-start">
                 <img
-                  src={mediaState.blobUrl}
+                  src={effectiveState.blobUrl}
                   alt={`Submission image for ${item.name}`}
                   style={{ width: `${String(zoomPercent)}%` }}
                   className="max-w-none rounded border border-base-300"
@@ -281,30 +319,32 @@ export function MediaViewerPane({
               </div>
             )}
 
-            {item.media?.kind === "video" && (
+            {previewKind === "video" && (
               <div className="p-2 bg-black flex-1 flex items-center justify-center">
                 <video
                   controls
-                  src={mediaState.blobUrl}
+                  src={effectiveState.blobUrl}
                   className="w-full max-h-[65vh]"
                 />
               </div>
             )}
 
-            {item.media?.kind === "binary" && (
-              <div className="p-8 text-center space-y-3 flex-1 flex flex-col items-center justify-center">
-                <p className="text-xs opacity-75">
-                  Inline preview is unavailable for this file format.
-                </p>
-                <a
-                  href={mediaState.blobUrl}
-                  download={mediaState.fileName}
-                  className="btn btn-primary btn-sm"
-                >
-                  Download
-                </a>
-              </div>
-            )}
+            {previewKind !== "pdf" &&
+              previewKind !== "image" &&
+              previewKind !== "video" && (
+                <div className="p-8 text-center space-y-3 flex-1 flex flex-col items-center justify-center">
+                  <p className="text-xs opacity-75">
+                    Inline preview is unavailable for this file format.
+                  </p>
+                  <a
+                    href={effectiveState.blobUrl}
+                    download={effectiveState.fileName}
+                    className="btn btn-primary btn-sm"
+                  >
+                    Download
+                  </a>
+                </div>
+              )}
           </div>
         )}
 
