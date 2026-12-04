@@ -14,6 +14,9 @@ import { ExternalEmbedPreview } from "./preview/ExternalEmbedPreview";
 import { TextCodePreview } from "./preview/TextCodePreview";
 
 const LazyPdfCanvasPreview = lazy(() => import("./preview/PdfCanvasPreview"));
+const LazyDocxDocumentPreview = lazy(
+  () => import("./preview/DocxDocumentPreview"),
+);
 
 interface MediaViewerPaneProps {
   controller: RoomController;
@@ -308,6 +311,25 @@ export function MediaViewerPane({
               </Suspense>
             )}
 
+            {previewKind === "docx" && effectiveState.bytes !== null && (
+              <Suspense
+                fallback={
+                  <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+                    <span className="loading loading-spinner loading-md" />
+                    <p className="text-xs opacity-75">
+                      Loading Word document viewer...
+                    </p>
+                  </div>
+                }
+              >
+                <LazyDocxDocumentPreview
+                  bytes={effectiveState.bytes}
+                  fileName={effectiveState.fileName}
+                  blobUrl={effectiveState.blobUrl}
+                />
+              </Suspense>
+            )}
+
             {previewKind === "image" && (
               <div className="overflow-auto flex-1 min-h-[60vh] p-4 bg-base-200 flex justify-center items-start">
                 <img
@@ -350,6 +372,7 @@ export function MediaViewerPane({
             )}
 
             {previewKind !== "pdf" &&
+              previewKind !== "docx" &&
               previewKind !== "image" &&
               previewKind !== "video" &&
               previewKind !== "audio" &&
