@@ -277,6 +277,13 @@ export class SqliteRoomRepository {
   }
 
   public updateItems(roomId: string, items: SubmissionItem[]): RoomSnapshot {
+    const existing = this.requireSnapshot(roomId);
+    const incomingIds = new Set(items.map((item) => item.id));
+    for (const currentItem of existing.items) {
+      if (!incomingIds.has(currentItem.id)) {
+        throw new Error("Existing submissions cannot be deleted mid-session.");
+      }
+    }
     this.runInTransaction(() => {
       this.replaceItemsInternal(roomId, items);
     });
@@ -292,8 +299,12 @@ export class SqliteRoomRepository {
     itemId: string,
     judgeName: string,
     judgeId?: string,
+    isHost = false,
   ): { acquired: boolean; holder?: string; snapshot: RoomSnapshot } {
     const snapshot = this.requireSnapshot(roomId);
+    if (!isHost && snapshot.config.rules.gradingLocked === true) {
+      throw new Error("Grading is locked by the host.");
+    }
     const result = acquireItemLock(
       snapshot.locks,
       itemId,
@@ -316,8 +327,12 @@ export class SqliteRoomRepository {
     itemId: string,
     judgeName: string,
     judgeId?: string,
+    isHost = false,
   ): { acquired: boolean; holder?: string; snapshot: RoomSnapshot } {
     const snapshot = this.requireSnapshot(roomId);
+    if (!isHost && snapshot.config.rules.gradingLocked === true) {
+      throw new Error("Grading is locked by the host.");
+    }
     const result = heartbeatItemLock(
       snapshot.locks,
       itemId,
@@ -354,6 +369,14 @@ export class SqliteRoomRepository {
     return this.requireSnapshot(roomId);
   }
 
+  public releaseAllLocks(roomId: string): RoomSnapshot {
+    this.requireSnapshot(roomId);
+    this.runInTransaction(() => {
+      this.db.prepare("DELETE FROM locks WHERE room_id = ?").run(roomId);
+    });
+    return this.requireSnapshot(roomId);
+  }
+
   public upsertGrade(
     roomId: string,
     itemId: string,
@@ -361,11 +384,24 @@ export class SqliteRoomRepository {
     scores: Record<string, number>,
     comment: string,
     judgeId?: string,
+    isHost = false,
   ): RoomSnapshot {
     const snapshot = this.requireSnapshot(roomId);
+    if (!isHost && snapshot.config.rules.gradingLocked === true) {
+      throw new Error("Grading is locked by the host.");
+    }
     const now = this.nowProvider();
     const trimmedJudge = judgeName.trim();
     const judgeKey = resolveJudgeKey({ judgeId, judgeName: trimmedJudge });
+    if (!isHost && !snapshot.config.rules.allowRegrading) {
+      const existingGrade = snapshot.grades.find(
+        (grade) =>
+          grade.itemId === itemId && resolveJudgeKey(grade) === judgeKey,
+      );
+      if (existingGrade !== undefined) {
+        throw new Error("Regrading is disabled for this room.");
+      }
+    }
     const gradeId = `${itemId}:${judgeKey}`;
     const totalScore = computeGradeTotal(
       scores,

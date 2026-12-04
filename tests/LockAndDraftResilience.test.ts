@@ -266,6 +266,7 @@ describe("DraftStorage and Retry Banner Flow", () => {
       heartbeatLock: () => Promise.resolve({ acquired: true, snapshot }),
       releaseLock: () => Promise.resolve(snapshot),
       releaseLockBeacon: () => undefined,
+      releaseAllLocks: () => Promise.resolve(snapshot),
       submitGrade: (request) => {
         if (shouldFail) {
           return Promise.reject(new Error("Temporary disconnect"));

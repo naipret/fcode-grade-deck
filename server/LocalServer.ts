@@ -1,13 +1,34 @@
-import { existsSync, statSync, createReadStream } from "node:fs";
-import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import { createReadStream, existsSync, statSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { serve, type ServerType } from "@hono/node-server";
+import { Hono, type Context, type MiddlewareHandler, type Next } from "hono";
 import { z } from "zod";
+import {
+  MAX_COMMENT_LENGTH,
+  MAX_JSON_BODY_BYTES,
+  MAX_JUDGE_NAME_LENGTH,
+  MAX_MEDIA_BODY_BYTES,
+  MAX_ROOM_ID_LENGTH,
+  MAX_ROOM_TITLE_LENGTH,
+} from "../src/config/AppLimits";
+import { filterSnapshotForViewer } from "../src/controller/ScoringEngine";
 import {
   RoomRulesSchema,
   RubricSchema,
   SubmissionItemSchema,
 } from "../src/model/DomainSchemas";
+import type {
+  OnlineJudgePresence,
+  RoomSnapshot,
+} from "../src/model/DomainTypes";
 import { toErrorMessage } from "../src/util/GuardHelper";
+import {
+  AuthRateLimiter,
+  AuthService,
+  type SessionRecord,
+} from "./AuthService";
 import { SqliteRoomRepository } from "./SqliteRoomRepository";
 
 const STATIC_MIME_TYPES: Record<string, string> = {
@@ -25,13 +46,11 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   ".ico": "image/x-icon",
 };
 
-const MAX_JSON_BODY_BYTES = 10 * 1024 * 1024;
-const MAX_MEDIA_BODY_BYTES = 50 * 1024 * 1024;
-
 const CreateRoomBodySchema = z.object({
-  roomId: z.string().min(1),
-  title: z.string().min(1),
-  hostName: z.string().min(1),
+  roomId: z.string().min(1).max(MAX_ROOM_ID_LENGTH),
+  title: z.string().min(1).max(MAX_ROOM_TITLE_LENGTH),
+  hostName: z.string().min(1).max(MAX_JUDGE_NAME_LENGTH),
+  hostId: z.string().min(1).optional(),
   passwordHash: z.string().min(1),
   hostPasswordHash: z.string().min(1).optional(),
   rules: RoomRulesSchema,
@@ -39,9 +58,24 @@ const CreateRoomBodySchema = z.object({
   items: z.array(SubmissionItemSchema),
 });
 
+const RestoreRoomBodySchema = z.object({
+  passwordHash: z.string().min(1),
+  judgeId: z.string().min(1).optional(),
+});
+
 const JoinRoomBodySchema = z.object({
   passwordHash: z.string().min(1),
+  judgeName: z.string().min(1).max(MAX_JUDGE_NAME_LENGTH).optional(),
+  judgeId: z.string().min(1).optional(),
   asHost: z.boolean().optional(),
+});
+
+const HostAuthBodySchema = z.object({
+  hostPasswordHash: z.string().min(1),
+});
+
+const DeleteRoomBodySchema = z.object({
+  hostPasswordHash: z.string().min(1),
 });
 
 const UpdateRulesBodySchema = z.object({
@@ -53,24 +87,36 @@ const UpdateItemsBodySchema = z.object({
 });
 
 const LockBodySchema = z.object({
-  judgeName: z.string().min(1),
+  judgeName: z.string().min(1).max(MAX_JUDGE_NAME_LENGTH),
   judgeId: z.string().min(1).optional(),
 });
 
 const UnlockBodySchema = z.object({
-  judgeName: z.string().min(1),
+  judgeName: z.string().min(1).max(MAX_JUDGE_NAME_LENGTH),
   forceHost: z.boolean().optional(),
-  passwordHash: z.string().optional(),
-  hostPasswordHash: z.string().optional(),
   judgeId: z.string().min(1).optional(),
+  token: z.string().min(1).optional(),
 });
 
 const SubmitGradeBodySchema = z.object({
-  judgeName: z.string().min(1),
+  judgeName: z.string().min(1).max(MAX_JUDGE_NAME_LENGTH),
   judgeId: z.string().min(1).optional(),
   scores: z.record(z.string(), z.number()),
-  comment: z.string(),
+  comment: z.string().max(MAX_COMMENT_LENGTH),
 });
+
+interface SseSubscriber {
+  token: string;
+  judgeId: string;
+  judgeName: string;
+  isHost: boolean;
+  connectedAt: number;
+  controller: ReadableStreamDefaultController<Uint8Array>;
+}
+
+interface AppVariables {
+  session: SessionRecord;
+}
 
 /**
  * Configuration options for initializing LocalServer.
@@ -84,68 +130,76 @@ export interface LocalServerOptions {
 }
 
 /**
- * Lightweight Node.js HTTP server providing SQLite persistence, SSE sync, and Range media streaming.
+ * Hono-based Node.js HTTP server providing SQLite persistence, session auth, rate limiting, SSE sync, and Range media streaming.
  */
 export class LocalServer {
   private readonly port: number;
   private readonly host: string;
   private readonly distDir: string;
   private readonly repository: SqliteRoomRepository;
-  private readonly sseClientsByRoom = new Map<string, Set<ServerResponse>>();
-  private server: http.Server | null = null;
+  private readonly authService: AuthService;
+  private readonly rateLimiter: AuthRateLimiter;
+  private readonly nowProvider: () => number;
+  private readonly sseSubscribersByRoom = new Map<string, Set<SseSubscriber>>();
+  private readonly app: Hono<{ Variables: AppVariables }>;
+  private server: ServerType | null = null;
 
   public constructor(options: LocalServerOptions = {}) {
     this.port = options.port ?? 4173;
     this.host = options.host ?? "127.0.0.1";
     this.distDir = path.resolve(options.distDir ?? "dist");
+    this.nowProvider = options.nowProvider ?? Date.now;
     this.repository = new SqliteRoomRepository(
       options.dataDir ?? "./data",
-      options.nowProvider,
+      this.nowProvider,
     );
+    this.authService = new AuthService(this.nowProvider);
+    this.rateLimiter = new AuthRateLimiter(
+      undefined,
+      undefined,
+      this.nowProvider,
+    );
+    this.app = this.buildApp();
   }
 
   public start(): Promise<{ port: number; baseUrl: string }> {
     if (this.server !== null) {
-      const address = this.server.address();
-      const boundPort =
-        typeof address === "object" && address !== null
-          ? address.port
-          : this.port;
       return Promise.resolve({
-        port: boundPort,
-        baseUrl: `http://${this.host}:${String(boundPort)}`,
+        port: this.port,
+        baseUrl: `http://${this.host}:${String(this.port)}`,
       });
     }
 
-    const server = http.createServer((request, response) => {
-      void this.handleRequest(request, response);
-    });
-    this.server = server;
-
-    return new Promise((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(this.port, this.host, () => {
-        server.off("error", reject);
-        const address = server.address();
-        const boundPort =
-          typeof address === "object" && address !== null
-            ? address.port
-            : this.port;
-        resolve({
-          port: boundPort,
-          baseUrl: `http://${this.host}:${String(boundPort)}`,
-        });
-      });
+    return new Promise((resolve) => {
+      const server = serve(
+        {
+          fetch: this.app.fetch,
+          port: this.port,
+          hostname: this.host,
+        },
+        (info) => {
+          this.server = server;
+          resolve({
+            port: info.port,
+            baseUrl: `http://${this.host}:${String(info.port)}`,
+          });
+        },
+      );
+      this.server = server;
     });
   }
 
   public async stop(): Promise<void> {
-    for (const clients of this.sseClientsByRoom.values()) {
-      for (const client of clients) {
-        client.end();
+    for (const subscribers of this.sseSubscribersByRoom.values()) {
+      for (const subscriber of subscribers) {
+        try {
+          subscriber.controller.close();
+        } catch {
+          continue;
+        }
       }
     }
-    this.sseClientsByRoom.clear();
+    this.sseSubscribersByRoom.clear();
 
     if (this.server !== null) {
       const activeServer = this.server;
@@ -163,692 +217,836 @@ export class LocalServer {
     this.repository.close();
   }
 
-  private async handleRequest(
-    request: IncomingMessage,
-    response: ServerResponse,
-  ): Promise<void> {
-    setCorsHeaders(response);
-    if (request.method === "OPTIONS") {
-      response.writeHead(204);
-      response.end();
-      return;
-    }
+  private buildApp(): Hono<{ Variables: AppVariables }> {
+    const app = new Hono<{ Variables: AppVariables }>();
 
-    const parsedUrl = new URL(
-      request.url ?? "/",
-      `http://${request.headers.host ?? "127.0.0.1"}`,
-    );
-    const pathname = parsedUrl.pathname;
-
-    try {
-      if (pathname.startsWith("/api/")) {
-        await this.routeApiRequest(request, response, parsedUrl);
-        return;
+    app.onError((error, c) => {
+      const message = toErrorMessage(error);
+      if (error instanceof BodyLimitError) {
+        return c.json({ error: message }, 413);
       }
-      this.serveStaticAsset(pathname, response);
-    } catch (error: unknown) {
-      sendJsonError(
-        response,
-        error instanceof PayloadTooLargeError ? 413 : 400,
-        toErrorMessage(error),
-      );
-    }
+      if (message === "Grading is locked by the host.") {
+        return c.json({ error: message }, 423);
+      }
+      if (message === "Regrading is disabled for this room.") {
+        return c.json({ error: message }, 403);
+      }
+      if (message.includes("not found")) {
+        return c.json({ error: message }, 404);
+      }
+      return c.json({ error: message }, 400);
+    });
+
+    this.registerPublicRoutes(app);
+    this.registerAuthenticatedRoutes(app);
+    app.get("*", (c) => this.serveStaticAsset(c));
+
+    return app;
   }
 
-  private async routeApiRequest(
-    request: IncomingMessage,
-    response: ServerResponse,
-    parsedUrl: URL,
-  ): Promise<void> {
-    const method = request.method ?? "GET";
-    const pathname = parsedUrl.pathname;
+  private registerPublicRoutes(app: Hono<{ Variables: AppVariables }>): void {
+    app.get("/api/health", (c) => c.json({ ok: true, mode: "http" }));
 
-    if (method === "GET" && pathname === "/api/health") {
-      sendJson(response, 200, { ok: true, mode: "http", version: 1 });
-      return;
-    }
+    app.get("/api/rooms", (c) =>
+      c.json({ rooms: this.repository.listRooms() }),
+    );
 
-    if (method === "GET" && pathname === "/api/rooms") {
-      sendJson(response, 200, { rooms: this.repository.listRooms() });
-      return;
-    }
-
-    if (method === "POST" && pathname === "/api/rooms") {
-      const body = CreateRoomBodySchema.parse(await readJsonBody(request));
-      if (this.repository.roomExists(body.roomId)) {
-        sendJsonError(response, 409, `Room ${body.roomId} already exists.`);
-        return;
+    app.post("/api/rooms", async (c) => {
+      const body = CreateRoomBodySchema.parse(await readBoundedJson(c));
+      if (this.repository.getSnapshot(body.roomId) !== null) {
+        return c.json({ error: `Room ${body.roomId} already exists.` }, 409);
       }
       const snapshot = this.repository.createOrReplaceRoom({
-        ...body,
+        roomId: body.roomId,
+        title: body.title,
+        hostName: body.hostName,
+        passwordHash: body.passwordHash,
         hostPasswordHash: body.hostPasswordHash ?? body.passwordHash,
+        rules: body.rules,
+        rubric: body.rubric,
+        items: body.items,
       });
-      sendJson(response, 201, { snapshot });
-      return;
-    }
-
-    const segments = pathname
-      .split("/")
-      .filter((segment) => segment.length > 0);
-    if (
-      segments[0] === "api" &&
-      segments[1] === "rooms" &&
-      segments[2] !== undefined
-    ) {
-      await this.routeRoomScopedApi(
-        request,
-        response,
-        parsedUrl,
-        decodeURIComponent(segments[2]),
-        segments.slice(3),
+      const session = this.authService.issueSession({
+        roomId: body.roomId,
+        judgeId: body.hostId ?? body.hostName,
+        judgeName: body.hostName,
+        isHost: true,
+      });
+      return c.json(
+        {
+          token: session.token,
+          snapshot: this.decorateSnapshot(body.roomId, snapshot, session),
+        },
+        201,
       );
-      return;
-    }
+    });
 
-    sendJsonError(response, 404, "API route not found.");
-  }
-
-  private async routeRoomScopedApi(
-    request: IncomingMessage,
-    response: ServerResponse,
-    parsedUrl: URL,
-    roomId: string,
-    tail: string[],
-  ): Promise<void> {
-    if (!this.repository.roomExists(roomId)) {
-      sendJsonError(response, 404, `Room ${roomId} not found.`);
-      return;
-    }
-
-    const method = request.method ?? "GET";
-    if (method === "DELETE" && tail.length === 0) {
-      const hostHash = resolveHostAuthHash(request);
-      if (
-        hostHash === null ||
-        !this.repository.verifyHostPasswordHash(roomId, hostHash)
-      ) {
-        sendJsonError(response, 401, "Host password required.");
-        return;
-      }
-      this.repository.deleteRoom(roomId);
-      const clients = this.sseClientsByRoom.get(roomId);
-      if (clients !== undefined) {
-        for (const client of clients) {
-          client.end();
+    app.post(
+      "/api/rooms/:roomId/restore",
+      (c, next) => this.rateLimitMiddleware(c, next),
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const body = RestoreRoomBodySchema.parse(await readBoundedJson(c));
+        const snapshot = this.repository.getSnapshot(roomId);
+        if (snapshot === null) {
+          return c.json({ error: `Room ${roomId} not found.` }, 404);
         }
-        this.sseClientsByRoom.delete(roomId);
-      }
-      sendJson(response, 200, { deleted: true });
-      return;
-    }
+        if (
+          !this.repository.verifyHostPasswordHash(roomId, body.passwordHash)
+        ) {
+          return c.json({ error: "Invalid host password." }, 401);
+        }
+        const session = this.authService.issueSession({
+          roomId,
+          judgeId: body.judgeId ?? snapshot.config.hostName,
+          judgeName: snapshot.config.hostName,
+          isHost: true,
+        });
+        return c.json({
+          token: session.token,
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
 
-    if (method === "POST" && tail.length === 1 && tail[0] === "join") {
-      const body = JoinRoomBodySchema.parse(await readJsonBody(request));
-      const authenticated =
-        body.asHost === true
+    app.post(
+      "/api/rooms/:roomId/join",
+      (c, next) => this.rateLimitMiddleware(c, next),
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const body = JoinRoomBodySchema.parse(await readBoundedJson(c));
+        const snapshot = this.repository.getSnapshot(roomId);
+        if (snapshot === null) {
+          return c.json({ error: `Room ${roomId} not found.` }, 404);
+        }
+        const isHost = body.asHost === true;
+        const verified = isHost
           ? this.repository.verifyHostPasswordHash(roomId, body.passwordHash)
           : this.repository.verifyPasswordHash(roomId, body.passwordHash);
-      if (!authenticated) {
-        sendJsonError(
-          response,
-          401,
-          body.asHost === true
-            ? "Incorrect host password."
-            : "Incorrect room password.",
-        );
-        return;
-      }
-      const snapshot = this.repository.getSnapshot(roomId);
-      sendJson(response, 200, { snapshot });
-      return;
-    }
-
-    if (
-      method === "POST" &&
-      tail.length === 3 &&
-      tail[0] === "items" &&
-      tail[2] === "unlock"
-    ) {
-      await this.handleUnlockEndpoint(
-        request,
-        response,
-        roomId,
-        decodeURIComponent(tail[1] ?? ""),
-      );
-      return;
-    }
-
-    const authHash = resolveAuthHash(request, parsedUrl);
-    if (
-      authHash === null ||
-      !this.repository.verifyRoomOrHostPasswordHash(roomId, authHash)
-    ) {
-      sendJsonError(response, 401, "Unauthorized room access.");
-      return;
-    }
-
-    const hostOnlyRoute = isHostOnlyRoute(method, tail);
-    if (
-      hostOnlyRoute &&
-      !this.repository.verifyHostPasswordHash(roomId, authHash)
-    ) {
-      sendJsonError(response, 401, "Host password required.");
-      return;
-    }
-    await this.dispatchAuthenticatedRoomRoute(request, response, roomId, tail);
-  }
-
-  private async dispatchAuthenticatedRoomRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    roomId: string,
-    tail: string[],
-  ): Promise<void> {
-    const method = request.method ?? "GET";
-    if (method === "GET" && tail.length === 1 && tail[0] === "snapshot") {
-      sendJson(response, 200, {
-        snapshot: this.repository.getSnapshot(roomId),
-      });
-      return;
-    }
-    if (method === "GET" && tail.length === 1 && tail[0] === "backup") {
-      sendJson(response, 200, this.repository.exportBackup(roomId));
-      return;
-    }
-    if (method === "GET" && tail.length === 1 && tail[0] === "events") {
-      this.openSseConnection(request, response, roomId);
-      return;
-    }
-    if (method === "PATCH" && tail.length === 1 && tail[0] === "rules") {
-      const body = UpdateRulesBodySchema.parse(await readJsonBody(request));
-      const snapshot = this.repository.updateRules(roomId, body.rules);
-      this.broadcastEvent(roomId, "rules_update", {
-        rules: snapshot.config.rules,
-      });
-      sendJson(response, 200, { snapshot });
-      return;
-    }
-    if (method === "PUT" && tail.length === 1 && tail[0] === "items") {
-      const body = UpdateItemsBodySchema.parse(await readJsonBody(request));
-      const snapshot = this.repository.updateItems(roomId, body.items);
-      this.broadcastEvent(roomId, "items_update", { items: snapshot.items });
-      sendJson(response, 200, { snapshot });
-      return;
-    }
-    if (tail[0] === "items" && tail[1] !== undefined) {
-      await this.dispatchItemActionRoute(
-        request,
-        response,
-        roomId,
-        decodeURIComponent(tail[1]),
-        tail.slice(2),
-      );
-      return;
-    }
-    sendJsonError(response, 404, "Room API route not found.");
-  }
-
-  private async dispatchItemActionRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    roomId: string,
-    itemId: string,
-    actionTail: string[],
-  ): Promise<void> {
-    const method = request.method ?? "GET";
-    const action = actionTail[0];
-
-    if (method === "POST" && action === "lock" && actionTail.length === 1) {
-      const body = LockBodySchema.parse(await readJsonBody(request));
-      const result = this.repository.acquireLock(
-        roomId,
-        itemId,
-        body.judgeName,
-        body.judgeId,
-      );
-      this.broadcastEvent(roomId, "locks_delta", {
-        locks: result.snapshot.locks,
-      });
-      sendJson(response, 200, {
-        acquired: result.acquired,
-        ...(result.holder !== undefined ? { holder: result.holder } : {}),
-      });
-      return;
-    }
-    if (
-      method === "POST" &&
-      action === "heartbeat" &&
-      actionTail.length === 1
-    ) {
-      const body = LockBodySchema.parse(await readJsonBody(request));
-      const result = this.repository.heartbeatLock(
-        roomId,
-        itemId,
-        body.judgeName,
-        body.judgeId,
-      );
-      sendJson(response, 200, {
-        acquired: result.acquired,
-        ...(result.holder !== undefined ? { holder: result.holder } : {}),
-      });
-      return;
-    }
-    if (method === "PUT" && action === "grades" && actionTail.length === 1) {
-      const body = SubmitGradeBodySchema.parse(await readJsonBody(request));
-      const snapshot = this.repository.upsertGrade(
-        roomId,
-        itemId,
-        body.judgeName,
-        body.scores,
-        body.comment,
-        body.judgeId,
-      );
-      const grade =
-        snapshot.grades.find(
-          (entry) => entry.itemId === itemId && entry.judgeId === body.judgeId,
-        ) ??
-        snapshot.grades.find(
-          (entry) =>
-            entry.itemId === itemId && entry.judgeName === body.judgeName,
-        );
-      if (grade !== undefined) {
-        this.broadcastEvent(roomId, "grade_upsert", {
-          grade,
-          locks: snapshot.locks,
+        if (!verified) {
+          return c.json(
+            {
+              error: isHost
+                ? "Invalid host password."
+                : "Invalid room password.",
+            },
+            401,
+          );
+        }
+        const judgeName = body.judgeName?.trim() ?? "Judge";
+        const session = this.authService.issueSession({
+          roomId,
+          judgeId: body.judgeId ?? judgeName,
+          judgeName,
+          isHost,
         });
-        sendJson(response, 200, {
-          grade,
-          grades: snapshot.grades.filter((entry) => entry.itemId === itemId),
-          locks: snapshot.locks,
+        return c.json({
+          token: session.token,
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
         });
-      } else {
-        sendJson(response, 200, {
-          grades: snapshot.grades.filter((entry) => entry.itemId === itemId),
-          locks: snapshot.locks,
-        });
-      }
-      return;
-    }
-    if (
-      method === "DELETE" &&
-      action === "grades" &&
-      actionTail.length === 2 &&
-      actionTail[1] !== undefined
-    ) {
-      const gradeId = decodeURIComponent(actionTail[1]);
-      const snapshot = this.repository.deleteGrade(roomId, itemId, gradeId);
-      this.broadcastEvent(roomId, "grade_delete", {
-        gradeId,
-      });
-      sendJson(response, 200, {
-        gradeId,
-        grades: snapshot.grades.filter((entry) => entry.itemId === itemId),
-      });
-      return;
-    }
-    if (method === "PUT" && action === "media" && actionTail.length === 1) {
-      await this.handleMediaUpload(request, response, roomId, itemId);
-      return;
-    }
-    if (method === "GET" && action === "media" && actionTail.length === 1) {
-      this.handleMediaDownload(request, response, roomId, itemId);
-      return;
-    }
-    sendJsonError(response, 404, "Item API route not found.");
-  }
-
-  private async handleUnlockEndpoint(
-    request: IncomingMessage,
-    response: ServerResponse,
-    roomId: string,
-    itemId: string,
-  ): Promise<void> {
-    const body = UnlockBodySchema.parse(await readJsonBody(request));
-    const hostHash =
-      resolveHostAuthHash(request) ?? body.hostPasswordHash ?? null;
-    const roomHash = request.headers["x-room-password-hash"];
-    const candidateHash =
-      body.forceHost === true
-        ? hostHash
-        : typeof roomHash === "string"
-          ? roomHash
-          : (body.passwordHash ?? null);
-    const authorized =
-      candidateHash !== null &&
-      (body.forceHost === true
-        ? this.repository.verifyHostPasswordHash(roomId, candidateHash)
-        : this.repository.verifyRoomOrHostPasswordHash(roomId, candidateHash));
-    if (!authorized) {
-      sendJsonError(response, 401, "Unauthorized unlock request.");
-      return;
-    }
-    const snapshot = this.repository.releaseLock(
-      roomId,
-      itemId,
-      body.judgeName,
-      body.forceHost ?? false,
-      body.judgeId,
+      },
     );
-    this.broadcastEvent(roomId, "locks_delta", { locks: snapshot.locks });
-    sendJson(response, 200, { locks: snapshot.locks });
-  }
 
-  private async handleMediaUpload(
-    request: IncomingMessage,
-    response: ServerResponse,
-    roomId: string,
-    itemId: string,
-  ): Promise<void> {
-    const rawHeaderName = request.headers["x-media-filename"];
-    const fileName =
-      typeof rawHeaderName === "string" && rawHeaderName.length > 0
-        ? decodeURIComponent(rawHeaderName)
-        : `${itemId}.bin`;
-    const mimeType =
-      request.headers["content-type"] ?? "application/octet-stream";
-    const bytes = await readRawBodyBytes(request, MAX_MEDIA_BODY_BYTES);
-    const snapshot = await this.repository.saveMediaBytes(
-      roomId,
-      itemId,
-      fileName,
-      mimeType,
-      bytes,
+    app.delete(
+      "/api/rooms/:roomId",
+      (c, next) => this.rateLimitMiddleware(c, next),
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const body = DeleteRoomBodySchema.parse(await readBoundedJson(c));
+        const snapshot = this.repository.getSnapshot(roomId);
+        if (snapshot === null) {
+          return c.json({ error: `Room ${roomId} not found.` }, 404);
+        }
+        if (
+          !this.repository.verifyHostPasswordHash(roomId, body.hostPasswordHash)
+        ) {
+          return c.json({ error: "Invalid host password." }, 401);
+        }
+        this.authService.revokeRoomSessions(roomId);
+        this.closeRoomStreams(roomId);
+        this.repository.deleteRoom(roomId);
+        return c.json({ ok: true });
+      },
     );
-    this.broadcastEvent(roomId, "items_update", { items: snapshot.items });
-    sendJson(response, 200, { snapshot });
   }
 
-  private handleMediaDownload(
-    request: IncomingMessage,
-    response: ServerResponse,
-    roomId: string,
-    itemId: string,
+  private registerAuthenticatedRoutes(
+    app: Hono<{ Variables: AppVariables }>,
   ): void {
-    const descriptor = this.repository.getMediaDescriptor(roomId, itemId);
-    if (descriptor === null) {
-      sendJsonError(response, 404, `Media not found for item ${itemId}.`);
-      return;
-    }
-
-    const encodedName = encodeURIComponent(descriptor.fileName);
-    const commonHeaders: Record<string, string | number> = {
-      "Content-Type": descriptor.mimeType,
-      "Accept-Ranges": "bytes",
-      "Content-Disposition": `inline; filename*=UTF-8''${encodedName}`,
+    const requireSession: MiddlewareHandler<{
+      Variables: AppVariables;
+    }> = async (c, next) => {
+      const roomId = c.req.param("roomId") ?? "";
+      const token = extractBearerOrQueryToken(c);
+      if (token === null) {
+        return c.json({ error: "Authentication token is required." }, 401);
+      }
+      const session = this.authService.getSession(token);
+      if (session?.roomId !== roomId) {
+        return c.json({ error: "Invalid or expired room session." }, 401);
+      }
+      c.set("session", session);
+      await next();
+      return undefined;
     };
 
-    const rangeHeader = request.headers.range;
-    if (typeof rangeHeader === "string" && descriptor.byteLength > 0) {
-      const parsedRange = parseHttpByteRange(
-        rangeHeader,
-        descriptor.byteLength,
-      );
-      if (parsedRange === null) {
-        response.writeHead(416, {
-          "Content-Range": `bytes */${String(descriptor.byteLength)}`,
-        });
-        response.end();
-        return;
+    const requireHost: MiddlewareHandler<{ Variables: AppVariables }> = async (
+      c,
+      next,
+    ) => {
+      const session = c.get("session");
+      if (!session.isHost) {
+        return c.json({ error: "Host authorization required." }, 403);
       }
-      const chunkLength = parsedRange.end - parsedRange.start + 1;
-      response.writeHead(206, {
-        ...commonHeaders,
-        "Content-Range": `bytes ${String(parsedRange.start)}-${String(parsedRange.end)}/${String(descriptor.byteLength)}`,
-        "Content-Length": chunkLength,
+      await next();
+      return undefined;
+    };
+
+    app.post(
+      "/api/rooms/:roomId/host-auth",
+      (c, next) => this.rateLimitMiddleware(c, next),
+      requireSession,
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const session = c.get("session");
+        const body = HostAuthBodySchema.parse(await readBoundedJson(c));
+        if (
+          !this.repository.verifyHostPasswordHash(roomId, body.hostPasswordHash)
+        ) {
+          return c.json({ error: "Invalid host password." }, 401);
+        }
+        const elevated = this.authService.elevateSession(session.token);
+        if (elevated === null) {
+          return c.json({ error: "Invalid or expired room session." }, 401);
+        }
+        this.markSubscriberAsHost(roomId, elevated.token);
+        const snapshot = this.repository.getSnapshot(roomId);
+        if (snapshot === null) {
+          return c.json({ error: `Room ${roomId} not found.` }, 404);
+        }
+        return c.json({
+          token: elevated.token,
+          snapshot: this.decorateSnapshot(roomId, snapshot, elevated),
+        });
+      },
+    );
+
+    app.post("/api/rooms/:roomId/leave", requireSession, (c) => {
+      const roomId = c.req.param("roomId");
+      const session = c.get("session");
+      this.removeSubscribersByToken(roomId, session.token);
+      this.authService.revokeSession(session.token);
+      this.broadcastPresence(roomId);
+      return c.json({ ok: true });
+    });
+
+    app.get("/api/rooms/:roomId/snapshot", requireSession, (c) => {
+      const roomId = c.req.param("roomId");
+      const session = c.get("session");
+      const snapshot = this.repository.getSnapshot(roomId);
+      if (snapshot === null) {
+        return c.json({ error: `Room ${roomId} not found.` }, 404);
+      }
+      return c.json({
+        snapshot: this.decorateSnapshot(roomId, snapshot, session),
       });
-      this.repository
-        .createMediaReadStream(
-          descriptor.filePath,
-          parsedRange.start,
-          parsedRange.end,
-        )
-        .pipe(response);
+    });
+
+    app.get("/api/rooms/:roomId/events", requireSession, (c) => {
+      const roomId = c.req.param("roomId");
+      const session = c.get("session");
+      const snapshot = this.repository.getSnapshot(roomId);
+      if (snapshot === null) {
+        return c.json({ error: `Room ${roomId} not found.` }, 404);
+      }
+      return this.openSseStream(roomId, session, snapshot);
+    });
+
+    app.put(
+      "/api/rooms/:roomId/rules",
+      requireSession,
+      requireHost,
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const session = c.get("session");
+        const body = UpdateRulesBodySchema.parse(await readBoundedJson(c));
+        const snapshot = this.repository.updateRules(roomId, body.rules);
+        this.broadcastRoomUpdate(roomId, "rules_update", {
+          rules: snapshot.config.rules,
+        });
+        this.broadcastSnapshotSync(roomId, snapshot);
+        return c.json({
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
+
+    app.put(
+      "/api/rooms/:roomId/items",
+      requireSession,
+      requireHost,
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const session = c.get("session");
+        const body = UpdateItemsBodySchema.parse(await readBoundedJson(c));
+        const snapshot = this.repository.updateItems(roomId, body.items);
+        this.broadcastRoomUpdate(roomId, "items_update", {
+          items: snapshot.items,
+        });
+        return c.json({
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
+
+    app.post(
+      "/api/rooms/:roomId/unlock-all",
+      requireSession,
+      requireHost,
+      (c) => {
+        const roomId = c.req.param("roomId");
+        const session = c.get("session");
+        const snapshot = this.repository.releaseAllLocks(roomId);
+        this.broadcastRoomUpdate(roomId, "locks_delta", {
+          locks: snapshot.locks,
+        });
+        return c.json({
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
+
+    app.post(
+      "/api/rooms/:roomId/items/:itemId/lock",
+      requireSession,
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const itemId = c.req.param("itemId");
+        const session = c.get("session");
+        const body = LockBodySchema.parse(await readBoundedJson(c));
+        const result = this.repository.acquireLock(
+          roomId,
+          itemId,
+          body.judgeName,
+          body.judgeId ?? session.judgeId,
+          session.isHost,
+        );
+        if (result.acquired) {
+          this.broadcastRoomUpdate(roomId, "locks_delta", {
+            locks: result.snapshot.locks,
+          });
+        }
+        return c.json({
+          acquired: result.acquired,
+          ...(result.holder !== undefined ? { holder: result.holder } : {}),
+          snapshot: this.decorateSnapshot(roomId, result.snapshot, session),
+        });
+      },
+    );
+
+    app.post(
+      "/api/rooms/:roomId/items/:itemId/heartbeat",
+      requireSession,
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const itemId = c.req.param("itemId");
+        const session = c.get("session");
+        const body = LockBodySchema.parse(await readBoundedJson(c));
+        const result = this.repository.heartbeatLock(
+          roomId,
+          itemId,
+          body.judgeName,
+          body.judgeId ?? session.judgeId,
+          session.isHost,
+        );
+        return c.json({
+          acquired: result.acquired,
+          ...(result.holder !== undefined ? { holder: result.holder } : {}),
+          snapshot: this.decorateSnapshot(roomId, result.snapshot, session),
+        });
+      },
+    );
+
+    app.post("/api/rooms/:roomId/items/:itemId/unlock", async (c) => {
+      const roomId = c.req.param("roomId");
+      const itemId = c.req.param("itemId");
+      const body = UnlockBodySchema.parse(await readBoundedJson(c));
+      const token = extractBearerOrQueryToken(c) ?? body.token ?? null;
+      if (token === null) {
+        return c.json({ error: "Authentication token is required." }, 401);
+      }
+      const session = this.authService.getSession(token);
+      if (session?.roomId !== roomId) {
+        return c.json({ error: "Invalid or expired room session." }, 401);
+      }
+      if (body.forceHost === true && !session.isHost) {
+        return c.json({ error: "Host authorization required." }, 403);
+      }
+      const snapshot = this.repository.releaseLock(
+        roomId,
+        itemId,
+        body.judgeName,
+        body.forceHost === true && session.isHost,
+        body.judgeId,
+      );
+      this.broadcastRoomUpdate(roomId, "locks_delta", {
+        locks: snapshot.locks,
+      });
+      return c.json({
+        snapshot: this.decorateSnapshot(roomId, snapshot, session),
+      });
+    });
+
+    app.post(
+      "/api/rooms/:roomId/items/:itemId/grades",
+      requireSession,
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const itemId = c.req.param("itemId");
+        const session = c.get("session");
+        const body = SubmitGradeBodySchema.parse(await readBoundedJson(c));
+        const snapshot = this.repository.upsertGrade(
+          roomId,
+          itemId,
+          body.judgeName,
+          body.scores,
+          body.comment,
+          body.judgeId ?? session.judgeId,
+          session.isHost,
+        );
+        this.broadcastSnapshotSync(roomId, snapshot);
+        return c.json({
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
+
+    app.delete(
+      "/api/rooms/:roomId/items/:itemId/grades/:gradeId",
+      requireSession,
+      requireHost,
+      (c) => {
+        const roomId = c.req.param("roomId");
+        const itemId = c.req.param("itemId");
+        const gradeId = c.req.param("gradeId");
+        const session = c.get("session");
+        const snapshot = this.repository.deleteGrade(roomId, itemId, gradeId);
+        this.broadcastRoomUpdate(roomId, "grade_delete", { gradeId });
+        this.broadcastSnapshotSync(roomId, snapshot);
+        return c.json({
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
+
+    app.put(
+      "/api/rooms/:roomId/items/:itemId/media",
+      requireSession,
+      requireHost,
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const itemId = c.req.param("itemId");
+        const session = c.get("session");
+        const fileName =
+          c.req.header("x-media-filename")?.trim() ?? `${itemId}.bin`;
+        const mimeType =
+          c.req.header("content-type")?.trim() ?? "application/octet-stream";
+        const bytes = await readBoundedBytes(c, MAX_MEDIA_BODY_BYTES);
+        const snapshot = await this.repository.saveMediaBytes(
+          roomId,
+          itemId,
+          fileName,
+          mimeType,
+          bytes,
+        );
+        this.broadcastRoomUpdate(roomId, "items_update", {
+          items: snapshot.items,
+        });
+        return c.json({
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
+
+    app.get("/api/rooms/:roomId/items/:itemId/media", requireSession, (c) => {
+      const roomId = c.req.param("roomId");
+      const itemId = c.req.param("itemId");
+      const record = this.repository.getMediaDescriptor(roomId, itemId);
+      if (record === null || !existsSync(record.filePath)) {
+        return c.json({ error: `Media for item ${itemId} not found.` }, 404);
+      }
+      return streamMediaWithRange(c, record);
+    });
+
+    app.get("/api/rooms/:roomId/backup", requireSession, requireHost, (c) => {
+      const roomId = c.req.param("roomId");
+      const backup = this.repository.exportBackup(roomId);
+      return c.json({ backup });
+    });
+  }
+
+  private async rateLimitMiddleware(
+    c: Context<{ Variables: AppVariables }>,
+    next: Next,
+  ): Promise<Response | undefined> {
+    const incoming = (c.env as { incoming?: IncomingMessage } | undefined)
+      ?.incoming;
+    const clientIp = incoming?.socket.remoteAddress ?? "local";
+    const check = this.rateLimiter.check(clientIp);
+    if (!check.allowed) {
+      c.header("Retry-After", String(check.retryAfterSeconds));
+      return c.json(
+        { error: "Too many authentication attempts. Try again shortly." },
+        429,
+      );
+    }
+    await next();
+    return undefined;
+  }
+
+  private openSseStream(
+    roomId: string,
+    session: SessionRecord,
+    initialSnapshot: RoomSnapshot,
+  ): Response {
+    const encoder = new TextEncoder();
+    let activeSubscriber: SseSubscriber | null = null;
+
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller): void => {
+        const subscriber: SseSubscriber = {
+          token: session.token,
+          judgeId: session.judgeId,
+          judgeName: session.judgeName,
+          isHost: session.isHost,
+          connectedAt: this.nowProvider(),
+          controller,
+        };
+        activeSubscriber = subscriber;
+        const subscribers =
+          this.sseSubscribersByRoom.get(roomId) ?? new Set<SseSubscriber>();
+        subscribers.add(subscriber);
+        this.sseSubscribersByRoom.set(roomId, subscribers);
+
+        const initial = this.decorateSnapshot(roomId, initialSnapshot, session);
+        controller.enqueue(
+          encoder.encode(
+            `event: snapshot_sync\ndata: ${JSON.stringify({ snapshot: initial })}\n\n`,
+          ),
+        );
+        this.broadcastPresence(roomId);
+      },
+      cancel: (): void => {
+        if (activeSubscriber !== null) {
+          this.sseSubscribersByRoom.get(roomId)?.delete(activeSubscriber);
+          this.broadcastPresence(roomId);
+        }
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      },
+    });
+  }
+
+  private collectOnlineJudges(roomId: string): OnlineJudgePresence[] {
+    const subscribers = this.sseSubscribersByRoom.get(roomId);
+    if (subscribers === undefined) {
+      return [];
+    }
+    const byJudgeId = new Map<string, OnlineJudgePresence>();
+    for (const subscriber of subscribers) {
+      const key = subscriber.judgeId.trim().toLowerCase();
+      const existing = byJudgeId.get(key);
+      if (existing === undefined) {
+        byJudgeId.set(key, {
+          judgeId: subscriber.judgeId,
+          judgeName: subscriber.judgeName,
+          isHost: subscriber.isHost,
+          connectedAt: subscriber.connectedAt,
+        });
+      } else if (subscriber.isHost && !existing.isHost) {
+        byJudgeId.set(key, { ...existing, isHost: true });
+      }
+    }
+    return Array.from(byJudgeId.values());
+  }
+
+  private decorateSnapshot(
+    roomId: string,
+    snapshot: RoomSnapshot,
+    viewer: { judgeId: string; judgeName: string; isHost: boolean },
+  ): RoomSnapshot {
+    const onlineJudges = this.collectOnlineJudges(roomId);
+    const enriched: RoomSnapshot = {
+      ...snapshot,
+      connectedPeers: onlineJudges.length,
+      onlineJudges,
+    };
+    return filterSnapshotForViewer(
+      enriched,
+      viewer.judgeName,
+      viewer.isHost,
+      viewer.judgeId,
+    );
+  }
+
+  private broadcastPresence(roomId: string): void {
+    const onlineJudges = this.collectOnlineJudges(roomId);
+    this.broadcastRoomUpdate(roomId, "peers_update", {
+      connectedPeers: onlineJudges.length,
+      onlineJudges,
+    });
+  }
+
+  private broadcastSnapshotSync(roomId: string, snapshot: RoomSnapshot): void {
+    const subscribers = this.sseSubscribersByRoom.get(roomId);
+    if (subscribers === undefined) {
       return;
     }
-
-    response.writeHead(200, {
-      ...commonHeaders,
-      "Content-Length": descriptor.byteLength,
-    });
-    this.repository.createMediaReadStream(descriptor.filePath).pipe(response);
-  }
-
-  private openSseConnection(
-    request: IncomingMessage,
-    response: ServerResponse,
-    roomId: string,
-  ): void {
-    response.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    });
-
-    let clients = this.sseClientsByRoom.get(roomId);
-    if (clients === undefined) {
-      clients = new Set<ServerResponse>();
-      this.sseClientsByRoom.set(roomId, clients);
-    }
-    clients.add(response);
-
-    const snapshot = this.repository.getSnapshot(roomId);
-    if (snapshot !== null) {
-      snapshot.connectedPeers = clients.size;
-      response.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
-    }
-    this.broadcastEvent(roomId, "peers_update", {
-      connectedPeers: clients.size,
-    });
-
-    request.on("close", () => {
-      clients.delete(response);
-      this.broadcastEvent(roomId, "peers_update", {
-        connectedPeers: clients.size,
-      });
-      if (clients.size === 0) {
-        this.sseClientsByRoom.delete(roomId);
+    const encoder = new TextEncoder();
+    for (const subscriber of subscribers) {
+      const scoped = this.decorateSnapshot(roomId, snapshot, subscriber);
+      const frame = encoder.encode(
+        `event: snapshot_sync\ndata: ${JSON.stringify({ snapshot: scoped })}\n\n`,
+      );
+      try {
+        subscriber.controller.enqueue(frame);
+      } catch {
+        subscribers.delete(subscriber);
       }
-    });
+    }
   }
 
-  private broadcastEvent(
+  private broadcastRoomUpdate(
     roomId: string,
     eventName: string,
     payload: unknown,
   ): void {
-    const clients = this.sseClientsByRoom.get(roomId);
-    if (clients === undefined || clients.size === 0) {
+    const subscribers = this.sseSubscribersByRoom.get(roomId);
+    if (subscribers === undefined) {
       return;
     }
-    const serialized = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
-    for (const client of clients) {
-      client.write(serialized);
-    }
-  }
-
-  private serveStaticAsset(pathname: string, response: ServerResponse): void {
-    if (!existsSync(this.distDir)) {
-      sendJsonError(
-        response,
-        404,
-        "Production dist bundle is not built yet. Run npm run build first.",
-      );
-      return;
-    }
-
-    const relativePath = pathname === "/" ? "index.html" : pathname.slice(1);
-    const resolvedPath = path.resolve(this.distDir, relativePath);
-    if (
-      resolvedPath !== this.distDir &&
-      !resolvedPath.startsWith(`${this.distDir}${path.sep}`)
-    ) {
-      sendJsonError(response, 403, "Forbidden path.");
-      return;
-    }
-
-    let filePath = resolvedPath;
-    const stats = statSync(filePath, { throwIfNoEntry: false });
-    if (!stats?.isFile()) {
-      filePath = path.join(this.distDir, "index.html");
-      if (!existsSync(filePath)) {
-        sendJsonError(response, 404, "Static asset not found.");
-        return;
+    const frame = new TextEncoder().encode(
+      `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`,
+    );
+    for (const subscriber of subscribers) {
+      try {
+        subscriber.controller.enqueue(frame);
+      } catch {
+        subscribers.delete(subscriber);
       }
     }
+  }
 
-    const ext = path.extname(filePath).toLowerCase();
+  private markSubscriberAsHost(roomId: string, token: string): void {
+    const subscribers = this.sseSubscribersByRoom.get(roomId);
+    if (subscribers === undefined) {
+      return;
+    }
+    for (const subscriber of subscribers) {
+      if (subscriber.token === token) {
+        subscriber.isHost = true;
+      }
+    }
+    this.broadcastPresence(roomId);
+  }
+
+  private removeSubscribersByToken(roomId: string, token: string): void {
+    const subscribers = this.sseSubscribersByRoom.get(roomId);
+    if (subscribers === undefined) {
+      return;
+    }
+    for (const subscriber of subscribers) {
+      if (subscriber.token === token) {
+        subscribers.delete(subscriber);
+        try {
+          subscriber.controller.close();
+        } catch {
+          continue;
+        }
+      }
+    }
+  }
+
+  private closeRoomStreams(roomId: string): void {
+    const subscribers = this.sseSubscribersByRoom.get(roomId);
+    if (subscribers === undefined) {
+      return;
+    }
+    for (const subscriber of subscribers) {
+      try {
+        subscriber.controller.close();
+      } catch {
+        continue;
+      }
+    }
+    this.sseSubscribersByRoom.delete(roomId);
+  }
+
+  private serveStaticAsset(c: Context): Response {
+    if (!existsSync(this.distDir)) {
+      return c.text(
+        "Frontend build not found in dist/. Run npm run build first.",
+        404,
+      );
+    }
+    const requestPath = c.req.path === "/" ? "/index.html" : c.req.path;
+    const safeRelative = path
+      .normalize(decodeURIComponent(requestPath))
+      .replace(/^([.]{2}(\/|\\|$))+/, "")
+      .replace(/^[/\\]+/, "");
+    let resolved = path.resolve(this.distDir, safeRelative);
+    if (!resolved.startsWith(this.distDir)) {
+      return c.text("Forbidden", 403);
+    }
+    if (!existsSync(resolved) || statSync(resolved).isDirectory()) {
+      resolved = path.resolve(this.distDir, "index.html");
+    }
+    if (!existsSync(resolved)) {
+      return c.text("Not Found", 404);
+    }
+    const ext = path.extname(resolved).toLowerCase();
     const contentType = STATIC_MIME_TYPES[ext] ?? "application/octet-stream";
-    response.writeHead(200, { "Content-Type": contentType });
-    createReadStream(filePath).pipe(response);
+    const stats = statSync(resolved);
+    const webStream = Readable.toWeb(
+      createReadStream(resolved),
+    ) as ReadableStream<Uint8Array>;
+    return new Response(webStream, {
+      status: 200,
+      headers: {
+        "Content-Type": contentType,
+        "Content-Length": String(stats.size),
+      },
+    });
   }
 }
 
-function setCorsHeaders(response: ServerResponse): void {
-  response.setHeader("Access-Control-Allow-Origin", "*");
-  response.setHeader(
-    "Access-Control-Allow-Methods",
-    "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  );
-  response.setHeader(
-    "Access-Control-Allow-Headers",
-    "Content-Type, X-Room-Password-Hash, X-Host-Password-Hash, X-Media-Filename, Range",
-  );
-}
-
-function sendJson(
-  response: ServerResponse,
-  statusCode: number,
-  payload: unknown,
-): void {
-  const serialized = JSON.stringify(payload);
-  response.writeHead(statusCode, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": Buffer.byteLength(serialized),
-  });
-  response.end(serialized);
-}
-
-function sendJsonError(
-  response: ServerResponse,
-  statusCode: number,
-  message: string,
-): void {
-  sendJson(response, statusCode, { error: message });
-}
-
-function resolveAuthHash(
-  request: IncomingMessage,
-  parsedUrl: URL,
-): string | null {
-  const hostHeader = resolveHostAuthHash(request);
-  if (hostHeader !== null) {
-    return hostHeader;
-  }
-  const header = request.headers["x-room-password-hash"];
-  if (typeof header === "string" && header.length > 0) {
-    return header;
-  }
-  const queryAuth = parsedUrl.searchParams.get("auth");
-  return queryAuth !== null && queryAuth.length > 0 ? queryAuth : null;
-}
-
-function resolveHostAuthHash(request: IncomingMessage): string | null {
-  const header = request.headers["x-host-password-hash"];
-  return typeof header === "string" && header.length > 0 ? header : null;
-}
-
-function isHostOnlyRoute(method: string, tail: readonly string[]): boolean {
-  return (
-    (method === "GET" && tail.length === 1 && tail[0] === "backup") ||
-    (method === "PATCH" && tail.length === 1 && tail[0] === "rules") ||
-    (method === "PUT" && tail.length === 1 && tail[0] === "items") ||
-    (method === "PUT" && tail[0] === "items" && tail[2] === "media") ||
-    (method === "DELETE" && tail[0] === "items" && tail[2] === "grades")
-  );
-}
-
-class PayloadTooLargeError extends Error {
+class BodyLimitError extends Error {
   public constructor(maxBytes: number) {
     super(`Request body exceeds the ${String(maxBytes)} byte limit.`);
+    this.name = "BodyLimitError";
   }
 }
 
-async function readRawBodyBytes(
-  request: IncomingMessage,
-  maxBytes = MAX_JSON_BODY_BYTES,
-): Promise<Uint8Array> {
-  const contentLength = request.headers["content-length"];
-  if (
-    typeof contentLength === "string" &&
-    Number.isSafeInteger(Number(contentLength)) &&
-    Number(contentLength) > maxBytes
-  ) {
-    request.resume();
-    throw new PayloadTooLargeError(maxBytes);
-  }
-
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-  for await (const chunk of request) {
-    const bytes = Buffer.isBuffer(chunk)
-      ? chunk
-      : Buffer.from(chunk as Uint8Array);
-    totalBytes += bytes.byteLength;
-    if (totalBytes > maxBytes) {
-      request.resume();
-      throw new PayloadTooLargeError(maxBytes);
+function extractBearerOrQueryToken(c: Context): string | null {
+  const authHeader = c.req.header("authorization");
+  if (authHeader !== undefined) {
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+    if (match?.[1] !== undefined) {
+      return match[1].trim();
     }
-    chunks.push(bytes);
   }
-  return new Uint8Array(Buffer.concat(chunks));
+  const queryToken = c.req.query("token");
+  if (queryToken !== undefined && queryToken.trim().length > 0) {
+    return queryToken.trim();
+  }
+  return null;
 }
 
-async function readJsonBody(request: IncomingMessage): Promise<unknown> {
-  const bytes = await readRawBodyBytes(request, MAX_JSON_BODY_BYTES);
-  const text = new TextDecoder("utf-8").decode(bytes).trim();
-  if (text.length === 0) {
+async function readBoundedBytes(
+  c: Context,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const contentLength = Number(c.req.header("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new BodyLimitError(maxBytes);
+  }
+  const body = c.req.raw.body;
+  if (body === null) {
+    return new Uint8Array(0);
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const next = await reader.read();
+    if (next.done) {
+      break;
+    }
+    total += next.value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new BodyLimitError(maxBytes);
+    }
+    chunks.push(next.value);
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
+}
+
+async function readBoundedJson(c: Context): Promise<unknown> {
+  const bytes = await readBoundedBytes(c, MAX_JSON_BODY_BYTES);
+  if (bytes.byteLength === 0) {
     return {};
   }
-  return JSON.parse(text) as unknown;
+  return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
 }
 
-function parseHttpByteRange(
-  rangeHeader: string,
-  totalLength: number,
-): { start: number; end: number } | null {
-  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
-  if (match === null) {
-    return null;
-  }
-  const startRaw = match[1] ?? "";
-  const endRaw = match[2] ?? "";
-  if (startRaw.length === 0 && endRaw.length === 0) {
-    return null;
-  }
+function streamMediaWithRange(
+  c: Context,
+  record: {
+    filePath: string;
+    mimeType: string;
+    byteLength: number;
+    fileName: string;
+  },
+): Response {
+  const totalSize = statSync(record.filePath).size;
+  const rangeHeader = c.req.header("range");
+  const safeDisposition = record.fileName.replaceAll(/["\r\n]/g, "_");
 
-  let start: number;
-  let end: number;
-
-  if (startRaw.length === 0) {
-    const suffixLength = Number(endRaw);
-    if (!Number.isFinite(suffixLength) || suffixLength <= 0) {
-      return null;
+  if (rangeHeader !== undefined) {
+    const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
+    if (match?.[1] !== undefined) {
+      const start = Number(match[1]);
+      const rawEnd =
+        match[2] !== undefined && match[2].length > 0
+          ? Number(match[2])
+          : totalSize - 1;
+      const end = Math.min(rawEnd, totalSize - 1);
+      if (start < 0 || start >= totalSize || end < start) {
+        return new Response(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${String(totalSize)}` },
+        });
+      }
+      const chunkStream = Readable.toWeb(
+        createReadStream(record.filePath, { start, end }),
+      ) as ReadableStream<Uint8Array>;
+      return new Response(chunkStream, {
+        status: 206,
+        headers: {
+          "Content-Type": record.mimeType,
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes ${String(start)}-${String(end)}/${String(totalSize)}`,
+          "Content-Length": String(end - start + 1),
+          "Content-Disposition": `inline; filename="${safeDisposition}"`,
+        },
+      });
     }
-    start = Math.max(0, totalLength - suffixLength);
-    end = totalLength - 1;
-  } else {
-    start = Number(startRaw);
-    end = endRaw.length > 0 ? Number(endRaw) : totalLength - 1;
   }
 
-  if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
-    start < 0 ||
-    end >= totalLength ||
-    start > end
-  ) {
-    return null;
-  }
-  return { start, end };
+  const fullStream = Readable.toWeb(
+    createReadStream(record.filePath),
+  ) as ReadableStream<Uint8Array>;
+  return new Response(fullStream, {
+    status: 200,
+    headers: {
+      "Content-Type": record.mimeType,
+      "Accept-Ranges": "bytes",
+      "Content-Length": String(totalSize),
+      "Content-Disposition": `inline; filename="${safeDisposition}"`,
+    },
+  });
 }

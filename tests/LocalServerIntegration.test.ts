@@ -10,6 +10,7 @@ import {
   RoomBackupSchema,
   RoomSnapshotSchema,
 } from "../src/model/DomainSchemas";
+import type { SubmissionItem } from "../src/model/DomainTypes";
 import { HttpRoomTransport } from "../src/repository/HttpRoomTransport";
 import { probeLocalServerHealth } from "../src/repository/TransportFactory";
 import { hashRoomPassword } from "../src/util/CryptoHelper";
@@ -158,43 +159,28 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       password: "server-password",
     });
 
+    const joinTokenRes = await fetch(`${baseUrl}/api/rooms/http-room-1/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passwordHash, judgeName: "RawJudge" }),
+    });
+    expect(joinTokenRes.status).toBe(200);
+    const { token: judgeToken } = (await joinTokenRes.json()) as {
+      token: string;
+    };
+
     const roomOnlyRulesResponse = await fetch(
       `${baseUrl}/api/rooms/http-room-1/rules`,
       {
-        method: "PATCH",
+        method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          "X-Room-Password-Hash": passwordHash,
+          Authorization: `Bearer ${judgeToken}`,
         },
         body: JSON.stringify({ rules }),
       },
     );
-    expect(roomOnlyRulesResponse.status).toBe(401);
-    const hostRulesResponse = await fetch(
-      `${baseUrl}/api/rooms/http-room-1/rules`,
-      {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Host-Password-Hash": hostPasswordHash,
-        },
-        body: JSON.stringify({ rules }),
-      },
-    );
-    expect(hostRulesResponse.status).toBe(200);
-    const roomBackupResponse = await fetch(
-      `${baseUrl}/api/rooms/http-room-1/backup`,
-      { headers: { "X-Room-Password-Hash": passwordHash } },
-    );
-    expect(roomBackupResponse.status).toBe(401);
-    const hostBackupResponse = await fetch(
-      `${baseUrl}/api/rooms/http-room-1/backup`,
-      { headers: { "X-Host-Password-Hash": hostPasswordHash } },
-    );
-    expect(hostBackupResponse.status).toBe(200);
-    expect(await hostBackupResponse.json()).not.toHaveProperty(
-      "config.passwordHash",
-    );
+    expect(roomOnlyRulesResponse.status).toBe(403);
 
     const asHostWithRoomPassword = await fetch(
       `${baseUrl}/api/rooms/http-room-1/join`,
@@ -205,6 +191,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       },
     );
     expect(asHostWithRoomPassword.status).toBe(401);
+
     const asHostWithHostPassword = await fetch(
       `${baseUrl}/api/rooms/http-room-1/join`,
       {
@@ -214,12 +201,42 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       },
     );
     expect(asHostWithHostPassword.status).toBe(200);
+    const { token: hostToken } = (await asHostWithHostPassword.json()) as {
+      token: string;
+    };
+
+    const hostRulesResponse = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/rules`,
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${hostToken}`,
+        },
+        body: JSON.stringify({ rules }),
+      },
+    );
+    expect(hostRulesResponse.status).toBe(200);
+
+    const roomBackupResponse = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/backup`,
+      { headers: { Authorization: `Bearer ${judgeToken}` } },
+    );
+    expect(roomBackupResponse.status).toBe(403);
+    const hostBackupResponse = await fetch(
+      `${baseUrl}/api/rooms/http-room-1/backup`,
+      { headers: { Authorization: `Bearer ${hostToken}` } },
+    );
+    expect(hostBackupResponse.status).toBe(200);
+    expect(await hostBackupResponse.json()).not.toHaveProperty(
+      "backup.config.passwordHash",
+    );
 
     const rangeResponse = await fetch(
       `${baseUrl}/api/rooms/http-room-1/items/CAND-01/media`,
       {
         headers: {
-          "X-Room-Password-Hash": passwordHash,
+          Authorization: `Bearer ${judgeToken}`,
           Range: "bytes=1-8",
         },
       },
@@ -232,7 +249,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
 
     const sseController = new AbortController();
     const sseResponse = await fetch(
-      `${baseUrl}/api/rooms/http-room-1/events?auth=${encodeURIComponent(passwordHash)}`,
+      `${baseUrl}/api/rooms/http-room-1/events?token=${encodeURIComponent(judgeToken)}`,
       { signal: sseController.signal },
     );
     expect(sseResponse.status).toBe(200);
@@ -241,7 +258,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     if (sseReader !== undefined) {
       const firstChunk = await sseReader.read();
       const firstText = new TextDecoder().decode(firstChunk.value);
-      expect(firstText).toContain("event: snapshot");
+      expect(firstText).toContain("event: snapshot_sync");
     }
     if (sseReader === undefined) {
       throw new Error("SSE response body reader was unavailable.");
@@ -284,7 +301,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
         body: JSON.stringify({
           judgeName: "JudgeBeta",
           forceHost: false,
-          passwordHash,
+          token: judgeToken,
         }),
       },
     );
@@ -296,8 +313,8 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       scores: { "criterion-1": 90 },
       comment: "Primary review",
     });
-    expect(await readSseUntil(sseReader, "grade_upsert")).toContain(
-      "event: grade_upsert",
+    expect(await readSseUntil(sseReader, "snapshot_sync")).toContain(
+      "event: snapshot_sync",
     );
 
     await judgeTransport.submitGrade({
@@ -323,17 +340,17 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       `${baseUrl}/api/rooms/http-room-1/items/CAND-01/grades/CAND-01%3Ajudgealpha`,
       {
         method: "DELETE",
-        headers: { "X-Room-Password-Hash": passwordHash },
+        headers: { Authorization: `Bearer ${judgeToken}` },
       },
     );
-    expect(judgeDeleteGrade.status).toBe(401);
+    expect(judgeDeleteGrade.status).toBe(403);
     const judgeForceUnlock = await fetch(
       `${baseUrl}/api/rooms/http-room-1/items/CAND-01/unlock`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Room-Password-Hash": passwordHash,
+          Authorization: `Bearer ${judgeToken}`,
         },
         body: JSON.stringify({
           judgeName: "JudgeBeta",
@@ -341,7 +358,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
         }),
       },
     );
-    expect(judgeForceUnlock.status).toBe(401);
+    expect(judgeForceUnlock.status).toBe(403);
 
     const afterDelete = await hostTransport.deleteGrade(
       "CAND-01",
@@ -371,7 +388,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       `${baseUrl}/api/rooms/http-room-1/items/CAND-01/media`,
       {
         method: "PUT",
-        headers: { "X-Host-Password-Hash": hostPasswordHash },
+        headers: { Authorization: `Bearer ${hostToken}` },
         body: new Blob(["x".repeat(50 * 1024 * 1024 + 1)]),
       },
     );
@@ -379,12 +396,13 @@ describe("LocalServer and HttpRoomTransport integration", () => {
 
     const judgeDeleteRoom = await fetch(`${baseUrl}/api/rooms/http-room-1`, {
       method: "DELETE",
-      headers: { "X-Room-Password-Hash": passwordHash },
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hostPasswordHash: passwordHash }),
     });
     expect(judgeDeleteRoom.status).toBe(401);
 
     sseController.abort();
-    await hostTransport.deleteStoredRoom("http-room-1");
+    await hostTransport.deleteStoredRoom("http-room-1", "host-server-password");
     const roomsAfterDelete = await judgeTransport.listStoredRooms();
     expect(roomsAfterDelete).toHaveLength(0);
 
@@ -614,5 +632,95 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     const fetched = await transport.fetchMedia("DOC-01");
     expect(fetched.mimeType).toBe("application/pdf");
     await transport.leaveRoom();
+  });
+
+  it("enforces auth rate limits, Blind Mode filtering, grading lock, unlock-all, and no-delete items", async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-sec-"));
+    tempDirs.push(dataDir);
+    const server = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+
+    const health = await fetch(`${baseUrl}/api/health`);
+    expect(health.headers.get("access-control-allow-origin")).toBeNull();
+
+    const host = new HttpRoomTransport({ baseUrl });
+    const blindRules = {
+      ...createDefaultRoomRules(),
+      visibility: "blind" as const,
+      judgesPerItem: 2,
+    };
+    const itemOne: SubmissionItem = {
+      id: "ITEM-1",
+      name: "Blind Item",
+      email: "",
+      tag: "",
+      externalUrl: "",
+      fileReference: "",
+      metadata: {},
+      media: null,
+    };
+    await host.createRoom({
+      roomId: "sec-room",
+      title: "Security Room",
+      hostName: "Host",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: blindRules,
+      rubric: createSimpleTestRubric(),
+      items: [itemOne],
+      mediaEntries: [],
+    });
+
+    await host.submitGrade({
+      itemId: "ITEM-1",
+      judgeName: "Host",
+      judgeId: "host-id",
+      scores: { "criterion-1": 95 },
+      comment: "Host grade",
+    });
+
+    const judge = new HttpRoomTransport({ baseUrl });
+    const judgeJoined = await judge.joinRoom({
+      roomId: "sec-room",
+      judgeName: "JudgeOne",
+      judgeId: "judge-1",
+      password: "room-password",
+    });
+    expect(judgeJoined.grades).toHaveLength(0);
+    expect(judgeJoined.gradeCountsByItem).toEqual({ "ITEM-1": 1 });
+
+    await judge.acquireLock("ITEM-1", "JudgeOne", "judge-1");
+    const afterUnlockAll = await host.releaseAllLocks();
+    expect(afterUnlockAll.locks).toHaveLength(0);
+
+    await host.updateRules({ ...blindRules, gradingLocked: true });
+    await expect(
+      judge.acquireLock("ITEM-1", "JudgeOne", "judge-1"),
+    ).rejects.toThrow("Grading is locked by the host.");
+
+    await expect(host.updateItems([], [])).rejects.toThrow(
+      "Existing submissions cannot be deleted mid-session.",
+    );
+
+    const wrongHash = await hashRoomPassword("sec-room", "wrong-password");
+    for (let attempt = 0; attempt < 19; attempt += 1) {
+      const res = await fetch(`${baseUrl}/api/rooms/sec-room/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passwordHash: wrongHash }),
+      });
+      expect(res.status).toBe(401);
+    }
+    const throttled = await fetch(`${baseUrl}/api/rooms/sec-room/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passwordHash: wrongHash }),
+    });
+    expect(throttled.status).toBe(429);
+    expect(throttled.headers.get("retry-after")).not.toBeNull();
+
+    await host.leaveRoom();
+    await judge.leaveRoom();
   });
 });
