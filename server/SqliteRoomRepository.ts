@@ -35,7 +35,7 @@ import type {
   SubmissionItem,
 } from "../src/model/DomainTypes";
 import { constantTimeEqual } from "../src/util/CryptoHelper";
-import { detectMediaKind } from "../src/util/MediaHelper";
+import { detectMediaKind, resolveMimeType } from "../src/util/MediaHelper";
 
 /**
  * Input required to create or replace a room record in SQLite.
@@ -440,10 +440,11 @@ export class SqliteRoomRepository {
 
     await writeFile(destinationPath, bytes);
 
+    const resolvedMimeType = resolveMimeType(fileName, mimeType);
     const existingItem = this.loadSingleItem(roomId, itemId);
     const kind = detectMediaKind(
       fileName,
-      mimeType,
+      resolvedMimeType,
       existingItem?.externalUrl ?? "",
     );
 
@@ -463,7 +464,7 @@ export class SqliteRoomRepository {
           itemId,
           fileName,
           safeStoredName,
-          mimeType,
+          resolvedMimeType,
           bytes.byteLength,
         );
 
@@ -472,7 +473,7 @@ export class SqliteRoomRepository {
           ...existingItem,
           media: {
             fileName,
-            mimeType,
+            mimeType: resolvedMimeType,
             byteLength: bytes.byteLength,
             kind,
           },

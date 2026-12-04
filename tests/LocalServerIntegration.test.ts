@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import os from "node:os";
 import path from "node:path";
@@ -556,5 +556,63 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       snapshot: { config: Record<string, unknown> };
     };
     expect(responseBody.snapshot.config).not.toHaveProperty("passwordHash");
+  });
+
+  it("serves .mjs static worker assets as JavaScript and normalizes generic media MIME types", async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-srv-"));
+    const distDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-dist-"));
+    tempDirs.push(dataDir, distDir);
+
+    writeFileSync(
+      path.join(distDir, "pdf.worker.min.mjs"),
+      "export const ready = true;\n",
+      "utf-8",
+    );
+
+    const server = new LocalServer({ port: 0, dataDir, distDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+
+    const workerResponse = await fetch(`${baseUrl}/pdf.worker.min.mjs`);
+    expect(workerResponse.status).toBe(200);
+    expect(workerResponse.headers.get("content-type")).toBe(
+      "application/javascript; charset=utf-8",
+    );
+
+    const transport = new HttpRoomTransport({ baseUrl });
+    const created = await transport.createRoom({
+      roomId: "mime-room",
+      title: "MIME Normalization Room",
+      hostName: "Host",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: createDefaultRoomRules(),
+      rubric: cloneRubricPreset("blank-custom"),
+      items: [
+        {
+          id: "DOC-01",
+          name: "PDF Applicant",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "report.pdf",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [
+        {
+          itemId: "DOC-01",
+          fileName: "report.pdf",
+          mimeType: "application/octet-stream",
+          bytes: new TextEncoder().encode("%PDF-1.7\n"),
+        },
+      ],
+    });
+    expect(created.items[0]?.media?.mimeType).toBe("application/pdf");
+
+    const fetched = await transport.fetchMedia("DOC-01");
+    expect(fetched.mimeType).toBe("application/pdf");
+    await transport.leaveRoom();
   });
 });
