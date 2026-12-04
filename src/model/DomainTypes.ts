@@ -189,6 +189,19 @@ export interface ColumnMapping {
 }
 
 /**
+ * Defines column header mapping for spreadsheet and CSV rubric imports.
+ */
+export interface RubricColumnMapping {
+  category: string;
+  name: string;
+  description: string;
+  notes: string;
+  maxScore: string;
+  minScore: string;
+  quickScores: string;
+}
+
+/**
  * Represents a locally persisted unsaved grading draft.
  */
 export interface GradeDraft {

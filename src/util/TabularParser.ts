@@ -3,6 +3,7 @@ import type {
   ColumnMapping,
   Criterion,
   Rubric,
+  RubricColumnMapping,
   SubmissionItem,
 } from "../model/DomainTypes";
 import { createExcelWorkbook } from "./ExcelJsHelper";
@@ -218,9 +219,14 @@ function matrixToTabularData(matrix: string[][]): ParsedTabularData {
   if (headerRow === undefined || headerRow.length === 0) {
     throw new Error("The dataset file has no header row.");
   }
+  const seenHeaderCounts = new Map<string, number>();
   const headers = headerRow.map((header, index) => {
     const trimmed = header.trim();
-    return trimmed.length > 0 ? trimmed : `Column_${String(index + 1)}`;
+    const baseName =
+      trimmed.length > 0 ? trimmed : `Column_${String(index + 1)}`;
+    const count = seenHeaderCounts.get(baseName) ?? 0;
+    seenHeaderCounts.set(baseName, count + 1);
+    return count === 0 ? baseName : `${baseName} (${String(count + 1)})`;
   });
 
   const rows: Record<string, string>[] = [];
@@ -449,6 +455,69 @@ function findHeaderKeyIgnoreCase(
 }
 
 /**
+ * Infers default RubricColumnMapping values from arbitrary spreadsheet header names.
+ *
+ * @param headers list of spreadsheet column names
+ * @returns best-effort RubricColumnMapping structure
+ */
+export function inferRubricColumnMapping(
+  headers: readonly string[],
+): RubricColumnMapping {
+  return {
+    category: findMatchingHeader(headers, ["category", "section"]),
+    name: findMatchingHeader(headers, ["name", "criterion", "title"]),
+    description: findMatchingHeader(headers, ["description", "details"]),
+    notes: findMatchingHeader(headers, ["notes", "penalty", "guidance"]),
+    maxScore: findMatchingHeader(headers, ["maxscore", "max score", "max"]),
+    minScore: findMatchingHeader(headers, ["minscore", "min score", "min"]),
+    quickScores: findMatchingHeader(headers, [
+      "quickscores",
+      "quick scores",
+      "quick_scores",
+      "presets",
+    ]),
+  };
+}
+
+/**
+ * Converts parsed spreadsheet rows into a Rubric using the chosen column mapping.
+ *
+ * @param rows parsed spreadsheet row records
+ * @param mapping selected rubric column mapping
+ * @param rubricName optional display title for the imported rubric
+ * @returns validated Rubric object
+ * @throws Error when no criteria rows exist
+ */
+export function buildRubricFromRows(
+  rows: readonly Record<string, string>[],
+  mapping: RubricColumnMapping,
+  rubricName = "Imported Rubric",
+): Rubric {
+  const criteria: Criterion[] = rows.map((row, index) =>
+    buildCriterionFromRow(row, index, {
+      categoryCol: mapping.category,
+      nameCol: mapping.name,
+      descCol: mapping.description,
+      notesCol: mapping.notes,
+      maxCol: mapping.maxScore,
+      minCol: mapping.minScore,
+      quickCol: mapping.quickScores,
+    }),
+  );
+
+  if (criteria.length === 0) {
+    throw new Error("The rubric file contains no criterion rows.");
+  }
+
+  return {
+    id: `imported-${String(Date.now())}`,
+    name: rubricName,
+    description: "Imported from tabular rubric definition.",
+    criteria,
+  };
+}
+
+/**
  * Parses a rubric CSV file supporting category, name, description, notes, maxScore, minScore, and quickScores.
  *
  * @param csvText raw CSV content
@@ -462,44 +531,8 @@ export function parseRubricCsv(
 ): Rubric {
   const matrix = parseCsvText(csvText);
   const { headers, rows } = matrixToTabularData(matrix);
-  const categoryCol = findMatchingHeader(headers, ["category", "section"]);
-  const nameCol = findMatchingHeader(headers, ["name", "criterion", "title"]);
-  const descCol = findMatchingHeader(headers, ["description", "details"]);
-  const notesCol = findMatchingHeader(headers, [
-    "notes",
-    "penalty",
-    "guidance",
-  ]);
-  const maxCol = findMatchingHeader(headers, ["maxscore", "max score", "max"]);
-  const minCol = findMatchingHeader(headers, ["minscore", "min score", "min"]);
-  const quickCol = findMatchingHeader(headers, [
-    "quickscores",
-    "quick scores",
-    "presets",
-  ]);
-
-  const criteria: Criterion[] = rows.map((row, index) =>
-    buildCriterionFromRow(row, index, {
-      categoryCol,
-      nameCol,
-      descCol,
-      notesCol,
-      maxCol,
-      minCol,
-      quickCol,
-    }),
-  );
-
-  if (criteria.length === 0) {
-    throw new Error("The rubric CSV contains no criterion rows.");
-  }
-
-  return {
-    id: `imported-${String(Date.now())}`,
-    name: rubricName,
-    description: "Imported from CSV rubric definition.",
-    criteria,
-  };
+  const mapping = inferRubricColumnMapping(headers);
+  return buildRubricFromRows(rows, mapping, rubricName);
 }
 
 interface RubricColumnNames {
@@ -549,7 +582,11 @@ function buildCriterionFromRow(
 }
 
 function parseNumberOrDefault(rawValue: string, fallback: number): number {
-  const parsed = Number(rawValue.trim());
+  const trimmed = rawValue.trim();
+  if (trimmed.length === 0) {
+    return fallback;
+  }
+  const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
@@ -571,7 +608,9 @@ function parseQuickScores(
 ): number[] {
   const parts = rawQuick
     .split(/[;|,\s]+/)
-    .map((token) => Number(token.trim()))
+    .map((token) => token.trim())
+    .filter((token) => token.length > 0)
+    .map((token) => Number(token))
     .filter((value) => Number.isFinite(value));
   if (parts.length > 0) {
     return parts;
@@ -615,6 +654,108 @@ export function serializeRubricCsv(rubric: Rubric): string {
   );
 
   return [header, ...lines].join("\n");
+}
+
+/**
+ * Exports a Rubric definition to an Excel (.xlsx) workbook payload.
+ *
+ * @param rubric rubric object to serialize
+ * @returns binary .xlsx file payload as Uint8Array
+ */
+export async function buildRubricWorkbookBytes(
+  rubric: Rubric,
+): Promise<Uint8Array> {
+  const workbook = await createExcelWorkbook();
+  const sheet = workbook.addWorksheet("Rubric");
+  sheet.addRow([
+    "category",
+    "name",
+    "description",
+    "notes",
+    "maxScore",
+    "minScore",
+    "quickScores",
+  ]);
+
+  for (const criterion of rubric.criteria) {
+    sheet.addRow([
+      criterion.category,
+      criterion.name,
+      criterion.description,
+      criterion.notes,
+      criterion.maxScore,
+      criterion.minScore ?? "?",
+      criterion.quickScores.join(";"),
+    ]);
+  }
+
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return new Uint8Array(arrayBuffer);
+}
+
+/**
+ * Exports submission items to portable CSV format.
+ *
+ * @param items submission items to serialize
+ * @returns CSV formatted string with headers
+ */
+export function serializeSubmissionsCsv(
+  items: readonly SubmissionItem[],
+): string {
+  const header = [
+    "ID",
+    "Name",
+    "Email",
+    "Tag",
+    "External URL",
+    "File Reference",
+  ].join(",");
+  const lines = items.map((item) =>
+    [
+      escapeCsvCell(item.id),
+      escapeCsvCell(item.name),
+      escapeCsvCell(item.email),
+      escapeCsvCell(item.tag),
+      escapeCsvCell(item.externalUrl),
+      escapeCsvCell(item.fileReference),
+    ].join(","),
+  );
+  return [header, ...lines].join("\n");
+}
+
+/**
+ * Exports submission items to an Excel (.xlsx) workbook payload.
+ *
+ * @param items submission items to serialize
+ * @returns binary .xlsx file payload as Uint8Array
+ */
+export async function buildSubmissionsWorkbookBytes(
+  items: readonly SubmissionItem[],
+): Promise<Uint8Array> {
+  const workbook = await createExcelWorkbook();
+  const sheet = workbook.addWorksheet("Submissions");
+  sheet.addRow([
+    "ID",
+    "Name",
+    "Email",
+    "Tag",
+    "External URL",
+    "File Reference",
+  ]);
+
+  for (const item of items) {
+    sheet.addRow([
+      item.id,
+      item.name,
+      item.email,
+      item.tag,
+      item.externalUrl,
+      item.fileReference,
+    ]);
+  }
+
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return new Uint8Array(arrayBuffer);
 }
 
 /**

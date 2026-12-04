@@ -182,3 +182,103 @@ function extractBaseFileName(pathOrName: string): string {
   }
   return normalized.slice(lastSlash + 1);
 }
+
+/**
+ * Filters a selected directory file list to files located directly inside the chosen root folder.
+ *
+ * @param files files returned by a directory picker or file input
+ * @returns files directly inside the selected folder, excluding nested subdirectories
+ */
+export function filterDirectFolderFiles<
+  T extends { name: string; webkitRelativePath?: string },
+>(files: readonly T[]): T[] {
+  return files.filter((file) => {
+    const relativePath = (file.webkitRelativePath ?? "").trim();
+    if (relativePath.length === 0) {
+      return true;
+    }
+    const segments = relativePath
+      .replaceAll("\\", "/")
+      .split("/")
+      .filter((segment) => segment.length > 0);
+    return segments.length <= 2;
+  });
+}
+
+/**
+ * Extracts the display name of the selected root folder from directory picker files.
+ *
+ * @param files files returned by a directory picker
+ * @returns root folder name or empty string when relative paths are unavailable
+ */
+export function extractSelectedFolderName(
+  files: readonly { webkitRelativePath?: string }[],
+): string {
+  for (const file of files) {
+    const relativePath = (file.webkitRelativePath ?? "").trim();
+    if (relativePath.length === 0) {
+      continue;
+    }
+    const normalized = relativePath.replaceAll("\\", "/");
+    const firstSlash = normalized.indexOf("/");
+    if (firstSlash > 0) {
+      return normalized.slice(0, firstSlash);
+    }
+  }
+  return "";
+}
+
+/**
+ * Matches files directly inside a selected folder strictly against each item's mapped fileReference filename.
+ *
+ * @param items configured submission items with fileReference values
+ * @param folderFiles files returned from a folder picker
+ * @returns matched item-file pairs, unmatched direct folder files, and unmatched item identifiers
+ */
+export function matchFolderFilesByReference<
+  T extends { name: string; webkitRelativePath?: string },
+>(
+  items: readonly SubmissionItem[],
+  folderFiles: readonly T[],
+): FileMatchResult<T> {
+  const directFiles = filterDirectFolderFiles(folderFiles);
+  const fileByLowerName = new Map<string, { file: T; index: number }>();
+
+  for (let index = 0; index < directFiles.length; index += 1) {
+    const file = directFiles[index];
+    if (file === undefined) {
+      continue;
+    }
+    const key = extractBaseFileName(file.name).toLowerCase();
+    if (!fileByLowerName.has(key)) {
+      fileByLowerName.set(key, { file, index });
+    }
+  }
+
+  const matched: { itemId: string; file: T }[] = [];
+  const usedFileIndices = new Set<number>();
+  const matchedItemIds = new Set<string>();
+
+  for (const item of items) {
+    const ref = item.fileReference.trim();
+    if (ref.length === 0) {
+      continue;
+    }
+    const targetName = extractBaseFileName(ref).toLowerCase();
+    const entry = fileByLowerName.get(targetName);
+    if (entry !== undefined) {
+      matched.push({ itemId: item.id, file: entry.file });
+      usedFileIndices.add(entry.index);
+      matchedItemIds.add(item.id);
+    }
+  }
+
+  const unmatchedFiles = directFiles.filter(
+    (_file, index) => !usedFileIndices.has(index),
+  );
+  const unmatchedItemIds = items
+    .filter((item) => !matchedItemIds.has(item.id))
+    .map((item) => item.id);
+
+  return { matched, unmatchedFiles, unmatchedItemIds };
+}
