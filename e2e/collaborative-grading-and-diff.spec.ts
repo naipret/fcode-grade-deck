@@ -6,8 +6,8 @@ import {
   openItemGrading,
 } from "./helpers/appActions";
 
-test.describe("Collaborative grading, diff, and host elevation", () => {
-  test("synchronizes locks, grades, disagreement diffs, host elevation, and grade deletion across two judges", async ({
+test.describe("Collaborative grading, diff, and host management", () => {
+  test("enforces role UI, assignment modes, locks, diffs, host elevation, and mid-session submissions", async ({
     browser,
   }) => {
     const hostContext = await browser.newContext();
@@ -31,11 +31,19 @@ test.describe("Collaborative grading, diff, and host elevation", () => {
         judgesPerItem: 2,
         totalDiffThreshold: 5,
         passCutoff: 6,
+        assignmentMode: "random",
         manualItems: [
           { id: "TEAM-1", name: "Alpha Team" },
           { id: "TEAM-2", name: "Beta Team" },
         ],
       });
+
+      await expect(
+        hostPage.locator("header").getByText("Server", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        hostPage.locator("header").getByText("Host", { exact: true }),
+      ).toBeVisible();
 
       await judgePage.goto(`/#/room/${encodeURIComponent(roomId)}`);
       await completeJudgeNameModal(judgePage, "Judge Two");
@@ -46,6 +54,36 @@ test.describe("Collaborative grading, diff, and host elevation", () => {
       await judgePage.getByRole("button", { name: "Join" }).click();
       await expect(
         judgePage.getByRole("heading", { name: "Collab Grading Room" }),
+      ).toBeVisible();
+
+      await expect(
+        judgePage.locator("header").getByText("Judge", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        judgePage.getByRole("button", { name: "Settings" }),
+      ).toHaveCount(0);
+      await expect(
+        judgePage.getByRole("button", { name: "Export", exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        judgePage.getByRole("button", { name: "Backup" }),
+      ).toHaveCount(0);
+      await expect(
+        judgePage.getByRole("button", { name: "Grade", exact: true }),
+      ).toHaveCount(0);
+
+      await hostPage.getByRole("button", { name: "Manage" }).click();
+      await hostPage.getByRole("button", { name: "Settings" }).click();
+      await hostPage.locator("#manage-rule-assignment").selectOption("manual");
+      await hostPage.getByRole("button", { name: "Save" }).click();
+      await hostPage.getByRole("button", { name: "Dashboard" }).click();
+
+      await expect(
+        judgePage
+          .locator("tbody tr", { hasText: "TEAM-1" })
+          .getByRole("button", {
+            name: "Grade",
+          }),
       ).toBeVisible();
 
       await openItemGrading(hostPage, "TEAM-1");
@@ -73,6 +111,11 @@ test.describe("Collaborative grading, diff, and host elevation", () => {
       await expect(
         judgePage.getByRole("heading", { name: "Collab Grading Room" }),
       ).toBeVisible();
+      await expect(
+        judgePage
+          .locator("tbody tr", { hasText: "TEAM-1" })
+          .getByRole("button", { name: "Edit" }),
+      ).toBeVisible();
 
       await expect(hostPage.getByText("1 / 2")).toBeVisible();
       await hostPage.getByRole("button", { name: "Flagged" }).click();
@@ -85,38 +128,45 @@ test.describe("Collaborative grading, diff, and host elevation", () => {
         .first()
         .click();
       await expect(hostPage.getByText("Flagged")).toBeVisible();
-      await hostPage.getByRole("button", { name: "Compare" }).click();
+      await hostPage
+        .locator("tbody tr", { hasText: "TEAM-1" })
+        .getByRole("button", { name: "Compare" })
+        .click();
       await expect(hostPage.getByText("Total Diff: 8")).toBeVisible();
       await expect(hostPage.getByText("Host Judge (10)")).toBeVisible();
       await expect(hostPage.getByText("Judge Two (2)")).toBeVisible();
 
-      await judgePage.getByRole("button", { name: "Settings" }).click();
+      await judgePage.getByRole("button", { name: "Manage" }).click();
       await expect(
         judgePage.getByRole("heading", { name: "Host Access" }),
       ).toBeVisible();
-      await judgePage.locator("#settings-host-password").fill("wrong-host-pw");
-      await judgePage
-        .locator("dialog[open]")
-        .getByRole("button", { name: "Unlock" })
-        .click();
+      await judgePage.locator("#manage-host-password").fill("wrong-host-pw");
+      await judgePage.getByRole("button", { name: "Unlock" }).click();
+      await expect(judgePage.getByText("Invalid host password.")).toBeVisible();
+
+      await judgePage.locator("#manage-host-password").fill("collab-host-pw");
+      await judgePage.getByRole("button", { name: "Unlock" }).click();
       await expect(
-        judgePage.locator("dialog[open]").getByRole("alert"),
+        judgePage.getByRole("heading", { name: "Room Management" }),
+      ).toBeVisible();
+      await expect(
+        judgePage.locator("header").getByText("Host", { exact: true }),
       ).toBeVisible();
 
-      await judgePage.locator("#settings-host-password").fill("collab-host-pw");
-      await judgePage
-        .locator("dialog[open]")
-        .getByRole("button", { name: "Unlock" })
-        .click();
+      await expect(judgePage.getByText("Online").first()).toBeVisible();
+      await judgePage.getByRole("button", { name: "Lock Grading" }).click();
       await expect(
-        judgePage.getByRole("heading", { name: "Settings" }),
+        judgePage.getByRole("button", { name: "Unlock Grading" }),
       ).toBeVisible();
-      await judgePage.locator("#live-rule-total-diff").fill("3");
-      await judgePage
-        .locator("dialog[open]")
-        .getByRole("button", { name: "Save" })
-        .click();
-      await expect(judgePage.getByText("Spread 3+")).toBeVisible();
+      await judgePage.getByRole("button", { name: "Unlock Grading" }).click();
+
+      await judgePage.getByRole("button", { name: "Submissions" }).click();
+      await judgePage.locator("#add-item-id").fill("TEAM-3");
+      await judgePage.locator("#add-item-name").fill("Gamma Team");
+      await judgePage.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(
+        judgePage.getByText("Added submission TEAM-3."),
+      ).toBeVisible();
 
       const judgeTwoCard = hostPage
         .locator(".card", { hasText: "Judge Two (2)" })
@@ -129,7 +179,8 @@ test.describe("Collaborative grading, diff, and host elevation", () => {
       await expect(hostPage.getByText("Judge Two (2)")).toHaveCount(0);
 
       await hostPage.getByRole("button", { name: "Back" }).click();
-      await expect(hostPage.getByText("Spread 3+")).toBeVisible();
+      await hostPage.getByRole("button", { name: "Dashboard" }).click();
+      await expect(hostPage.getByText("Gamma Team")).toBeVisible();
       await expect(
         hostPage.locator("tbody tr", { hasText: "TEAM-1" }).getByText("1 / 2"),
       ).toBeVisible();

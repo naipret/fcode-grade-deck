@@ -177,6 +177,7 @@ describe("P2PRoomTransport", () => {
     expect(parseAppHash(`#/room/test-room?cfg=${encoded}`)).toEqual({
       name: "room",
       roomId: "test-room",
+      section: "dashboard",
       networkConfig: config,
     });
     expect(

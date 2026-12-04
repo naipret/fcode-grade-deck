@@ -25,6 +25,7 @@ export interface CreateRoomWizardOptions {
   judgesPerItem?: number;
   totalDiffThreshold?: number;
   passCutoff?: number;
+  assignmentMode?: "random" | "manual";
 }
 
 /**
@@ -180,6 +181,9 @@ export async function createRoomViaWizard(
   }
   if (options.passCutoff !== undefined) {
     await page.locator("#rule-cutoff").fill(String(options.passCutoff));
+  }
+  if (options.assignmentMode !== undefined) {
+    await page.locator("#rule-assignment").selectOption(options.assignmentMode);
   }
 
   await page.getByRole("button", { name: "Launch" }).click();

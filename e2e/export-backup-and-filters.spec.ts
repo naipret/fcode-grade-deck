@@ -53,14 +53,22 @@ test.describe("Dashboard filters, Excel export, and JSON backup", () => {
 
     await page.getByRole("button", { name: "All" }).click();
     await expect(page.getByText("100% of scored items")).toBeVisible();
-    await page.locator("#live-pass-cutoff").fill("9");
+
+    await page.getByRole("button", { name: "Manage" }).click();
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.locator("#manage-rule-cutoff").fill("9");
+    await page.getByRole("button", { name: "Save" }).click();
+
+    await page.getByRole("button", { name: "Dashboard" }).click();
     await expect(page.getByText("0% of scored items")).toBeVisible();
+
+    await page.getByRole("button", { name: "Manage" }).click();
 
     const [xlsxDownload] = await Promise.all([
       page.waitForEvent("download"),
       page.getByRole("button", { name: "Export", exact: true }).click(),
     ]);
-    expect(xlsxDownload.suggestedFilename()).toBe(`${roomId}-results.xlsx`);
+    expect(xlsxDownload.suggestedFilename()).toBe(`${roomId}-grades.xlsx`);
     const xlsxPath = await xlsxDownload.path();
     expect(xlsxPath.length).toBeGreaterThan(0);
 
@@ -86,14 +94,12 @@ test.describe("Dashboard filters, Excel export, and JSON backup", () => {
     expect(backupJson).toHaveProperty("config");
     expect(backupJson).toHaveProperty("items");
 
-    await page.getByRole("link", { name: "Host" }).click();
+    await page.getByRole("link", { name: "Create" }).click();
     await page
       .locator("dialog[open]")
       .getByRole("button", { name: "Leave" })
       .click();
-    await expect(
-      page.getByRole("main").getByRole("heading", { name: "Host" }),
-    ).toBeVisible();
+    await expect(page.locator("#host-room-title")).toBeVisible();
 
     await page
       .locator('input[accept=".json"]')
