@@ -10,6 +10,8 @@ import {
   resolvePreviewKind,
 } from "../util/MediaHelper";
 import { isPdfMedia, sanitizePdfBytes } from "../util/PdfSanitizer";
+import { ExternalEmbedPreview } from "./preview/ExternalEmbedPreview";
+import { TextCodePreview } from "./preview/TextCodePreview";
 
 interface MediaViewerPaneProps {
   controller: RoomController;
@@ -190,20 +192,7 @@ export function MediaViewerPane({
       )}
 
       {item.externalUrl.length > 0 && (
-        <div className="bg-base-200 border border-base-300 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0">
-            <div className="text-xs font-semibold">Link</div>
-            <p className="text-xs opacity-75 truncate">{item.externalUrl}</p>
-          </div>
-          <a
-            href={item.externalUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-xs btn-outline shrink-0"
-          >
-            Open
-          </a>
-        </div>
+        <ExternalEmbedPreview url={item.externalUrl} itemName={item.name} />
       )}
 
       {hasAttachedBinary && effectiveState.status === "loading" && (
@@ -329,9 +318,31 @@ export function MediaViewerPane({
               </div>
             )}
 
+            {previewKind === "audio" && (
+              <div className="p-8 bg-base-200/60 flex-1 flex flex-col items-center justify-center gap-4">
+                <div className="text-xs font-mono opacity-80 truncate max-w-md">
+                  {effectiveState.fileName}
+                </div>
+                <audio
+                  controls
+                  src={effectiveState.blobUrl}
+                  className="w-full max-w-md"
+                />
+              </div>
+            )}
+
+            {previewKind === "text" && effectiveState.bytes !== null && (
+              <TextCodePreview
+                bytes={effectiveState.bytes}
+                fileName={effectiveState.fileName}
+              />
+            )}
+
             {previewKind !== "pdf" &&
               previewKind !== "image" &&
-              previewKind !== "video" && (
+              previewKind !== "video" &&
+              previewKind !== "audio" &&
+              previewKind !== "text" && (
                 <div className="p-8 text-center space-y-3 flex-1 flex flex-col items-center justify-center">
                   <p className="text-xs opacity-75">
                     Inline preview is unavailable for this file format.

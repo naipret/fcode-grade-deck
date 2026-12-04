@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  isSafeHttpUrl,
+  resolveExternalEmbed,
+} from "../src/util/ExternalEmbedHelper";
+import {
   detectMediaKind,
   isSvgMedia,
   resolveMimeType,
   resolvePreviewKind,
 } from "../src/util/MediaHelper";
+import { decodeTextPreview } from "../src/util/TextPreviewHelper";
 
 describe("MediaHelper preview classification and MIME resolution", () => {
   it("resolves MIME types when browser omits type or reports octet-stream", () => {
@@ -78,5 +83,78 @@ describe("MediaHelper preview classification and MIME resolution", () => {
     expect(isSvgMedia("diagram.svg", "application/octet-stream")).toBe(true);
     expect(isSvgMedia("diagram.bin", "image/svg+xml")).toBe(true);
     expect(isSvgMedia("photo.png", "image/png")).toBe(false);
+  });
+});
+
+describe("ExternalEmbedHelper URL resolution", () => {
+  it("resolves Google Drive, Docs, Sheets, and Slides links", () => {
+    expect(
+      resolveExternalEmbed(
+        "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing",
+      )?.embedUrl,
+    ).toBe("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/preview");
+    expect(
+      resolveExternalEmbed("https://drive.google.com/open?id=1AbCdEfGhIjKlMnOp")
+        ?.embedUrl,
+    ).toBe("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/preview");
+    expect(
+      resolveExternalEmbed(
+        "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp/edit",
+      )?.embedUrl,
+    ).toBe("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp/preview");
+    expect(
+      resolveExternalEmbed(
+        "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOp/edit#gid=0",
+      )?.embedUrl,
+    ).toBe("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOp/preview");
+    expect(
+      resolveExternalEmbed(
+        "https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/edit",
+      )?.embedUrl,
+    ).toBe("https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOp/embed");
+  });
+
+  it("resolves YouTube, Figma, and Canva links and rejects unsafe schemes", () => {
+    expect(
+      resolveExternalEmbed("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        ?.embedUrl,
+    ).toBe("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ");
+    expect(resolveExternalEmbed("https://youtu.be/dQw4w9WgXcQ")?.embedUrl).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+    );
+    expect(
+      resolveExternalEmbed("https://www.youtube.com/shorts/dQw4w9WgXcQ")
+        ?.embedUrl,
+    ).toBe("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ");
+    expect(
+      resolveExternalEmbed("https://www.figma.com/design/abc123XYZ/Demo-File")
+        ?.embedUrl,
+    ).toBe(
+      "https://www.figma.com/embed?embed_host=share&url=https%3A%2F%2Fwww.figma.com%2Fdesign%2Fabc123XYZ%2FDemo-File",
+    );
+    expect(
+      resolveExternalEmbed(
+        "https://www.canva.com/design/DAF1234567/shareToken/edit",
+      )?.embedUrl,
+    ).toBe("https://www.canva.com/design/DAF1234567/shareToken/view?embed");
+    expect(resolveExternalEmbed("javascript:alert(1)")).toBeNull();
+    expect(isSafeHttpUrl("javascript:alert(1)")).toBe(false);
+    expect(isSafeHttpUrl("https://example.com/demo")).toBe(true);
+    expect(resolveExternalEmbed("https://example.com/plain")).toBeNull();
+  });
+});
+
+describe("TextPreviewHelper decoding and truncation", () => {
+  it("decodes UTF-8 lines and truncates payloads exceeding the byte cap", () => {
+    const encoder = new TextEncoder();
+    const shortResult = decodeTextPreview(encoder.encode("line1\r\nline2"));
+    expect(shortResult.truncated).toBe(false);
+    expect(shortResult.lines).toEqual(["line1", "line2"]);
+
+    const cappedResult = decodeTextPreview(encoder.encode("abcdefghij"), 4);
+    expect(cappedResult.truncated).toBe(true);
+    expect(cappedResult.displayedBytes).toBe(4);
+    expect(cappedResult.totalBytes).toBe(10);
+    expect(cappedResult.text).toBe("abcd");
   });
 });
