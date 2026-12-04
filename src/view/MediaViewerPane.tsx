@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import type { ReactElement } from "react";
 import type { RoomController } from "../controller/RoomController";
 import type { SubmissionItem } from "../model/DomainTypes";
@@ -12,6 +12,8 @@ import {
 import { isPdfMedia, sanitizePdfBytes } from "../util/PdfSanitizer";
 import { ExternalEmbedPreview } from "./preview/ExternalEmbedPreview";
 import { TextCodePreview } from "./preview/TextCodePreview";
+
+const LazyPdfCanvasPreview = lazy(() => import("./preview/PdfCanvasPreview"));
 
 interface MediaViewerPaneProps {
   controller: RoomController;
@@ -289,12 +291,21 @@ export function MediaViewerPane({
               </div>
             </div>
 
-            {previewKind === "pdf" && (
-              <iframe
-                title={`PDF preview for ${item.name}`}
-                src={effectiveState.blobUrl}
-                className="w-full flex-1 min-h-[60vh] bg-white"
-              />
+            {previewKind === "pdf" && effectiveState.bytes !== null && (
+              <Suspense
+                fallback={
+                  <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+                    <span className="loading loading-spinner loading-md" />
+                    <p className="text-xs opacity-75">Loading PDF viewer...</p>
+                  </div>
+                }
+              >
+                <LazyPdfCanvasPreview
+                  bytes={effectiveState.bytes}
+                  fileName={effectiveState.fileName}
+                  blobUrl={effectiveState.blobUrl}
+                />
+              </Suspense>
             )}
 
             {previewKind === "image" && (
