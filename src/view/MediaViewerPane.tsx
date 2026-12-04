@@ -17,6 +17,9 @@ const LazyPdfCanvasPreview = lazy(() => import("./preview/PdfCanvasPreview"));
 const LazyDocxDocumentPreview = lazy(
   () => import("./preview/DocxDocumentPreview"),
 );
+const LazySpreadsheetPreview = lazy(
+  () => import("./preview/SpreadsheetPreview"),
+);
 
 interface MediaViewerPaneProps {
   controller: RoomController;
@@ -341,6 +344,25 @@ export function MediaViewerPane({
               </div>
             )}
 
+            {previewKind === "spreadsheet" && effectiveState.bytes !== null && (
+              <Suspense
+                fallback={
+                  <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+                    <span className="loading loading-spinner loading-md" />
+                    <p className="text-xs opacity-75">
+                      Loading spreadsheet viewer...
+                    </p>
+                  </div>
+                }
+              >
+                <LazySpreadsheetPreview
+                  bytes={effectiveState.bytes}
+                  fileName={effectiveState.fileName}
+                  blobUrl={effectiveState.blobUrl}
+                />
+              </Suspense>
+            )}
+
             {previewKind === "video" && (
               <div className="p-2 bg-black flex-1 flex items-center justify-center">
                 <video
@@ -373,6 +395,7 @@ export function MediaViewerPane({
 
             {previewKind !== "pdf" &&
               previewKind !== "docx" &&
+              previewKind !== "spreadsheet" &&
               previewKind !== "image" &&
               previewKind !== "video" &&
               previewKind !== "audio" &&

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createExcelWorkbook } from "../src/util/ExcelJsHelper";
 import {
   isSafeHttpUrl,
   resolveExternalEmbed,
@@ -9,6 +10,7 @@ import {
   resolveMimeType,
   resolvePreviewKind,
 } from "../src/util/MediaHelper";
+import { parseSpreadsheetPreview } from "../src/util/SpreadsheetPreviewHelper";
 import { decodeTextPreview } from "../src/util/TextPreviewHelper";
 
 describe("MediaHelper preview classification and MIME resolution", () => {
@@ -156,5 +158,56 @@ describe("TextPreviewHelper decoding and truncation", () => {
     expect(cappedResult.displayedBytes).toBe(4);
     expect(cappedResult.totalBytes).toBe(10);
     expect(cappedResult.text).toBe("abcd");
+  });
+});
+
+describe("SpreadsheetPreviewHelper XLSX and CSV parsing", () => {
+  it("parses CSV previews with row and column caps", async () => {
+    const csv = "ID,Name,Score,Extra\n1,Alice,90,A\n2,Bob,85,B\n3,Cara,95,C";
+    const sheets = await parseSpreadsheetPreview(
+      new TextEncoder().encode(csv),
+      "grades.csv",
+      2,
+      3,
+    );
+    expect(sheets).toHaveLength(1);
+    const sheet = sheets[0];
+    expect(sheet?.headers).toEqual(["ID", "Name", "Score"]);
+    expect(sheet?.rows).toEqual([
+      ["1", "Alice", "90"],
+      ["2", "Bob", "85"],
+    ]);
+    expect(sheet?.totalRowCount).toBe(3);
+    expect(sheet?.truncatedRows).toBe(true);
+    expect(sheet?.truncatedColumns).toBe(true);
+  });
+
+  it("parses multi-sheet XLSX workbooks with row capping", async () => {
+    const workbook = await createExcelWorkbook();
+    const firstSheet = workbook.addWorksheet("Summary");
+    firstSheet.addRow(["Candidate", "Total"]);
+    firstSheet.addRow(["Alice", 92]);
+    firstSheet.addRow(["Bob", 81]);
+    firstSheet.addRow(["Cara", 88]);
+
+    const secondSheet = workbook.addWorksheet("Notes");
+    secondSheet.addRow(["Key", "Value"]);
+    secondSheet.addRow(["Round", "Final"]);
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    const bytes = new Uint8Array(buffer);
+    const sheets = await parseSpreadsheetPreview(bytes, "results.xlsx", 2, 10);
+
+    expect(sheets).toHaveLength(2);
+    expect(sheets[0]?.name).toBe("Summary");
+    expect(sheets[0]?.headers).toEqual(["Candidate", "Total"]);
+    expect(sheets[0]?.rows).toEqual([
+      ["Alice", "92"],
+      ["Bob", "81"],
+    ]);
+    expect(sheets[0]?.totalRowCount).toBe(3);
+    expect(sheets[0]?.truncatedRows).toBe(true);
+    expect(sheets[1]?.name).toBe("Notes");
+    expect(sheets[1]?.rows).toEqual([["Round", "Final"]]);
   });
 });
