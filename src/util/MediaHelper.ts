@@ -166,6 +166,22 @@ const TEXT_APPLICATION_MIMES = new Set<string>([
   "application/sql",
 ]);
 
+const ACTIVE_DOCUMENT_EXTENSIONS: readonly string[] = [
+  ".svg",
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".xml",
+];
+
+const ACTIVE_DOCUMENT_MIMES = new Set<string>([
+  "image/svg+xml",
+  "text/html",
+  "application/xhtml+xml",
+  "application/xml",
+  "text/xml",
+]);
+
 function normalizeMimeBase(mimeType: string): string {
   const semiIndex = mimeType.indexOf(";");
   const base = semiIndex >= 0 ? mimeType.slice(0, semiIndex) : mimeType;
@@ -219,7 +235,7 @@ export function detectMediaKind(
   externalUrl: string,
 ): MediaKind {
   const ext = extractLowerExtension(fileName);
-  const lowerMime = normalizeMimeBase(mimeType);
+  const lowerMime = normalizeMimeBase(resolveMimeType(fileName, mimeType));
 
   if (ext === ".pdf" || lowerMime === "application/pdf") {
     return "pdf";
@@ -252,13 +268,19 @@ export function resolveMimeType(
 ): string {
   const trimmed = providedMimeType.trim();
   const mimeBase = normalizeMimeBase(trimmed);
+  const ext = extractLowerExtension(fileName);
+  if (ext === ".ts" && mimeBase === "video/mp2t") {
+    return "text/typescript";
+  }
   if (trimmed.length > 0 && !GENERIC_BINARY_MIMES.has(mimeBase)) {
     return trimmed;
   }
-  const ext = extractLowerExtension(fileName);
   const mapped = MIME_BY_EXTENSION[ext];
   if (mapped !== undefined) {
     return mapped;
+  }
+  if (TEXT_CODE_EXTENSIONS.includes(ext)) {
+    return "text/plain";
   }
   return "application/octet-stream";
 }
@@ -337,6 +359,25 @@ export function isSvgMedia(fileName: string, mimeType: string): boolean {
   const ext = extractLowerExtension(fileName);
   const mimeBase = normalizeMimeBase(resolveMimeType(fileName, mimeType));
   return ext === ".svg" || mimeBase === "image/svg+xml";
+}
+
+/**
+ * Checks whether an attached file is safe to open directly in a same-origin browser tab via a blob URL.
+ *
+ * @param fileName attached file name
+ * @param mimeType resolved or reported MIME type
+ * @returns false for active document formats such as SVG, HTML, and XML
+ */
+export function canOpenMediaInNewTab(
+  fileName: string,
+  mimeType: string,
+): boolean {
+  const ext = extractLowerExtension(fileName);
+  const mimeBase = normalizeMimeBase(resolveMimeType(fileName, mimeType));
+  return (
+    !ACTIVE_DOCUMENT_EXTENSIONS.includes(ext) &&
+    !ACTIVE_DOCUMENT_MIMES.has(mimeBase)
+  );
 }
 
 /**

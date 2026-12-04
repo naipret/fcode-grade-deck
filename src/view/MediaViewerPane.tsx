@@ -4,8 +4,8 @@ import type { RoomController } from "../controller/RoomController";
 import type { SubmissionItem } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
 import {
+  canOpenMediaInNewTab,
   formatByteSize,
-  isSvgMedia,
   resolveMimeType,
   resolvePreviewKind,
 } from "../util/MediaHelper";
@@ -74,12 +74,18 @@ export function MediaViewerPane({
   const hasAttachedBinary =
     item.media !== null && mediaKind !== "link" && mediaKind !== "none";
 
-  const [zoomPercent, setZoomPercent] = useState<number>(100);
+  const [zoomState, setZoomState] = useState<{
+    mediaKey: string;
+    percent: number;
+  }>({ mediaKey: "", percent: 100 });
   const [reloadCounter, setReloadCounter] = useState<number>(0);
 
   const activeMediaKey = hasAttachedBinary
     ? `${item.id}|${mediaFileName}|${mediaMimeType}|${String(mediaByteLength)}|${mediaSha256}|${String(reloadCounter)}`
     : "";
+
+  const zoomPercent =
+    zoomState.mediaKey === activeMediaKey ? zoomState.percent : 100;
 
   const [mediaState, setMediaState] =
     useState<LoadedMediaState>(INITIAL_MEDIA_STATE);
@@ -178,9 +184,9 @@ export function MediaViewerPane({
       ? resolvePreviewKind(effectiveState.fileName, effectiveState.mimeType)
       : "unsupported";
 
-  const isSvgFile =
+  const allowOpenInNewTab =
     effectiveState.status === "ready" &&
-    isSvgMedia(effectiveState.fileName, effectiveState.mimeType);
+    canOpenMediaInNewTab(effectiveState.fileName, effectiveState.mimeType);
 
   return (
     <div className="flex flex-col gap-3 h-full min-h-0">
@@ -253,7 +259,10 @@ export function MediaViewerPane({
                       type="button"
                       className="btn btn-xs btn-outline"
                       onClick={() => {
-                        setZoomPercent((value) => Math.max(50, value - 25));
+                        setZoomState({
+                          mediaKey: activeMediaKey,
+                          percent: Math.max(50, zoomPercent - 25),
+                        });
                       }}
                     >
                       -
@@ -262,7 +271,10 @@ export function MediaViewerPane({
                       type="button"
                       className="btn btn-xs btn-outline font-mono"
                       onClick={() => {
-                        setZoomPercent(100);
+                        setZoomState({
+                          mediaKey: activeMediaKey,
+                          percent: 100,
+                        });
                       }}
                     >
                       {zoomPercent}%
@@ -271,14 +283,17 @@ export function MediaViewerPane({
                       type="button"
                       className="btn btn-xs btn-outline"
                       onClick={() => {
-                        setZoomPercent((value) => Math.min(250, value + 25));
+                        setZoomState({
+                          mediaKey: activeMediaKey,
+                          percent: Math.min(250, zoomPercent + 25),
+                        });
                       }}
                     >
                       +
                     </button>
                   </>
                 )}
-                {!isSvgFile && (
+                {allowOpenInNewTab && (
                   <a
                     href={effectiveState.blobUrl}
                     target="_blank"

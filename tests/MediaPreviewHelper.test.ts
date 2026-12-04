@@ -7,6 +7,7 @@ import {
   resolveExternalEmbed,
 } from "../src/util/ExternalEmbedHelper";
 import {
+  canOpenMediaInNewTab,
   detectMediaKind,
   isSvgMedia,
   resolveMimeType,
@@ -39,6 +40,8 @@ describe("MediaHelper preview classification and MIME resolution", () => {
     );
     expect(resolveMimeType("bundle.zip", "")).toBe("application/zip");
     expect(resolveMimeType("main.ts", "")).toBe("text/typescript");
+    expect(resolveMimeType("main.ts", "video/mp2t")).toBe("text/typescript");
+    expect(resolveMimeType("config.toml", "")).toBe("text/plain");
     expect(resolveMimeType("custom.pdf", "application/pdf")).toBe(
       "application/pdf",
     );
@@ -64,6 +67,7 @@ describe("MediaHelper preview classification and MIME resolution", () => {
     expect(resolvePreviewKind("narration.m4a", "")).toBe("audio");
     expect(resolvePreviewKind("audio.ogg", "")).toBe("audio");
     expect(resolvePreviewKind("app.tsx", "")).toBe("text");
+    expect(resolvePreviewKind("index.ts", "video/mp2t")).toBe("text");
     expect(resolvePreviewKind("README.md", "")).toBe("text");
     expect(resolvePreviewKind("config.yaml", "")).toBe("text");
     expect(resolvePreviewKind("schema.sql", "")).toBe("text");
@@ -84,9 +88,15 @@ describe("MediaHelper preview classification and MIME resolution", () => {
     expect(detectMediaKind("photo.avif", "", "")).toBe("image");
     expect(detectMediaKind("bitmap.bmp", "", "")).toBe("image");
     expect(detectMediaKind("essay.docx", "", "")).toBe("binary");
+    expect(detectMediaKind("index.ts", "video/mp2t", "")).toBe("binary");
     expect(isSvgMedia("diagram.svg", "application/octet-stream")).toBe(true);
     expect(isSvgMedia("diagram.bin", "image/svg+xml")).toBe(true);
     expect(isSvgMedia("photo.png", "image/png")).toBe(false);
+    expect(canOpenMediaInNewTab("diagram.svg", "image/svg+xml")).toBe(false);
+    expect(canOpenMediaInNewTab("page.html", "text/html")).toBe(false);
+    expect(canOpenMediaInNewTab("feed.xml", "application/xml")).toBe(false);
+    expect(canOpenMediaInNewTab("report.pdf", "application/pdf")).toBe(true);
+    expect(canOpenMediaInNewTab("photo.png", "image/png")).toBe(true);
   });
 });
 
