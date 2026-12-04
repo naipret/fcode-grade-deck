@@ -10,11 +10,13 @@ import {
 } from "../controller/LockManager";
 import {
   computeGradeTotal,
+  filterSnapshotForViewer,
   resolveJudgeKey,
 } from "../controller/ScoringEngine";
 import type {
   GradeRecord,
   MediaUploadEntry,
+  OnlineJudgePresence,
   RoomBackup,
   RoomConfig,
   RoomRules,
@@ -102,7 +104,7 @@ export class P2PRoomTransport implements IRoomTransport {
   private readonly pendingMedia = new Map<string, PendingMediaTransfer>();
   private readonly pendingNonces = new Map<string, string>();
   private readonly verifiedPeers = new Set<string>();
-  private readonly verifiedHostPeers = new Set<string>();
+  private readonly peerPresence = new Map<string, OnlineJudgePresence>();
 
   private connection: IP2PRoomConnection | null = null;
   private sendControlFn:
@@ -123,7 +125,6 @@ export class P2PRoomTransport implements IRoomTransport {
   private activePasswordHash: string | null = null;
   private activeHostPasswordHash: string | null = null;
   private isHost = false;
-  private isCoHost = false;
   private hostPeerId: string | null = null;
   private lockPruneTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -163,6 +164,14 @@ export class P2PRoomTransport implements IRoomTransport {
       locks: [],
       connectedPeers: 0,
       hostOnline: true,
+      onlineJudges: [
+        {
+          judgeId: request.hostName,
+          judgeName: request.hostName,
+          isHost: true,
+          connectedAt: now,
+        },
+      ],
     };
 
     await this.store.saveRoomState({
@@ -225,6 +234,14 @@ export class P2PRoomTransport implements IRoomTransport {
       locks: [],
       connectedPeers: 0,
       hostOnline: true,
+      onlineJudges: [
+        {
+          judgeId: stored.config.hostName,
+          judgeName: stored.config.hostName,
+          isHost: true,
+          connectedAt: this.nowProvider(),
+        },
+      ],
     };
     this.connectNetwork(
       roomId,
@@ -281,35 +298,18 @@ export class P2PRoomTransport implements IRoomTransport {
     if (this.snapshot === null) {
       throw new Error("No active grading room.");
     }
+    if (!this.isHost) {
+      throw new Error("Host elevation is only supported in Server mode.");
+    }
     const hostPasswordHash = await hashRoomPassword(
       this.snapshot.config.roomId,
       hostPassword,
     );
-    if (this.isHost) {
-      const expectedHash =
-        this.activeHostPasswordHash ?? this.activePasswordHash ?? "";
-      if (!constantTimeEqual(hostPasswordHash, expectedHash)) {
-        throw new Error("Invalid host password.");
-      }
-      return this.getSnapshot();
+    const expectedHash =
+      this.activeHostPasswordHash ?? this.activePasswordHash ?? "";
+    if (!constantTimeEqual(hostPasswordHash, expectedHash)) {
+      throw new Error("Invalid host password.");
     }
-    const peerId = this.requireHostPeerId();
-    const response = await this.sendControlAndWait(peerId, {
-      type: "host_auth_req",
-      requestId: generateNonce(8),
-      hostPasswordHash,
-    });
-    if (response.type === "auth_err" || response.type === "action_err") {
-      throw new Error(response.message);
-    }
-    if (response.type !== "action_ok") {
-      throw new Error("Unexpected response during host authentication.");
-    }
-    this.isCoHost = true;
-    if (response.snapshot !== undefined) {
-      this.snapshot = response.snapshot;
-    }
-    this.emitSnapshot();
     return this.getSnapshot();
   }
 
@@ -321,11 +321,10 @@ export class P2PRoomTransport implements IRoomTransport {
     this.clearPendingRequests(new Error("Transport session closed."));
     this.pendingNonces.clear();
     this.verifiedPeers.clear();
-    this.verifiedHostPeers.clear();
+    this.peerPresence.clear();
     this.mediaCache.clear();
     this.hostPeerId = null;
     this.isHost = false;
-    this.isCoHost = false;
     this.activePasswordHash = null;
     this.activeHostPasswordHash = null;
     this.snapshot = null;
@@ -372,32 +371,11 @@ export class P2PRoomTransport implements IRoomTransport {
   }
 
   public async updateRules(rules: RoomRules): Promise<RoomSnapshot> {
-    if (this.isHost) {
-      const current = this.requireHostSnapshot();
-      current.config = { ...current.config, rules };
-      await this.persistHostSnapshot();
-      this.broadcastDelta({ type: "rules_update", rules });
-      this.emitSnapshot();
-      return this.getSnapshot();
-    }
-    if (!this.isCoHost) {
-      throw new Error("Host authority is required for this operation.");
-    }
-    const peerId = this.requireHostPeerId();
-    const response = await this.sendControlAndWait(peerId, {
-      type: "rules_req",
-      requestId: generateNonce(8),
-      rules,
-    });
-    if (response.type === "action_err" || response.type === "auth_err") {
-      throw new Error(response.message);
-    }
-    if (response.type !== "action_ok") {
-      throw new Error("Unexpected response while updating rules.");
-    }
-    if (response.snapshot !== undefined) {
-      this.snapshot = response.snapshot;
-    }
+    const current = this.requireHostSnapshot();
+    current.config = { ...current.config, rules };
+    await this.persistHostSnapshot();
+    this.broadcastDelta({ type: "rules_update", rules });
+    this.broadcastFilteredSnapshots(current);
     this.emitSnapshot();
     return this.getSnapshot();
   }
@@ -407,6 +385,12 @@ export class P2PRoomTransport implements IRoomTransport {
     mediaEntries: MediaUploadEntry[],
   ): Promise<RoomSnapshot> {
     const current = this.requireHostSnapshot();
+    const incomingIds = new Set(items.map((item) => item.id));
+    for (const existing of current.items) {
+      if (!incomingIds.has(existing.id)) {
+        throw new Error("Existing submissions cannot be deleted mid-session.");
+      }
+    }
     current.items = items;
     await this.store.saveMediaEntries(current.config.roomId, mediaEntries);
     for (const entry of mediaEntries) {
@@ -434,6 +418,9 @@ export class P2PRoomTransport implements IRoomTransport {
       judgeName,
       ...(judgeId !== undefined ? { judgeId } : {}),
     });
+    if (response.type === "action_err" || response.type === "auth_err") {
+      throw new Error(response.message);
+    }
     if (response.type !== "lock_res") {
       throw new Error("Unexpected response while acquiring lock.");
     }
@@ -466,6 +453,9 @@ export class P2PRoomTransport implements IRoomTransport {
       judgeName,
       ...(judgeId !== undefined ? { judgeId } : {}),
     });
+    if (response.type === "action_err" || response.type === "auth_err") {
+      throw new Error(response.message);
+    }
     if (response.type !== "lock_res") {
       throw new Error("Unexpected response while refreshing lock heartbeat.");
     }
@@ -508,7 +498,6 @@ export class P2PRoomTransport implements IRoomTransport {
       itemId,
       judgeName,
       ...(judgeId !== undefined ? { judgeId } : {}),
-      ...(forceHost ? { forceHost: true } : {}),
     });
     if (response.type === "action_err" || response.type === "auth_err") {
       throw new Error(response.message);
@@ -524,6 +513,10 @@ export class P2PRoomTransport implements IRoomTransport {
   }
 
   public async releaseAllLocks(): Promise<RoomSnapshot> {
+    const current = this.requireHostSnapshot();
+    current.locks = [];
+    this.broadcastDelta({ type: "locks_delta", locks: [] });
+    this.emitSnapshot();
     return this.getSnapshot();
   }
 
@@ -590,35 +583,12 @@ export class P2PRoomTransport implements IRoomTransport {
     itemId: string,
     gradeId: string,
   ): Promise<RoomSnapshot> {
-    if (this.isHost) {
-      const current = this.requireHostSnapshot();
-      current.grades = current.grades.filter(
-        (grade) => !(grade.itemId === itemId && grade.id === gradeId),
-      );
-      await this.persistHostSnapshot();
-      this.broadcastDelta({ type: "grade_delete", gradeId });
-      this.emitSnapshot();
-      return this.getSnapshot();
-    }
-    if (!this.isCoHost) {
-      throw new Error("Host authority is required for this operation.");
-    }
-    const peerId = this.requireHostPeerId();
-    const response = await this.sendControlAndWait(peerId, {
-      type: "delete_grade_req",
-      requestId: generateNonce(8),
-      itemId,
-      gradeId,
-    });
-    if (response.type === "action_err" || response.type === "auth_err") {
-      throw new Error(response.message);
-    }
-    if (response.type !== "action_ok") {
-      throw new Error("Unexpected response while deleting grade.");
-    }
-    if (response.snapshot !== undefined) {
-      this.snapshot = response.snapshot;
-    }
+    const current = this.requireHostSnapshot();
+    current.grades = current.grades.filter(
+      (grade) => !(grade.itemId === itemId && grade.id === gradeId),
+    );
+    await this.persistHostSnapshot();
+    this.broadcastDelta({ type: "grade_delete", gradeId });
     this.emitSnapshot();
     return this.getSnapshot();
   }
@@ -778,13 +748,16 @@ export class P2PRoomTransport implements IRoomTransport {
 
     conn.onPeerLeave((peerId) => {
       this.verifiedPeers.delete(peerId);
-      this.verifiedHostPeers.delete(peerId);
+      this.peerPresence.delete(peerId);
       this.pendingNonces.delete(peerId);
       if (this.isHost && this.snapshot !== null) {
         this.snapshot.connectedPeers = Object.keys(conn.getPeers()).length;
+        const onlineJudges = this.buildOnlineJudges(this.snapshot);
+        this.snapshot.onlineJudges = onlineJudges;
         this.broadcastDelta({
           type: "peers_update",
           connectedPeers: this.snapshot.connectedPeers,
+          onlineJudges,
         });
         this.emitSnapshot();
         return;
@@ -875,20 +848,34 @@ export class P2PRoomTransport implements IRoomTransport {
 
     this.pendingNonces.delete(peerId);
     this.verifiedPeers.add(peerId);
+    this.peerPresence.set(peerId, {
+      judgeId: message.judgeId ?? message.judgeName,
+      judgeName: message.judgeName,
+      isHost: false,
+      connectedAt: this.nowProvider(),
+    });
     current.connectedPeers = Math.max(
       this.verifiedPeers.size,
       this.connection !== null
         ? Object.keys(this.connection.getPeers()).length
         : 0,
     );
+    const onlineJudges = this.buildOnlineJudges(current);
+    current.onlineJudges = onlineJudges;
     await this.sendControlToPeer(peerId, {
       type: "join_ok",
       requestId: message.requestId,
-      snapshot: structuredClone(current),
+      snapshot: filterSnapshotForViewer(
+        structuredClone(current),
+        message.judgeName,
+        false,
+        message.judgeId,
+      ),
     });
     this.broadcastDelta({
       type: "peers_update",
       connectedPeers: current.connectedPeers,
+      onlineJudges,
     });
     this.emitSnapshot();
   }
@@ -898,6 +885,14 @@ export class P2PRoomTransport implements IRoomTransport {
     peerId: string,
   ): Promise<void> {
     if (message.type === "lock_req") {
+      if (this.snapshot?.config.rules.gradingLocked === true) {
+        await this.sendControlToPeer(peerId, {
+          type: "action_err",
+          requestId: message.requestId,
+          message: "Grading is locked by the host.",
+        });
+        return;
+      }
       const result = this.applyHostAcquireLock(
         message.itemId,
         message.judgeName,
@@ -912,6 +907,14 @@ export class P2PRoomTransport implements IRoomTransport {
       return;
     }
     if (message.type === "heartbeat_req") {
+      if (this.snapshot?.config.rules.gradingLocked === true) {
+        await this.sendControlToPeer(peerId, {
+          type: "action_err",
+          requestId: message.requestId,
+          message: "Grading is locked by the host.",
+        });
+        return;
+      }
       const result = this.applyHostHeartbeatLock(
         message.itemId,
         message.judgeName,
@@ -925,95 +928,46 @@ export class P2PRoomTransport implements IRoomTransport {
       });
       return;
     }
-    if (message.type === "host_auth_req") {
-      const expectedHash =
-        this.activeHostPasswordHash ?? this.activePasswordHash ?? "";
-      if (!constantTimeEqual(message.hostPasswordHash, expectedHash)) {
-        await this.sendControlToPeer(peerId, {
-          type: "auth_err",
-          requestId: message.requestId,
-          message: "Invalid host password.",
-        });
-        return;
-      }
-      this.verifiedHostPeers.add(peerId);
-      await this.sendControlToPeer(peerId, {
-        type: "action_ok",
-        requestId: message.requestId,
-        ...(this.snapshot !== null
-          ? { snapshot: structuredClone(this.snapshot) }
-          : {}),
-      });
-      return;
-    }
-    if (message.type === "rules_req") {
-      if (!this.verifiedHostPeers.has(peerId)) {
-        await this.sendControlToPeer(peerId, {
-          type: "action_err",
-          requestId: message.requestId,
-          message: "Host authorization required.",
-        });
-        return;
-      }
-      const updated = await this.updateRules(message.rules);
-      await this.sendControlToPeer(peerId, {
-        type: "action_ok",
-        requestId: message.requestId,
-        snapshot: updated,
-      });
-      return;
-    }
-    if (message.type === "delete_grade_req") {
-      if (!this.verifiedHostPeers.has(peerId)) {
-        await this.sendControlToPeer(peerId, {
-          type: "action_err",
-          requestId: message.requestId,
-          message: "Host authorization required.",
-        });
-        return;
-      }
-      const updated = await this.deleteGrade(message.itemId, message.gradeId);
-      await this.sendControlToPeer(peerId, {
-        type: "action_ok",
-        requestId: message.requestId,
-        snapshot: updated,
-      });
-      return;
-    }
     if (message.type === "unlock_req") {
-      if (message.forceHost === true && !this.verifiedHostPeers.has(peerId)) {
-        await this.sendControlToPeer(peerId, {
-          type: "action_err",
-          requestId: message.requestId,
-          message: "Host authorization required.",
-        });
-        return;
-      }
       const updated = await this.releaseLock(
         message.itemId,
         message.judgeName,
-        Boolean(message.forceHost),
+        false,
         message.judgeId,
       );
       await this.sendControlToPeer(peerId, {
         type: "action_ok",
         requestId: message.requestId,
-        snapshot: updated,
+        snapshot: this.filterPeerSnapshot(updated, peerId),
       });
       return;
     }
     if (message.type === "grade_req") {
-      await this.applyHostSubmitGrade({
-        itemId: message.itemId,
-        judgeName: message.judgeName,
-        judgeId: message.judgeId,
-        scores: message.scores,
-        comment: message.comment,
-      });
-      await this.sendControlToPeer(peerId, {
-        type: "action_ok",
-        requestId: message.requestId,
-      });
+      try {
+        await this.applyHostSubmitGrade(
+          {
+            itemId: message.itemId,
+            judgeName: message.judgeName,
+            judgeId: message.judgeId,
+            scores: message.scores,
+            comment: message.comment,
+          },
+          true,
+        );
+        await this.sendControlToPeer(peerId, {
+          type: "action_ok",
+          requestId: message.requestId,
+          ...(this.snapshot !== null
+            ? { snapshot: this.filterPeerSnapshot(this.snapshot, peerId) }
+            : {}),
+        });
+      } catch (error: unknown) {
+        await this.sendControlToPeer(peerId, {
+          type: "action_err",
+          requestId: message.requestId,
+          message: toErrorMessage(error),
+        });
+      }
       return;
     }
     if (message.type === "media_req") {
@@ -1120,6 +1074,9 @@ export class P2PRoomTransport implements IRoomTransport {
     }
     if (message.type === "peers_update" && this.snapshot !== null) {
       this.snapshot.connectedPeers = message.connectedPeers;
+      if (message.onlineJudges !== undefined) {
+        this.snapshot.onlineJudges = message.onlineJudges;
+      }
       this.emitSnapshot();
       return;
     }
@@ -1237,8 +1194,12 @@ export class P2PRoomTransport implements IRoomTransport {
 
   private async applyHostSubmitGrade(
     request: SubmitGradeRequest,
+    fromPeer = false,
   ): Promise<void> {
     const current = this.requireHostSnapshot();
+    if (fromPeer && current.config.rules.gradingLocked === true) {
+      throw new Error("Grading is locked by the host.");
+    }
     const now = this.nowProvider();
     const judgeKey = resolveJudgeKey(request);
     const totalScore = computeGradeTotal(
@@ -1251,6 +1212,13 @@ export class P2PRoomTransport implements IRoomTransport {
       (grade) =>
         grade.itemId === request.itemId && resolveJudgeKey(grade) === judgeKey,
     );
+    if (
+      fromPeer &&
+      !current.config.rules.allowRegrading &&
+      existingIndex >= 0
+    ) {
+      throw new Error("Regrading is disabled for this room.");
+    }
 
     if (existingIndex >= 0) {
       const existing = current.grades[existingIndex];
@@ -1288,18 +1256,67 @@ export class P2PRoomTransport implements IRoomTransport {
       request.judgeId,
     );
     await this.persistHostSnapshot();
-    const savedGrade = current.grades.find(
-      (grade) =>
-        grade.itemId === request.itemId && resolveJudgeKey(grade) === judgeKey,
-    );
-    if (savedGrade !== undefined) {
-      this.broadcastDelta({
-        type: "grade_upsert",
-        grade: savedGrade,
-        locks: current.locks,
-      });
+    if (current.config.rules.visibility === "blind") {
+      this.broadcastFilteredSnapshots(current);
+    } else {
+      const savedGrade = current.grades.find(
+        (grade) =>
+          grade.itemId === request.itemId &&
+          resolveJudgeKey(grade) === judgeKey,
+      );
+      if (savedGrade !== undefined) {
+        this.broadcastDelta({
+          type: "grade_upsert",
+          grade: savedGrade,
+          locks: current.locks,
+        });
+      }
     }
     this.emitSnapshot();
+  }
+
+  private buildOnlineJudges(current: RoomSnapshot): OnlineJudgePresence[] {
+    const list: OnlineJudgePresence[] = [
+      {
+        judgeId: current.config.hostName,
+        judgeName: current.config.hostName,
+        isHost: true,
+        connectedAt: current.config.createdAt,
+      },
+    ];
+    for (const presence of this.peerPresence.values()) {
+      list.push(presence);
+    }
+    return list;
+  }
+
+  private filterPeerSnapshot(
+    snapshot: RoomSnapshot,
+    peerId: string,
+  ): RoomSnapshot {
+    const presence = this.peerPresence.get(peerId);
+    if (presence === undefined) {
+      return filterSnapshotForViewer(snapshot, "", false);
+    }
+    return filterSnapshotForViewer(
+      snapshot,
+      presence.judgeName,
+      false,
+      presence.judgeId,
+    );
+  }
+
+  private broadcastFilteredSnapshots(snapshot: RoomSnapshot): void {
+    if (!this.isHost || this.sendControlFn === null) {
+      return;
+    }
+    for (const peerId of this.verifiedPeers) {
+      const scoped = this.filterPeerSnapshot(snapshot, peerId);
+      void this.sendControlToPeer(peerId, {
+        type: "snapshot_sync",
+        snapshot: scoped,
+      });
+    }
   }
 
   private startHostLockPruning(): void {

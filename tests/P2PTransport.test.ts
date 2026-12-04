@@ -410,18 +410,31 @@ describe("P2PRoomTransport", () => {
     expect(afterDelete.grades).toHaveLength(3);
 
     await expect(
-      judgeTwo.authenticateHost("wrong-host-password"),
-    ).rejects.toThrow();
+      judgeTwo.authenticateHost("host-secret-password"),
+    ).rejects.toThrow("Host elevation is only supported in Server mode.");
     await expect(
       judgeTwo.updateRules({ ...rules, passCutoff: 77 }),
     ).rejects.toThrow();
 
-    await judgeTwo.authenticateHost("host-secret-password");
-    const coHostUpdated = await judgeTwo.updateRules({
+    const hostUpdated = await hostTransport.updateRules({
       ...rules,
       passCutoff: 77,
     });
-    expect(coHostUpdated.config.rules.passCutoff).toBe(77);
+    expect(hostUpdated.config.rules.passCutoff).toBe(77);
+    expect(hostUpdated.onlineJudges?.length).toBeGreaterThanOrEqual(2);
+
+    await judgeOne.acquireLock("SUB-1", "JudgeOne");
+    const unlockedAll = await hostTransport.releaseAllLocks();
+    expect(unlockedAll.locks).toHaveLength(0);
+
+    await hostTransport.updateRules({
+      ...rules,
+      passCutoff: 77,
+      gradingLocked: true,
+    });
+    await expect(judgeTwo.acquireLock("SUB-1", "JudgeTwo")).rejects.toThrow(
+      "Grading is locked by the host.",
+    );
 
     await hostTransport.leaveRoom();
     const restored = await hostTransport.restoreHostRoom(

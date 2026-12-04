@@ -1,8 +1,13 @@
 import { z } from "zod";
-import type { IceServerConfig, RoomSnapshot } from "../model/DomainTypes";
+import type {
+  IceServerConfig,
+  OnlineJudgePresence,
+  RoomSnapshot,
+} from "../model/DomainTypes";
 import {
   GradeRecordSchema,
   ItemLockSchema,
+  OnlineJudgePresenceSchema,
   RoomRulesSchema,
   RoomSnapshotSchema,
   SubmissionItemSchema,
@@ -16,7 +21,7 @@ export const P2P_MEDIA_CHUNK_BYTES = 65536;
 /**
  * Application namespace prefix shared across all Trystero rooms.
  */
-export const P2P_APP_ID = "fcode-rubric-grader-v1";
+export const P2P_APP_ID = "grade-deck-v2";
 
 /**
  * JSON-compatible payload constraint used across P2P signaling messages.
@@ -103,7 +108,11 @@ export type P2PControlMessage =
   | { type: "grade_delete"; gradeId: string }
   | { type: "rules_update"; rules: RoomSnapshot["config"]["rules"] }
   | { type: "items_update"; items: RoomSnapshot["items"] }
-  | { type: "peers_update"; connectedPeers: number }
+  | {
+      type: "peers_update";
+      connectedPeers: number;
+      onlineJudges?: OnlineJudgePresence[];
+    }
   | {
       type: "lock_req";
       requestId: string;
@@ -119,28 +128,11 @@ export type P2PControlMessage =
       judgeId?: string;
     }
   | {
-      type: "host_auth_req";
-      requestId: string;
-      hostPasswordHash: string;
-    }
-  | {
-      type: "rules_req";
-      requestId: string;
-      rules: RoomSnapshot["config"]["rules"];
-    }
-  | {
-      type: "delete_grade_req";
-      requestId: string;
-      itemId: string;
-      gradeId: string;
-    }
-  | {
       type: "unlock_req";
       requestId: string;
       itemId: string;
       judgeName: string;
       judgeId?: string;
-      forceHost?: boolean;
     }
   | {
       type: "lock_res";
@@ -224,6 +216,7 @@ export const P2PControlMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("peers_update"),
     connectedPeers: z.number().int().nonnegative(),
+    onlineJudges: z.array(OnlineJudgePresenceSchema).optional(),
   }),
   z.object({
     type: z.literal("lock_req"),
@@ -240,28 +233,11 @@ export const P2PControlMessageSchema = z.discriminatedUnion("type", [
     judgeId: z.string().min(1).optional(),
   }),
   z.object({
-    type: z.literal("host_auth_req"),
-    requestId: z.string().min(1),
-    hostPasswordHash: z.string().min(1),
-  }),
-  z.object({
-    type: z.literal("rules_req"),
-    requestId: z.string().min(1),
-    rules: RoomRulesSchema,
-  }),
-  z.object({
-    type: z.literal("delete_grade_req"),
-    requestId: z.string().min(1),
-    itemId: z.string().min(1),
-    gradeId: z.string().min(1),
-  }),
-  z.object({
     type: z.literal("unlock_req"),
     requestId: z.string().min(1),
     itemId: z.string().min(1),
     judgeName: z.string().min(1),
     judgeId: z.string().min(1).optional(),
-    forceHost: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("lock_res"),
