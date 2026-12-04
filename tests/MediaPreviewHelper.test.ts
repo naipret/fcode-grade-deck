@@ -1,4 +1,6 @@
+import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
+import { parseZipArchivePreview } from "../src/util/ArchivePreviewHelper";
 import { createExcelWorkbook } from "../src/util/ExcelJsHelper";
 import {
   isSafeHttpUrl,
@@ -209,5 +211,31 @@ describe("SpreadsheetPreviewHelper XLSX and CSV parsing", () => {
     expect(sheets[0]?.truncatedRows).toBe(true);
     expect(sheets[1]?.name).toBe("Notes");
     expect(sheets[1]?.rows).toEqual([["Round", "Final"]]);
+  });
+});
+
+describe("ArchivePreviewHelper ZIP inspection", () => {
+  it("lists archive entries with counts, sizes, and entry cap", async () => {
+    const zip = new JSZip();
+    zip.folder("src");
+    zip.file("README.md", "hello world");
+    zip.file("src/index.ts", "export const ok = true;");
+    const bytes = await zip.generateAsync({ type: "uint8array" });
+
+    const summary = await parseZipArchivePreview(bytes, 2);
+    expect(summary.totalEntryCount).toBe(3);
+    expect(summary.fileCount).toBe(2);
+    expect(summary.folderCount).toBe(1);
+    expect(summary.truncated).toBe(true);
+    expect(summary.entries).toHaveLength(2);
+    expect(summary.entries.map((entry) => entry.path)).toEqual([
+      "README.md",
+      "src/",
+    ]);
+  });
+
+  it("rejects corrupted ZIP payloads with an error", async () => {
+    const invalidBytes = new TextEncoder().encode("not a zip archive");
+    await expect(parseZipArchivePreview(invalidBytes)).rejects.toThrow();
   });
 });

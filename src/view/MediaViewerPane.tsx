@@ -20,6 +20,7 @@ const LazyDocxDocumentPreview = lazy(
 const LazySpreadsheetPreview = lazy(
   () => import("./preview/SpreadsheetPreview"),
 );
+const LazyZipArchivePreview = lazy(() => import("./preview/ZipArchivePreview"));
 
 interface MediaViewerPaneProps {
   controller: RoomController;
@@ -393,26 +394,43 @@ export function MediaViewerPane({
               />
             )}
 
-            {previewKind !== "pdf" &&
-              previewKind !== "docx" &&
-              previewKind !== "spreadsheet" &&
-              previewKind !== "image" &&
-              previewKind !== "video" &&
-              previewKind !== "audio" &&
-              previewKind !== "text" && (
-                <div className="p-8 text-center space-y-3 flex-1 flex flex-col items-center justify-center">
-                  <p className="text-xs opacity-75">
-                    Inline preview is unavailable for this file format.
-                  </p>
-                  <a
-                    href={effectiveState.blobUrl}
-                    download={effectiveState.fileName}
-                    className="btn btn-primary btn-sm"
-                  >
-                    Download
-                  </a>
-                </div>
-              )}
+            {previewKind === "archive" && effectiveState.bytes !== null && (
+              <Suspense
+                fallback={
+                  <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+                    <span className="loading loading-spinner loading-md" />
+                    <p className="text-xs opacity-75">
+                      Loading archive viewer...
+                    </p>
+                  </div>
+                }
+              >
+                <LazyZipArchivePreview
+                  bytes={effectiveState.bytes}
+                  fileName={effectiveState.fileName}
+                  blobUrl={effectiveState.blobUrl}
+                />
+              </Suspense>
+            )}
+
+            {previewKind === "unsupported" && (
+              <div className="p-8 text-center space-y-3 flex-1 min-h-[60vh] flex flex-col items-center justify-center">
+                <p className="text-xs font-mono opacity-80 break-all max-w-md">
+                  {effectiveState.fileName}
+                </p>
+                <p className="text-xs opacity-75 max-w-md">
+                  Inline preview is unavailable for this file format. Download
+                  the file to open it locally.
+                </p>
+                <a
+                  href={effectiveState.blobUrl}
+                  download={effectiveState.fileName}
+                  className="btn btn-primary btn-sm"
+                >
+                  Download File
+                </a>
+              </div>
+            )}
           </div>
         )}
 
