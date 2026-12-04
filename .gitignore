@@ -5,6 +5,8 @@ dist-server/
 coverage/
 data/
 logs/
+test-results/
+playwright-report/
 .env
 .env.*
 *.log

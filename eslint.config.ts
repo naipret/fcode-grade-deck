@@ -11,6 +11,8 @@ export default defineConfig(
       "dist/**",
       "dist-server/**",
       "coverage/**",
+      "test-results/**",
+      "playwright-report/**",
       "node_modules/**",
       "data/**",
       "logs/**",

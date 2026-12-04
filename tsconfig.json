@@ -21,6 +21,8 @@
     "src",
     "server",
     "tests",
+    "e2e",
+    "playwright.config.ts",
     "vite.config.ts",
     "vite.server.config.ts",
     "vitest.config.ts",
