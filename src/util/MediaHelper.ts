@@ -269,7 +269,7 @@ export function resolveMimeType(
   const trimmed = providedMimeType.trim();
   const mimeBase = normalizeMimeBase(trimmed);
   const ext = extractLowerExtension(fileName);
-  if (ext === ".ts" && mimeBase === "video/mp2t") {
+  if (ext === ".ts" && mimeBase.startsWith("video/")) {
     return "text/typescript";
   }
   if (trimmed.length > 0 && !GENERIC_BINARY_MIMES.has(mimeBase)) {

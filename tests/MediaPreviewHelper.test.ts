@@ -41,6 +41,12 @@ describe("MediaHelper preview classification and MIME resolution", () => {
     expect(resolveMimeType("bundle.zip", "")).toBe("application/zip");
     expect(resolveMimeType("main.ts", "")).toBe("text/typescript");
     expect(resolveMimeType("main.ts", "video/mp2t")).toBe("text/typescript");
+    expect(resolveMimeType("index.ts", "video/vnd.dlna.mpeg-tts")).toBe(
+      "text/typescript",
+    );
+    expect(resolvePreviewKind("index.ts", "video/vnd.dlna.mpeg-tts")).toBe(
+      "text",
+    );
     expect(resolveMimeType("config.toml", "")).toBe("text/plain");
     expect(resolveMimeType("custom.pdf", "application/pdf")).toBe(
       "application/pdf",
