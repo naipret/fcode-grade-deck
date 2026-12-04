@@ -108,14 +108,18 @@ export async function createRoomViaWizard(
   options: CreateRoomWizardOptions,
 ): Promise<{ roomId: string }> {
   await page.goto("/#/host");
-  await expect(page.getByRole("heading", { name: "Host" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Host" }),
+  ).toBeVisible();
 
   await page.locator("#host-room-title").fill(options.title);
   await page.locator("#host-room-password").fill(options.roomPassword);
   await page.locator("#host-host-password").fill(options.hostPassword);
 
   await page.getByRole("button", { name: "Add", exact: true }).click();
-  await page.getByLabel("Criterion 1").fill(options.criterionName);
+  await page
+    .getByLabel("Criterion 1", { exact: true })
+    .fill(options.criterionName);
   if (options.criterionMaxScore !== undefined) {
     await page
       .getByLabel("Maximum score for criterion 1")
@@ -173,12 +177,12 @@ export async function createRoomViaWizard(
   }
 
   await page.getByRole("button", { name: "Launch" }).click();
-  await expect(page).toHaveURL(/#\/room\/ROOM-/);
+  await expect(page).toHaveURL(/#\/room\/[A-Za-z0-9_-]+/);
 
   const hash = await page.evaluate(() => window.location.hash);
   const match = /#\/room\/([^?]+)/.exec(hash);
   const roomId = match?.[1] !== undefined ? decodeURIComponent(match[1]) : "";
-  expect(roomId).toMatch(/^ROOM-/);
+  expect(roomId).toMatch(/^[A-Za-z0-9_-]+$/);
   await expect(
     page.getByRole("heading", { name: options.title }),
   ).toBeVisible();
