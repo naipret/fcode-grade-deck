@@ -12,7 +12,10 @@ import {
 } from "../src/model/DomainSchemas";
 import type { SubmissionItem } from "../src/model/DomainTypes";
 import { HttpRoomTransport } from "../src/repository/HttpRoomTransport";
-import { probeLocalServerHealth } from "../src/repository/TransportFactory";
+import {
+  hasServerTransportMeta,
+  probeLocalServerHealth,
+} from "../src/repository/TransportFactory";
 import { hashRoomPassword } from "../src/util/CryptoHelper";
 
 const tempDirs: string[] = [];
@@ -722,5 +725,30 @@ describe("LocalServer and HttpRoomTransport integration", () => {
 
     await host.leaveRoom();
     await judge.leaveRoom();
+  });
+
+  it("injects server transport meta tag when serving index.html", async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-srv-"));
+    const distDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-dist-"));
+    tempDirs.push(dataDir, distDir);
+
+    writeFileSync(
+      path.join(distDir, "index.html"),
+      "<!doctype html><html><head><title>Test</title></head><body></body></html>",
+      "utf-8",
+    );
+
+    const server = new LocalServer({ port: 0, dataDir, distDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+
+    const response = await fetch(`${baseUrl}/`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const html = await response.text();
+    expect(html).toContain(
+      '<meta name="grade-deck-transport" content="http" />',
+    );
+    expect(hasServerTransportMeta()).toBe(false);
   });
 });

@@ -1,7 +1,20 @@
 import type { TransportMode } from "../model/DomainTypes";
 import type { IRoomTransport } from "./IRoomTransport";
 
-const DEFAULT_HEALTH_TIMEOUT_MS = 1200;
+const DEFAULT_HEALTH_TIMEOUT_MS = 5000;
+
+/**
+ * Checks whether the current HTML document carries the LocalServer transport meta tag.
+ *
+ * @returns true when the document declares the HTTP server transport hint
+ */
+export function hasServerTransportMeta(): boolean {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  const meta = document.querySelector('meta[name="grade-deck-transport"]');
+  return meta?.getAttribute("content")?.trim().toLowerCase() === "http";
+}
 
 /**
  * Probes GET /api/health to detect whether a localhost Node.js server is serving the app.
@@ -26,6 +39,8 @@ export async function probeLocalServerHealth(
   try {
     const response = await fetch(`${normalizedBase}/api/health`, {
       method: "GET",
+      cache: "no-store",
+      credentials: "same-origin",
       signal: controller.signal,
     });
     if (!response.ok) {
@@ -55,7 +70,10 @@ export async function createTransport(
   transport: IRoomTransport;
   serverAvailable: boolean;
 }> {
-  const serverAvailable = await probeLocalServerHealth(baseUrl);
+  const serverHinted = baseUrl.length === 0 && hasServerTransportMeta();
+  const serverAvailable = serverHinted
+    ? true
+    : await probeLocalServerHealth(baseUrl);
   const mode = preferredMode ?? (serverAvailable ? "http" : "p2p");
   if (mode === "http") {
     const { HttpRoomTransport } = await import("./HttpRoomTransport");

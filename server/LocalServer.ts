@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -30,6 +30,9 @@ import {
   type SessionRecord,
 } from "./AuthService";
 import { SqliteRoomRepository } from "./SqliteRoomRepository";
+
+const SERVER_TRANSPORT_META_TAG =
+  '<meta name="grade-deck-transport" content="http" />';
 
 const STATIC_MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -912,6 +915,17 @@ export class LocalServer {
       return c.text("Not Found", 404);
     }
     const ext = path.extname(resolved).toLowerCase();
+    if (path.basename(resolved).toLowerCase() === "index.html") {
+      const rawHtml = readFileSync(resolved, "utf-8");
+      const injectedHtml = injectServerTransportMeta(rawHtml);
+      return new Response(injectedHtml, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
     const contentType = STATIC_MIME_TYPES[ext] ?? "application/octet-stream";
     const stats = statSync(resolved);
     const webStream = Readable.toWeb(
@@ -1049,4 +1063,17 @@ function streamMediaWithRange(
       "Content-Disposition": `inline; filename="${safeDisposition}"`,
     },
   });
+}
+
+function injectServerTransportMeta(rawHtml: string): string {
+  if (rawHtml.includes('name="grade-deck-transport"')) {
+    return rawHtml;
+  }
+  if (rawHtml.includes("</head>")) {
+    return rawHtml.replace(
+      "</head>",
+      `  ${SERVER_TRANSPORT_META_TAG}\n  </head>`,
+    );
+  }
+  return `${SERVER_TRANSPORT_META_TAG}\n${rawHtml}`;
 }
