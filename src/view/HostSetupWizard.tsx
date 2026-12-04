@@ -26,24 +26,33 @@ import type {
   MediaUploadEntry,
   RoomRules,
   Rubric,
+  RubricColumnMapping,
   SubmissionItem,
   VisibilityMode,
 } from "../model/DomainTypes";
 import { generateRoomId } from "../util/CryptoHelper";
 import { saveJudgeName } from "../util/DraftStorage";
-import { matchFilesToItems } from "../util/FilenameMatcher";
+import {
+  extractSelectedFolderName,
+  filterDirectFolderFiles,
+  matchFilesToItems,
+  matchFolderFilesByReference,
+} from "../util/FilenameMatcher";
 import { toErrorMessage } from "../util/GuardHelper";
 import { detectMediaKind, resolveMimeType } from "../util/MediaHelper";
 import {
   buildItemsFromRows,
-  escapeCsvCell,
+  buildRubricFromRows,
+  buildRubricWorkbookBytes,
+  buildSubmissionsWorkbookBytes,
   inferColumnMapping,
-  parseRubricCsv,
-  parseRubricJson,
+  inferRubricColumnMapping,
   parseTabularBytes,
-  serializeRubricJson,
+  serializeRubricCsv,
+  serializeSubmissionsCsv,
 } from "../util/TabularParser";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { ModalDialog } from "./components/ModalDialog";
 import { navigateToHash } from "./RouterHelper";
 
 interface HostSetupWizardProps {
@@ -70,28 +79,16 @@ function createInitialRubric(): Rubric {
   };
 }
 
-function serializeSubmissionsCsv(
-  rows: readonly EditableSubmissionRow[],
-): string {
-  const header = [
-    "ID",
-    "Name",
-    "Email",
-    "Tag",
-    "External URL",
-    "File Reference",
-  ].join(",");
-  const lines = rows.map(({ item, attachedFile }) =>
-    [
-      escapeCsvCell(item.id),
-      escapeCsvCell(item.name),
-      escapeCsvCell(item.email),
-      escapeCsvCell(item.tag),
-      escapeCsvCell(item.externalUrl),
-      escapeCsvCell(attachedFile?.name ?? item.fileReference),
-    ].join(","),
-  );
-  return [header, ...lines].join("\n");
+function createEmptyRubricMapping(): RubricColumnMapping {
+  return {
+    category: "",
+    name: "",
+    description: "",
+    notes: "",
+    maxScore: "",
+    minScore: "",
+    quickScores: "",
+  };
 }
 
 function deriveNameFromFilename(fileName: string): {
@@ -141,6 +138,20 @@ export function HostSetupWizard({
     JSON.stringify(createDefaultRoomRules().iceServers, null, 2),
   );
 
+  const [rubricMappingOpen, setRubricMappingOpen] = useState<boolean>(false);
+  const [pendingRubricFileName, setPendingRubricFileName] =
+    useState<string>("");
+  const [pendingRubricHeaders, setPendingRubricHeaders] = useState<string[]>(
+    [],
+  );
+  const [pendingRubricRows, setPendingRubricRows] = useState<
+    Record<string, string>[]
+  >([]);
+  const [pendingRubricMapping, setPendingRubricMapping] =
+    useState<RubricColumnMapping>(() => createEmptyRubricMapping());
+
+  const [submissionMappingOpen, setSubmissionMappingOpen] =
+    useState<boolean>(false);
   const [pendingHeaders, setPendingHeaders] = useState<string[]>([]);
   const [pendingRows, setPendingRows] = useState<Record<string, string>[]>([]);
   const [pendingMapping, setPendingMapping] = useState<ColumnMapping>({
@@ -151,24 +162,28 @@ export function HostSetupWizard({
     externalUrl: "",
     fileReference: "",
   });
+  const [pendingFolderFiles, setPendingFolderFiles] = useState<File[]>([]);
+  const [pendingFolderName, setPendingFolderName] = useState<string>("");
+  const [pendingFolderSelected, setPendingFolderSelected] =
+    useState<boolean>(false);
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportTarget, setExportTarget] = useState<
+    "rubric" | "submissions" | null
+  >(null);
   const [confirmClearTarget, setConfirmClearTarget] = useState<
     "rubric" | "submissions" | null
   >(null);
-  const [pendingRubricImport, setPendingRubricImport] = useState<{
-    rubric: Rubric;
-    fileName: string;
-  } | null>(null);
 
   const rubricInputRef = useRef<HTMLInputElement | null>(null);
   const datasetInputRef = useRef<HTMLInputElement | null>(null);
   const filesInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const rulesInputRef = useRef<HTMLInputElement | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
-  const mappingDialogRef = useRef<HTMLDialogElement | null>(null);
   const replaceFileTargetRef = useRef<number | null>(null);
   const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -176,6 +191,42 @@ export function HostSetupWizard({
     () => submissionRows.filter((row) => row.attachedFile !== null).length,
     [submissionRows],
   );
+
+  const folderMatchPreview = useMemo(() => {
+    if (
+      !submissionMappingOpen ||
+      pendingMapping.fileReference.length === 0 ||
+      !pendingFolderSelected
+    ) {
+      return null;
+    }
+    const previewItems = buildItemsFromRows(pendingRows, pendingMapping);
+    const referencedCount = previewItems.filter(
+      (item) => item.fileReference.trim().length > 0,
+    ).length;
+    const result = matchFolderFilesByReference(
+      previewItems,
+      pendingFolderFiles,
+    );
+    return {
+      matchedCount: result.matched.length,
+      referencedCount,
+    };
+  }, [
+    pendingFolderFiles,
+    pendingFolderSelected,
+    pendingMapping,
+    pendingRows,
+    submissionMappingOpen,
+  ]);
+
+  const handleFolderInputRef = (node: HTMLInputElement | null): void => {
+    folderInputRef.current = node;
+    if (node !== null) {
+      node.setAttribute("webkitdirectory", "");
+      node.setAttribute("directory", "");
+    }
+  };
 
   const handleCriterionUpdate = (
     index: number,
@@ -225,19 +276,39 @@ export function HostSetupWizard({
     }
     setErrorMessage(null);
     try {
-      const text = await file.text();
-      const imported = file.name.toLowerCase().endsWith(".json")
-        ? parseRubricJson(text)
-        : parseRubricCsv(text, file.name.replace(/\.csv$/i, ""));
-      if (rubric.criteria.length > 0) {
-        setPendingRubricImport({ rubric: imported, fileName: file.name });
-        return;
-      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const parsed = await parseTabularBytes(bytes, file.name);
+      setPendingRubricFileName(file.name);
+      setPendingRubricHeaders(parsed.headers);
+      setPendingRubricRows(parsed.rows);
+      setPendingRubricMapping(inferRubricColumnMapping(parsed.headers));
+      setRubricMappingOpen(true);
+    } catch (error: unknown) {
+      setErrorMessage(toErrorMessage(error));
+    }
+  };
+
+  const handleApplyRubricColumnMapping = (
+    event: SyntheticEvent<HTMLFormElement>,
+  ): void => {
+    event.preventDefault();
+    setErrorMessage(null);
+    try {
+      const rubricTitle =
+        pendingRubricFileName.replace(/\.(csv|xlsx)$/i, "").trim() ||
+        "Imported Rubric";
+      const imported = buildRubricFromRows(
+        pendingRubricRows,
+        pendingRubricMapping,
+        rubricTitle,
+      );
       setRubric(imported);
+      setRubricMappingOpen(false);
       setStatusMessage(
-        `Loaded ${String(imported.criteria.length)} criteria from ${file.name}.`,
+        `Loaded ${String(imported.criteria.length)} criteria from ${pendingRubricFileName}.`,
       );
     } catch (error: unknown) {
+      setRubricMappingOpen(false);
       setErrorMessage(toErrorMessage(error));
     }
   };
@@ -257,10 +328,27 @@ export function HostSetupWizard({
       setPendingHeaders(parsed.headers);
       setPendingRows(parsed.rows);
       setPendingMapping(inferColumnMapping(parsed.headers));
-      mappingDialogRef.current?.showModal();
+      setPendingFolderFiles([]);
+      setPendingFolderName("");
+      setPendingFolderSelected(false);
+      setSubmissionMappingOpen(true);
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
     }
+  };
+
+  const handleFolderSelected = (event: ChangeEvent<HTMLInputElement>): void => {
+    const fileList = event.target.files;
+    if (fileList === null || fileList.length === 0) {
+      return;
+    }
+    const rawFiles = Array.from(fileList);
+    event.target.value = "";
+    const directFiles = filterDirectFolderFiles(rawFiles);
+    const folderName = extractSelectedFolderName(rawFiles);
+    setPendingFolderFiles(directFiles);
+    setPendingFolderName(folderName);
+    setPendingFolderSelected(true);
   };
 
   const handleApplyColumnMapping = (
@@ -268,6 +356,48 @@ export function HostSetupWizard({
   ): void => {
     event.preventDefault();
     const parsedItems = buildItemsFromRows(pendingRows, pendingMapping);
+    const hasFileReferenceMapping = pendingMapping.fileReference.length > 0;
+
+    if (hasFileReferenceMapping && pendingFolderSelected) {
+      const matched = matchFolderFilesByReference(
+        parsedItems,
+        pendingFolderFiles,
+      );
+      const fileByItemId = new Map<string, File>();
+      for (const pair of matched.matched) {
+        fileByItemId.set(pair.itemId, pair.file);
+      }
+      setSubmissionRows(
+        parsedItems.map((item) => ({
+          item,
+          attachedFile: fileByItemId.get(item.id) ?? null,
+        })),
+      );
+      setSubmissionMappingOpen(false);
+      setPendingFolderFiles([]);
+      setPendingFolderName("");
+      setPendingFolderSelected(false);
+      setStatusMessage(
+        `Imported ${String(parsedItems.length)} submissions (${String(matched.matched.length)} files attached).`,
+      );
+      return;
+    }
+
+    if (hasFileReferenceMapping) {
+      setSubmissionRows(
+        parsedItems.map((item) => ({
+          item,
+          attachedFile: null,
+        })),
+      );
+      setSubmissionMappingOpen(false);
+      setPendingFolderFiles([]);
+      setPendingFolderName("");
+      setPendingFolderSelected(false);
+      setStatusMessage(`Imported ${String(parsedItems.length)} submissions.`);
+      return;
+    }
+
     const existingFiles = submissionRows
       .map((row) => row.attachedFile)
       .filter((file): file is File => file !== null);
@@ -282,8 +412,65 @@ export function HostSetupWizard({
         attachedFile: fileByItemId.get(item.id) ?? null,
       })),
     );
-    mappingDialogRef.current?.close();
+    setSubmissionMappingOpen(false);
+    setPendingFolderFiles([]);
+    setPendingFolderName("");
+    setPendingFolderSelected(false);
     setStatusMessage(`Imported ${String(parsedItems.length)} submissions.`);
+  };
+
+  const handleExportFormat = async (format: "xlsx" | "csv"): Promise<void> => {
+    if (exportTarget === null) {
+      return;
+    }
+    setErrorMessage(null);
+    setIsExporting(true);
+    try {
+      if (exportTarget === "rubric") {
+        if (format === "xlsx") {
+          const bytes = await buildRubricWorkbookBytes(rubric);
+          downloadBinaryFile(
+            bytes,
+            "rubric.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          );
+        } else {
+          downloadTextFile(
+            serializeRubricCsv(rubric),
+            "rubric.csv",
+            "text/csv;charset=utf-8",
+          );
+        }
+        setExportTarget(null);
+        return;
+      }
+
+      const exportItems: SubmissionItem[] = submissionRows.map(
+        ({ item, attachedFile }) => ({
+          ...item,
+          fileReference: attachedFile?.name ?? item.fileReference,
+        }),
+      );
+      if (format === "xlsx") {
+        const bytes = await buildSubmissionsWorkbookBytes(exportItems);
+        downloadBinaryFile(
+          bytes,
+          "submissions.xlsx",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        );
+      } else {
+        downloadTextFile(
+          serializeSubmissionsCsv(exportItems),
+          "submissions.csv",
+          "text/csv;charset=utf-8",
+        );
+      }
+      setExportTarget(null);
+    } catch (error: unknown) {
+      setErrorMessage(toErrorMessage(error));
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const handleBatchFilesSelected = (
@@ -602,37 +789,6 @@ export function HostSetupWizard({
       </div>
 
       <input
-        ref={rubricInputRef}
-        type="file"
-        accept=".csv,.json"
-        className="hidden"
-        onChange={(event) => {
-          void handleImportRubricFile(event);
-        }}
-      />
-      <input
-        ref={datasetInputRef}
-        type="file"
-        accept=".xlsx,.csv"
-        className="hidden"
-        onChange={(event) => {
-          void handleImportDatasetFile(event);
-        }}
-      />
-      <input
-        ref={filesInputRef}
-        type="file"
-        multiple
-        className="hidden"
-        onChange={handleBatchFilesSelected}
-      />
-      <input
-        ref={replaceFileInputRef}
-        type="file"
-        className="hidden"
-        onChange={handleReplaceRowFile}
-      />
-      <input
         ref={rulesInputRef}
         type="file"
         accept=".json"
@@ -698,6 +854,15 @@ export function HostSetupWizard({
       >
         {step === 1 && (
           <div className="bg-base-100 border border-base-300 rounded-xl p-5 space-y-5">
+            <input
+              ref={rubricInputRef}
+              type="file"
+              accept=".xlsx,.csv"
+              className="hidden"
+              onChange={(event) => {
+                void handleImportRubricFile(event);
+              }}
+            />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="form-control">
                 <label htmlFor="host-room-title" className="label py-1">
@@ -799,12 +964,9 @@ export function HostSetupWizard({
                 <button
                   type="button"
                   className="btn btn-xs btn-outline"
+                  disabled={rubric.criteria.length === 0}
                   onClick={() => {
-                    downloadTextFile(
-                      serializeRubricJson(rubric),
-                      "rubric.json",
-                      "application/json",
-                    );
+                    setExportTarget("rubric");
                   }}
                 >
                   Export
@@ -947,6 +1109,28 @@ export function HostSetupWizard({
 
         {step === 2 && (
           <div className="bg-base-100 border border-base-300 rounded-xl p-5 space-y-5">
+            <input
+              ref={datasetInputRef}
+              type="file"
+              accept=".xlsx,.csv"
+              className="hidden"
+              onChange={(event) => {
+                void handleImportDatasetFile(event);
+              }}
+            />
+            <input
+              ref={filesInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={handleBatchFilesSelected}
+            />
+            <input
+              ref={replaceFileInputRef}
+              type="file"
+              className="hidden"
+              onChange={handleReplaceRowFile}
+            />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-semibold">
@@ -983,11 +1167,7 @@ export function HostSetupWizard({
                   className="btn btn-xs btn-outline"
                   disabled={submissionRows.length === 0}
                   onClick={() => {
-                    downloadTextFile(
-                      serializeSubmissionsCsv(submissionRows),
-                      "submissions.csv",
-                      "text/csv;charset=utf-8",
-                    );
+                    setExportTarget("submissions");
                   }}
                 >
                   Export
@@ -1458,82 +1638,278 @@ export function HostSetupWizard({
         )}
       </form>
 
-      <dialog ref={mappingDialogRef} className="modal">
-        <div className="modal-box bg-base-100 border border-base-300 max-w-lg">
-          <form onSubmit={handleApplyColumnMapping} className="space-y-4">
-            <div>
-              <h3 className="text-base font-bold">Confirm Columns</h3>
-              <p className="text-xs text-base-content/75 mt-0.5">
-                Review detected spreadsheet columns for {pendingRows.length}{" "}
-                imported rows.
-              </p>
-              {submissionRows.length > 0 && (
-                <p className="text-xs text-secondary mt-1">
-                  Applying this import will replace the current{" "}
-                  {submissionRows.length} submissions.
-                </p>
-              )}
-            </div>
+      <ModalDialog
+        open={rubricMappingOpen}
+        title="Confirm Rubric Columns"
+        subtitle={`Review detected spreadsheet columns for ${String(pendingRubricRows.length)} imported rows.`}
+        maxWidthClass="max-w-lg"
+        onClose={() => {
+          setRubricMappingOpen(false);
+        }}
+      >
+        <form onSubmit={handleApplyRubricColumnMapping} className="space-y-4">
+          {rubric.criteria.length > 0 && (
+            <p className="text-xs text-secondary">
+              Applying this import will replace the current{" "}
+              {rubric.criteria.length} criteria.
+            </p>
+          )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {(
-                [
-                  ["id", "ID"],
-                  ["name", "Name"],
-                  ["email", "Email"],
-                  ["tag", "Tag"],
-                  ["externalUrl", "External URL"],
-                  ["fileReference", "File Reference"],
-                ] as const
-              ).map(([fieldKey, label]) => (
-                <div key={fieldKey} className="form-control">
-                  <label htmlFor={`map-${fieldKey}`} className="label py-1">
-                    <span className="label-text text-xs">{label}</span>
-                  </label>
-                  <select
-                    id={`map-${fieldKey}`}
-                    className="select select-bordered select-sm w-full"
-                    value={pendingMapping[fieldKey]}
-                    onChange={(event) => {
-                      setPendingMapping((prev) => ({
-                        ...prev,
-                        [fieldKey]: event.target.value,
-                      }));
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {(
+              [
+                ["category", "Category"],
+                ["name", "Name"],
+                ["description", "Description"],
+                ["notes", "Notes"],
+                ["maxScore", "Max Score"],
+                ["minScore", "Min Score"],
+                ["quickScores", "Quick Scores"],
+              ] as const
+            ).map(([fieldKey, label]) => (
+              <div key={fieldKey} className="form-control">
+                <label
+                  htmlFor={`map-rubric-${fieldKey}`}
+                  className="label py-1"
+                >
+                  <span className="label-text text-xs">{label}</span>
+                </label>
+                <select
+                  id={`map-rubric-${fieldKey}`}
+                  className="select select-bordered select-sm w-full"
+                  value={pendingRubricMapping[fieldKey]}
+                  onChange={(event) => {
+                    setPendingRubricMapping((prev) => ({
+                      ...prev,
+                      [fieldKey]: event.target.value,
+                    }));
+                  }}
+                >
+                  <option value="">Unmapped</option>
+                  {pendingRubricHeaders.map((header) => (
+                    <option key={header} value={header}>
+                      {header}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={() => {
+                setRubricMappingOpen(false);
+              }}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-sm btn-primary">
+              Apply
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      <ModalDialog
+        open={submissionMappingOpen}
+        title="Confirm Columns"
+        subtitle={`Review detected spreadsheet columns for ${String(pendingRows.length)} imported rows.`}
+        maxWidthClass="max-w-lg"
+        onClose={() => {
+          setSubmissionMappingOpen(false);
+        }}
+      >
+        <form onSubmit={handleApplyColumnMapping} className="space-y-4">
+          {submissionRows.length > 0 && (
+            <p className="text-xs text-secondary">
+              Applying this import will replace the current{" "}
+              {submissionRows.length} submissions.
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {(
+              [
+                ["id", "ID"],
+                ["name", "Name"],
+                ["email", "Email"],
+                ["tag", "Tag"],
+                ["externalUrl", "External URL"],
+                ["fileReference", "File Reference"],
+              ] as const
+            ).map(([fieldKey, label]) => (
+              <div key={fieldKey} className="form-control">
+                <label htmlFor={`map-${fieldKey}`} className="label py-1">
+                  <span className="label-text text-xs">{label}</span>
+                </label>
+                <select
+                  id={`map-${fieldKey}`}
+                  className="select select-bordered select-sm w-full"
+                  value={pendingMapping[fieldKey]}
+                  onChange={(event) => {
+                    const nextValue = event.target.value;
+                    setPendingMapping((prev) => ({
+                      ...prev,
+                      [fieldKey]: nextValue,
+                    }));
+                    if (
+                      fieldKey === "fileReference" &&
+                      nextValue.length === 0
+                    ) {
+                      setPendingFolderFiles([]);
+                      setPendingFolderName("");
+                      setPendingFolderSelected(false);
+                    }
+                  }}
+                >
+                  <option value="">Unmapped</option>
+                  {pendingHeaders.map((header) => (
+                    <option key={header} value={header}>
+                      {header}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </div>
+
+          {submissionMappingOpen && pendingMapping.fileReference.length > 0 && (
+            <div className="rounded-lg border border-base-300 bg-base-200/60 p-3 space-y-2">
+              <input
+                ref={handleFolderInputRef}
+                id="submission-folder-input"
+                type="file"
+                multiple
+                className="hidden"
+                onChange={handleFolderSelected}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium">
+                  Source Folder (Optional)
+                </span>
+                <div className="flex items-center gap-2">
+                  {pendingFolderSelected && (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-ghost"
+                      onClick={() => {
+                        setPendingFolderFiles([]);
+                        setPendingFolderName("");
+                        setPendingFolderSelected(false);
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    onClick={() => {
+                      folderInputRef.current?.click();
                     }}
                   >
-                    <option value="">Unmapped</option>
-                    {pendingHeaders.map((header) => (
-                      <option key={header} value={header}>
-                        {header}
-                      </option>
-                    ))}
-                  </select>
+                    {pendingFolderSelected ? "Change Folder" : "Choose Folder"}
+                  </button>
                 </div>
-              ))}
+              </div>
+              {!pendingFolderSelected ? (
+                <p className="text-xs opacity-70">
+                  Leave empty to keep file reference names without attaching
+                  files.
+                </p>
+              ) : (
+                <div className="text-xs space-y-0.5">
+                  <p className="font-mono">
+                    {pendingFolderName.length > 0
+                      ? `${pendingFolderName} (${String(pendingFolderFiles.length)} direct files)`
+                      : `${String(pendingFolderFiles.length)} direct files selected`}
+                  </p>
+                  {folderMatchPreview !== null && (
+                    <p className="text-primary">
+                      Matched {folderMatchPreview.matchedCount} of{" "}
+                      {folderMatchPreview.referencedCount} file references.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
+          )}
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                onClick={() => {
-                  mappingDialogRef.current?.close();
-                }}
-              >
-                Cancel
-              </button>
-              <button type="submit" className="btn btn-sm btn-primary">
-                Apply
-              </button>
-            </div>
-          </form>
-        </div>
-        <form method="dialog" className="modal-backdrop">
-          <button type="submit" aria-label="Close">
-            close
-          </button>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={() => {
+                setSubmissionMappingOpen(false);
+              }}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-sm btn-primary">
+              Apply
+            </button>
+          </div>
         </form>
-      </dialog>
+      </ModalDialog>
+
+      <ModalDialog
+        open={exportTarget !== null}
+        title={
+          exportTarget === "rubric" ? "Export Rubric" : "Export Submissions"
+        }
+        subtitle="Choose a spreadsheet format for export."
+        onClose={() => {
+          setExportTarget(null);
+        }}
+      >
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            className="btn btn-outline w-full justify-start h-auto py-3 text-left"
+            disabled={isExporting}
+            onClick={() => {
+              void handleExportFormat("xlsx");
+            }}
+          >
+            <div>
+              <div className="text-sm font-semibold">Excel (.xlsx)</div>
+              <div className="text-xs font-normal opacity-75">
+                Standard Excel workbook format.
+              </div>
+            </div>
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline w-full justify-start h-auto py-3 text-left"
+            disabled={isExporting}
+            onClick={() => {
+              void handleExportFormat("csv");
+            }}
+          >
+            <div>
+              <div className="text-sm font-semibold">CSV (.csv)</div>
+              <div className="text-xs font-normal opacity-75">
+                Comma-separated plain text table.
+              </div>
+            </div>
+          </button>
+          <div className="flex justify-end pt-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={isExporting}
+              onClick={() => {
+                setExportTarget(null);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
 
       <ConfirmDialog
         open={confirmClearTarget !== null}
@@ -1561,32 +1937,26 @@ export function HostSetupWizard({
           setConfirmClearTarget(null);
         }}
       />
-
-      <ConfirmDialog
-        open={pendingRubricImport !== null}
-        title="Replace Rubric"
-        message={
-          pendingRubricImport !== null
-            ? `Replace the current ${String(rubric.criteria.length)} criteria with ${String(pendingRubricImport.rubric.criteria.length)} criteria from ${pendingRubricImport.fileName}?`
-            : ""
-        }
-        confirmLabel="Replace"
-        destructive
-        onConfirm={() => {
-          if (pendingRubricImport !== null) {
-            setRubric(pendingRubricImport.rubric);
-            setStatusMessage(
-              `Loaded ${String(pendingRubricImport.rubric.criteria.length)} criteria from ${pendingRubricImport.fileName}.`,
-            );
-          }
-          setPendingRubricImport(null);
-        }}
-        onCancel={() => {
-          setPendingRubricImport(null);
-        }}
-      />
     </div>
   );
+}
+
+function downloadBinaryFile(
+  bytes: Uint8Array,
+  fileName: string,
+  mimeType: string,
+): void {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
 }
 
 function downloadTextFile(
