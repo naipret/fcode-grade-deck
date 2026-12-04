@@ -1,0 +1,201 @@
+import { expect, type Page } from "@playwright/test";
+
+/**
+ * Collected runtime errors observed on a Playwright page during an E2E test.
+ */
+export interface PageErrorCollector {
+  pageErrors: string[];
+  consoleErrors: string[];
+  httpErrors: string[];
+  assertNoErrors: () => void;
+}
+
+/**
+ * Options for creating a grading room through the 3-step Host Setup Wizard.
+ */
+export interface CreateRoomWizardOptions {
+  title: string;
+  roomPassword: string;
+  hostPassword: string;
+  criterionName: string;
+  criterionMaxScore?: number;
+  rosterCsvPath?: string;
+  filePaths?: string[];
+  manualItems?: { id: string; name: string }[];
+  judgesPerItem?: number;
+  totalDiffThreshold?: number;
+  passCutoff?: number;
+}
+
+/**
+ * Attaches listeners for uncaught page errors, console errors, and failing local HTTP responses.
+ *
+ * @param page Playwright page instance
+ * @param allowedHttpStatuses optional HTTP error codes expected by negative tests
+ * @returns collector with an assertion helper
+ */
+export function attachErrorCollectors(
+  page: Page,
+  allowedHttpStatuses: readonly number[] = [],
+): PageErrorCollector {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  const httpErrors: string[] = [];
+
+  page.on("pageerror", (error) => {
+    pageErrors.push(error.message);
+  });
+
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      consoleErrors.push(message.text());
+    }
+  });
+
+  page.on("response", (response) => {
+    const url = response.url();
+    if (!url.startsWith("http://127.0.0.1:4199")) {
+      return;
+    }
+    const status = response.status();
+    if (status >= 400 && !allowedHttpStatuses.includes(status)) {
+      httpErrors.push(`${String(status)} ${url}`);
+    }
+  });
+
+  return {
+    pageErrors,
+    consoleErrors,
+    httpErrors,
+    assertNoErrors: (): void => {
+      expect(pageErrors, "Expected zero page errors").toEqual([]);
+      expect(consoleErrors, "Expected zero console errors").toEqual([]);
+      expect(httpErrors, "Expected zero local HTTP errors").toEqual([]);
+    },
+  };
+}
+
+/**
+ * Fills and saves the first-visit Judge Name modal when required.
+ *
+ * @param page Playwright page instance
+ * @param displayName judge display name
+ */
+export async function completeJudgeNameModal(
+  page: Page,
+  displayName: string,
+): Promise<void> {
+  const input = page.locator("#dialog-judge-name");
+  await expect(input).toBeVisible();
+  await input.fill(displayName);
+  await page
+    .locator("dialog")
+    .filter({ has: input })
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(input).toBeHidden();
+}
+
+/**
+ * Creates and launches a room through the 3-step Host Setup Wizard and returns the generated room ID.
+ *
+ * @param page Playwright page instance
+ * @param options room configuration, criteria, and submissions
+ * @returns created room identifier
+ */
+export async function createRoomViaWizard(
+  page: Page,
+  options: CreateRoomWizardOptions,
+): Promise<{ roomId: string }> {
+  await page.goto("/#/host");
+  await expect(page.getByRole("heading", { name: "Host" })).toBeVisible();
+
+  await page.locator("#host-room-title").fill(options.title);
+  await page.locator("#host-room-password").fill(options.roomPassword);
+  await page.locator("#host-host-password").fill(options.hostPassword);
+
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByLabel("Criterion 1").fill(options.criterionName);
+  if (options.criterionMaxScore !== undefined) {
+    await page
+      .getByLabel("Maximum score for criterion 1")
+      .fill(String(options.criterionMaxScore));
+  }
+
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(
+    page.getByRole("button", { name: "Files", exact: true }),
+  ).toBeVisible();
+
+  if (options.rosterCsvPath !== undefined) {
+    const datasetInput = page.locator('input[accept=".xlsx,.csv"]');
+    await datasetInput.setInputFiles(options.rosterCsvPath);
+    const mappingHeading = page.getByRole("heading", {
+      name: "Confirm Columns",
+    });
+    await expect(mappingHeading).toBeVisible();
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(mappingHeading).toBeHidden();
+  }
+
+  if (options.filePaths !== undefined && options.filePaths.length > 0) {
+    const fileInput = page.locator('input[type="file"][multiple]');
+    await fileInput.setInputFiles(options.filePaths);
+  }
+
+  if (options.manualItems !== undefined) {
+    for (const entry of options.manualItems) {
+      const existingCount = await page
+        .locator('input[placeholder="ID"]')
+        .count();
+      await page.getByRole("button", { name: "Add", exact: true }).click();
+      const rowIndex = existingCount + 1;
+      await page.getByLabel(`ID for row ${String(rowIndex)}`).fill(entry.id);
+      await page
+        .getByLabel(`Name for row ${String(rowIndex)}`)
+        .fill(entry.name);
+    }
+  }
+
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByRole("button", { name: "Launch" })).toBeVisible();
+
+  if (options.judgesPerItem !== undefined) {
+    await page.locator("#rule-judges").fill(String(options.judgesPerItem));
+  }
+  if (options.totalDiffThreshold !== undefined) {
+    await page
+      .locator("#rule-total-diff")
+      .fill(String(options.totalDiffThreshold));
+  }
+  if (options.passCutoff !== undefined) {
+    await page.locator("#rule-pass-cutoff").fill(String(options.passCutoff));
+  }
+
+  await page.getByRole("button", { name: "Launch" }).click();
+  await expect(page).toHaveURL(/#\/room\/ROOM-/);
+
+  const hash = await page.evaluate(() => window.location.hash);
+  const match = /#\/room\/([^?]+)/.exec(hash);
+  const roomId = match?.[1] !== undefined ? decodeURIComponent(match[1]) : "";
+  expect(roomId).toMatch(/^ROOM-/);
+  await expect(
+    page.getByRole("heading", { name: options.title }),
+  ).toBeVisible();
+  return { roomId };
+}
+
+/**
+ * Opens the grading view for a specific submission row from the room dashboard.
+ *
+ * @param page Playwright page instance
+ * @param itemText unique text inside the target submission row
+ */
+export async function openItemGrading(
+  page: Page,
+  itemText: string,
+): Promise<void> {
+  const row = page.locator("tbody tr", { hasText: itemText });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Grade" }).click();
+}
