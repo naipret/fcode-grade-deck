@@ -128,6 +128,8 @@ export interface IRoomTransport {
 
   releaseLockBeacon(itemId: string, judgeName: string, judgeId?: string): void;
 
+  releaseAllLocks(): Promise<RoomSnapshot>;
+
   submitGrade(request: SubmitGradeRequest): Promise<RoomSnapshot>;
 
   deleteGrade(itemId: string, gradeId: string): Promise<RoomSnapshot>;

@@ -118,6 +118,10 @@ export class RoomController {
     this.transport.releaseLockBeacon(itemId, judgeName, judgeId);
   }
 
+  public releaseAllLocks(): Promise<RoomSnapshot> {
+    return this.transport.releaseAllLocks();
+  }
+
   public async submitGradeWithDraftCleanup(
     roomId: string,
     request: SubmitGradeRequest,

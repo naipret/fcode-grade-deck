@@ -8,10 +8,12 @@ import {
   clampCriterionScore,
   computeGradeTotal,
   buildDisambiguatedJudgeLabels,
+  filterSnapshotForViewer,
   filterVisibleGrades,
   isPassScore,
   resolveJudgeKey,
 } from "../src/controller/ScoringEngine";
+import { hashRoomPassword } from "../src/util/CryptoHelper";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
 import type {
   GradeRecord,
@@ -247,5 +249,52 @@ describe("DiffEngine", () => {
     expect(global).toHaveLength(2);
     expect(global[0]?.item.id).toBe("ITEM-B");
     expect(global[1]?.item.id).toBe("ITEM-A");
+  });
+
+  it("filters Blind Mode snapshots at the transport boundary while preserving item grade counts", async () => {
+    const blindRules = {
+      ...createDefaultRoomRules(),
+      judgesPerItem: 2,
+      visibility: "blind" as const,
+    };
+    const itemA = makeSyntheticItem("ITEM-A", "Project Alpha");
+    const itemB = makeSyntheticItem("ITEM-B", "Project Beta");
+    const snapshot = {
+      config: {
+        roomId: "room-blind",
+        title: "Blind Test",
+        hostName: "Host",
+        createdAt: 1000,
+        rules: blindRules,
+        rubric: SYNTHETIC_RUBRIC,
+      },
+      items: [itemA, itemB],
+      grades: [
+        makeGrade("ITEM-A", "Judge1", 50, 30, 0),
+        makeGrade("ITEM-B", "Judge1", 40, 20, 0),
+        makeGrade("ITEM-B", "Judge2", 45, 25, 0),
+      ],
+      locks: [],
+      connectedPeers: 2,
+      hostOnline: true,
+    };
+
+    const judge2View = filterSnapshotForViewer(snapshot, "Judge2", false);
+    expect(judge2View.gradeCountsByItem).toEqual({
+      "ITEM-A": 1,
+      "ITEM-B": 2,
+    });
+    expect(judge2View.grades.map((grade) => grade.itemId)).toEqual([
+      "ITEM-B",
+      "ITEM-B",
+    ]);
+
+    const hostView = filterSnapshotForViewer(snapshot, "Host", true);
+    expect(hostView.grades).toHaveLength(3);
+
+    const hashA = await hashRoomPassword("room-1", "secret-pass");
+    const hashB = await hashRoomPassword("room-2", "secret-pass");
+    expect(hashA).toHaveLength(64);
+    expect(hashA).not.toBe(hashB);
   });
 });

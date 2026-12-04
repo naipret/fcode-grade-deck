@@ -1,5 +1,7 @@
 const HEX_RADIX = 16;
 const ROOM_ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+const PBKDF2_ITERATIONS = 100_000;
+const PBKDF2_KEY_BITS = 256;
 
 /**
  * Converts raw bytes to a lowercase hexadecimal string.
@@ -29,17 +31,35 @@ export async function sha256Hex(input: string | Uint8Array): Promise<string> {
 }
 
 /**
- * Computes the room password hash stored by the host and verified on join.
+ * Computes the room password hash stored by the host and verified on join using PBKDF2-SHA256.
  *
  * @param roomId unique room identifier
  * @param password plaintext room password
- * @returns lowercase hexadecimal SHA-256 digest bound to roomId
+ * @returns lowercase hexadecimal PBKDF2-SHA256 digest bound to roomId
  */
 export async function hashRoomPassword(
   roomId: string,
   password: string,
 ): Promise<string> {
-  return sha256Hex(`fcode-rubric-grader:${roomId}:${password}`);
+  const encoder = new TextEncoder();
+  const keyMaterial = await globalThis.crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const derivedBits = await globalThis.crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: encoder.encode(`grade-deck:${roomId}`),
+      iterations: PBKDF2_ITERATIONS,
+      hash: "SHA-256",
+    },
+    keyMaterial,
+    PBKDF2_KEY_BITS,
+  );
+  return bytesToHex(new Uint8Array(derivedBits));
 }
 
 /**

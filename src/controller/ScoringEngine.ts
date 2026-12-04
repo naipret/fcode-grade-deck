@@ -3,6 +3,7 @@ import type {
   Criterion,
   GradeRecord,
   RoomRules,
+  RoomSnapshot,
   Rubric,
 } from "../model/DomainTypes";
 
@@ -110,6 +111,60 @@ export function filterVisibleGrades(
         judgeName: grade.judgeName,
       }) === normalizedViewer,
   );
+}
+
+/**
+ * Filters a full room snapshot for a specific viewer so Blind Mode grades stay hidden at the transport boundary.
+ *
+ * @param snapshot authoritative room snapshot
+ * @param viewerJudgeName viewer display name
+ * @param isHost whether the viewer has host privileges
+ * @param viewerJudgeId optional stable viewer identifier
+ * @returns viewer-scoped snapshot with accurate per-item grade counts
+ */
+export function filterSnapshotForViewer(
+  snapshot: RoomSnapshot,
+  viewerJudgeName: string,
+  isHost: boolean,
+  viewerJudgeId?: string,
+): RoomSnapshot {
+  const counts: Record<string, number> = {};
+  const grouped = new Map<string, GradeRecord[]>();
+  for (const grade of snapshot.grades) {
+    counts[grade.itemId] = (counts[grade.itemId] ?? 0) + 1;
+    const list = grouped.get(grade.itemId);
+    if (list !== undefined) {
+      list.push(grade);
+    } else {
+      grouped.set(grade.itemId, [grade]);
+    }
+  }
+
+  if (isHost || snapshot.config.rules.visibility === "public") {
+    return {
+      ...snapshot,
+      gradeCountsByItem: counts,
+    };
+  }
+
+  const visibleGrades: GradeRecord[] = [];
+  for (const itemGrades of grouped.values()) {
+    visibleGrades.push(
+      ...filterVisibleGrades(
+        itemGrades,
+        snapshot.config.rules,
+        viewerJudgeName,
+        false,
+        viewerJudgeId,
+      ),
+    );
+  }
+
+  return {
+    ...snapshot,
+    grades: visibleGrades,
+    gradeCountsByItem: counts,
+  };
 }
 
 /**

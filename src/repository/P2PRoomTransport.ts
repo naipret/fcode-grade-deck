@@ -523,6 +523,10 @@ export class P2PRoomTransport implements IRoomTransport {
     return this.getSnapshot();
   }
 
+  public async releaseAllLocks(): Promise<RoomSnapshot> {
+    return this.getSnapshot();
+  }
+
   public releaseLockBeacon(
     itemId: string,
     judgeName: string,

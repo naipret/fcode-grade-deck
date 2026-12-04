@@ -9,6 +9,11 @@ export type AggregationMode = "average" | "trimmed_mean" | "sum";
 export type VisibilityMode = "public" | "blind";
 
 /**
+ * Defines how judges select submissions on the dashboard.
+ */
+export type AssignmentMode = "random" | "manual";
+
+/**
  * Defines supported media classification categories for submission items.
  */
 export type MediaKind = "pdf" | "image" | "video" | "link" | "binary" | "none";
@@ -65,6 +70,8 @@ export interface RoomRules {
   allowNegativeScores: boolean;
   lockTimeoutSeconds: number;
   heartbeatIntervalSeconds: number;
+  gradingLocked?: boolean;
+  assignmentMode?: AssignmentMode;
   p2pRelays: string[];
   iceServers: IceServerConfig[];
 }
@@ -135,6 +142,16 @@ export interface RoomConfig {
 }
 
 /**
+ * Represents one connected judge presence record inside an active room.
+ */
+export interface OnlineJudgePresence {
+  judgeId: string;
+  judgeName: string;
+  isHost: boolean;
+  connectedAt: number;
+}
+
+/**
  * Represents the complete synchronized room state exposed to views.
  */
 export interface RoomSnapshot {
@@ -144,6 +161,8 @@ export interface RoomSnapshot {
   locks: ItemLock[];
   connectedPeers: number;
   hostOnline: boolean;
+  onlineJudges?: OnlineJudgePresence[];
+  gradeCountsByItem?: Record<string, number>;
 }
 
 /**

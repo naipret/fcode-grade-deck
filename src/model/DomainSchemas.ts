@@ -1,4 +1,23 @@
 import { z } from "zod";
+import {
+  MAX_COMMENT_LENGTH,
+  MAX_CRITERION_NAME_LENGTH,
+  MAX_CRITERION_TEXT_LENGTH,
+  MAX_EXTERNAL_URL_LENGTH,
+  MAX_HEARTBEAT_INTERVAL_SECONDS,
+  MAX_ITEM_EMAIL_LENGTH,
+  MAX_ITEM_ID_LENGTH,
+  MAX_ITEM_NAME_LENGTH,
+  MAX_ITEM_TAG_LENGTH,
+  MAX_JUDGE_NAME_LENGTH,
+  MAX_JUDGES_PER_ITEM,
+  MAX_LOCK_TIMEOUT_SECONDS,
+  MAX_ROOM_ID_LENGTH,
+  MAX_ROOM_TITLE_LENGTH,
+  MIN_HEARTBEAT_INTERVAL_SECONDS,
+  MIN_JUDGES_PER_ITEM,
+  MIN_LOCK_TIMEOUT_SECONDS,
+} from "../config/AppLimits";
 
 /**
  * Validates WebRTC ICE server configuration entries.
@@ -13,11 +32,11 @@ export const IceServerConfigSchema = z.object({
  * Validates a single rubric grading criterion.
  */
 export const CriterionSchema = z.object({
-  id: z.string().min(1),
-  category: z.string(),
-  name: z.string().min(1),
-  description: z.string(),
-  notes: z.string(),
+  id: z.string().min(1).max(MAX_ROOM_ID_LENGTH),
+  category: z.string().max(MAX_ITEM_TAG_LENGTH),
+  name: z.string().min(1).max(MAX_CRITERION_NAME_LENGTH),
+  description: z.string().max(MAX_CRITERION_TEXT_LENGTH),
+  notes: z.string().max(MAX_CRITERION_TEXT_LENGTH),
   maxScore: z.number(),
   minScore: z.number().nullable(),
   quickScores: z.array(z.number()),
@@ -27,9 +46,9 @@ export const CriterionSchema = z.object({
  * Validates a complete rubric definition.
  */
 export const RubricSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  description: z.string(),
+  id: z.string().min(1).max(MAX_ROOM_ID_LENGTH),
+  name: z.string().min(1).max(MAX_ROOM_TITLE_LENGTH),
+  description: z.string().max(MAX_CRITERION_TEXT_LENGTH),
   criteria: z.array(CriterionSchema),
 });
 
@@ -37,7 +56,11 @@ export const RubricSchema = z.object({
  * Validates configurable operational room rules.
  */
 export const RoomRulesSchema = z.object({
-  judgesPerItem: z.number().int().min(1).max(20),
+  judgesPerItem: z
+    .number()
+    .int()
+    .min(MIN_JUDGES_PER_ITEM)
+    .max(MAX_JUDGES_PER_ITEM),
   aggregation: z.enum(["average", "trimmed_mean", "sum"]),
   visibility: z.enum(["public", "blind"]),
   allowRegrading: z.boolean(),
@@ -45,8 +68,18 @@ export const RoomRulesSchema = z.object({
   criterionDiffThreshold: z.number().min(0),
   passCutoff: z.number(),
   allowNegativeScores: z.boolean(),
-  lockTimeoutSeconds: z.number().int().min(15).max(3600),
-  heartbeatIntervalSeconds: z.number().int().min(5).max(600),
+  lockTimeoutSeconds: z
+    .number()
+    .int()
+    .min(MIN_LOCK_TIMEOUT_SECONDS)
+    .max(MAX_LOCK_TIMEOUT_SECONDS),
+  heartbeatIntervalSeconds: z
+    .number()
+    .int()
+    .min(MIN_HEARTBEAT_INTERVAL_SECONDS)
+    .max(MAX_HEARTBEAT_INTERVAL_SECONDS),
+  gradingLocked: z.boolean().default(false),
+  assignmentMode: z.enum(["random", "manual"]).default("random"),
   p2pRelays: z.array(z.string().min(1)),
   iceServers: z.array(IceServerConfigSchema),
 });
@@ -66,11 +99,11 @@ export const ItemMediaMetaSchema = z.object({
  * Validates a submission item entry.
  */
 export const SubmissionItemSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  email: z.string(),
-  tag: z.string(),
-  externalUrl: z.string(),
+  id: z.string().min(1).max(MAX_ITEM_ID_LENGTH),
+  name: z.string().min(1).max(MAX_ITEM_NAME_LENGTH),
+  email: z.string().max(MAX_ITEM_EMAIL_LENGTH),
+  tag: z.string().max(MAX_ITEM_TAG_LENGTH),
+  externalUrl: z.string().max(MAX_EXTERNAL_URL_LENGTH),
   fileReference: z.string(),
   metadata: z.record(z.string(), z.string()),
   media: ItemMediaMetaSchema.nullable(),
@@ -81,12 +114,12 @@ export const SubmissionItemSchema = z.object({
  */
 export const GradeRecordSchema = z.object({
   id: z.string().min(1),
-  itemId: z.string().min(1),
-  judgeName: z.string().min(1),
+  itemId: z.string().min(1).max(MAX_ITEM_ID_LENGTH),
+  judgeName: z.string().min(1).max(MAX_JUDGE_NAME_LENGTH),
   judgeId: z.string().min(1).optional(),
   scores: z.record(z.string(), z.number()),
   totalScore: z.number(),
-  comment: z.string(),
+  comment: z.string().max(MAX_COMMENT_LENGTH),
   submittedAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
 });
@@ -95,8 +128,8 @@ export const GradeRecordSchema = z.object({
  * Validates an active soft-lock record.
  */
 export const ItemLockSchema = z.object({
-  itemId: z.string().min(1),
-  judgeName: z.string().min(1),
+  itemId: z.string().min(1).max(MAX_ITEM_ID_LENGTH),
+  judgeName: z.string().min(1).max(MAX_JUDGE_NAME_LENGTH),
   judgeId: z.string().min(1).optional(),
   acquiredAt: z.number().int().nonnegative(),
   expiresAt: z.number().int().nonnegative(),
@@ -104,12 +137,22 @@ export const ItemLockSchema = z.object({
 });
 
 /**
+ * Validates a connected judge presence record.
+ */
+export const OnlineJudgePresenceSchema = z.object({
+  judgeId: z.string().min(1),
+  judgeName: z.string().min(1).max(MAX_JUDGE_NAME_LENGTH),
+  isHost: z.boolean(),
+  connectedAt: z.number().int().nonnegative(),
+});
+
+/**
  * Validates room configuration payloads.
  */
 export const RoomConfigSchema = z.object({
-  roomId: z.string().min(1),
-  title: z.string().min(1),
-  hostName: z.string().min(1),
+  roomId: z.string().min(1).max(MAX_ROOM_ID_LENGTH),
+  title: z.string().min(1).max(MAX_ROOM_TITLE_LENGTH),
+  hostName: z.string().min(1).max(MAX_JUDGE_NAME_LENGTH),
   createdAt: z.number().int().nonnegative(),
   rules: RoomRulesSchema,
   rubric: RubricSchema,
@@ -125,6 +168,10 @@ export const RoomSnapshotSchema = z.object({
   locks: z.array(ItemLockSchema),
   connectedPeers: z.number().int().nonnegative(),
   hostOnline: z.boolean(),
+  onlineJudges: z.array(OnlineJudgePresenceSchema).default([]),
+  gradeCountsByItem: z
+    .record(z.string(), z.number().int().nonnegative())
+    .optional(),
 });
 
 /**

@@ -369,6 +369,10 @@ export class HttpRoomTransport implements IRoomTransport {
     });
   }
 
+  public async releaseAllLocks(): Promise<RoomSnapshot> {
+    return this.getSnapshot();
+  }
+
   public async submitGrade(request: SubmitGradeRequest): Promise<RoomSnapshot> {
     const { roomId, passwordHash } = this.requireSession();
     const response = await this.fetchJson<{
