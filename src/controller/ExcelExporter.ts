@@ -4,12 +4,18 @@ import type {
   SubmissionItem,
 } from "../model/DomainTypes";
 import { createExcelWorkbook } from "../util/ExcelJsHelper";
+import { escapeCsvCell } from "../util/TabularParser";
 import { computeItemDiff } from "./DiffEngine";
 import {
   aggregateScores,
   buildDisambiguatedJudgeLabels,
   isPassScore,
 } from "./ScoringEngine";
+
+interface TabularExportTable {
+  headers: string[];
+  rows: (string | number)[][];
+}
 
 /**
  * Generates a two-sheet Excel (.xlsx) workbook with Summary and CriteriaDetail sheets.
@@ -24,21 +30,71 @@ export async function buildResultsWorkbookBytes(
   workbook.creator = snapshot.config.hostName;
   workbook.created = new Date();
 
+  const { summary, criteriaDetail } = buildResultsTables(snapshot);
+
+  const summarySheet = workbook.addWorksheet("Summary");
+  summarySheet.addRow(summary.headers);
+  for (const row of summary.rows) {
+    summarySheet.addRow(row);
+  }
+
+  const detailSheet = workbook.addWorksheet("CriteriaDetail");
+  detailSheet.addRow(criteriaDetail.headers);
+  for (const row of criteriaDetail.rows) {
+    detailSheet.addRow(row);
+  }
+
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return new Uint8Array(arrayBuffer);
+}
+
+/**
+ * Generates a ZIP archive containing summary.csv and criteria-detail.csv for the room results.
+ *
+ * @param snapshot complete room snapshot including config, items, and grades
+ * @returns binary .zip file payload as Uint8Array
+ */
+export async function buildResultsCsvZipBytes(
+  snapshot: RoomSnapshot,
+): Promise<Uint8Array> {
+  const { summary, criteriaDetail } = buildResultsTables(snapshot);
+  const jszipModule = await import("jszip");
+  const JSZip = jszipModule.default;
+  const archive = new JSZip();
+
+  archive.file("summary.csv", serializeExportTableToCsv(summary));
+  archive.file(
+    "criteria-detail.csv",
+    serializeExportTableToCsv(criteriaDetail),
+  );
+
+  return archive.generateAsync({ type: "uint8array" });
+}
+
+function buildResultsTables(snapshot: RoomSnapshot): {
+  summary: TabularExportTable;
+  criteriaDetail: TabularExportTable;
+} {
   const maxReviews = computeMaxReviewColumns(snapshot);
   const gradesByItem = groupGradesByItem(snapshot.grades);
   const judgeLabels = buildDisambiguatedJudgeLabels(snapshot.grades);
 
-  populateSummarySheet(
-    workbook,
-    snapshot,
-    gradesByItem,
-    judgeLabels,
-    maxReviews,
-  );
-  populateCriteriaDetailSheet(workbook, snapshot, gradesByItem, judgeLabels);
+  return {
+    summary: buildSummaryTable(snapshot, gradesByItem, judgeLabels, maxReviews),
+    criteriaDetail: buildCriteriaDetailTable(
+      snapshot,
+      gradesByItem,
+      judgeLabels,
+    ),
+  };
+}
 
-  const arrayBuffer = await workbook.xlsx.writeBuffer();
-  return new Uint8Array(arrayBuffer);
+function serializeExportTableToCsv(table: TabularExportTable): string {
+  const headerLine = table.headers.map((cell) => escapeCsvCell(cell)).join(",");
+  const rowLines = table.rows.map((row) =>
+    row.map((cell) => escapeCsvCell(String(cell))).join(","),
+  );
+  return [headerLine, ...rowLines].join("\n");
 }
 
 function computeMaxReviewColumns(snapshot: RoomSnapshot): number {
@@ -70,14 +126,12 @@ function groupGradesByItem(
   return grouped;
 }
 
-function populateSummarySheet(
-  workbook: Awaited<ReturnType<typeof createExcelWorkbook>>,
+function buildSummaryTable(
   snapshot: RoomSnapshot,
   gradesByItem: Map<string, GradeRecord[]>,
   judgeLabels: Map<string, string>,
   maxReviews: number,
-): void {
-  const sheet = workbook.addWorksheet("Summary");
+): TabularExportTable {
   const headers: string[] = ["ID", "Name", "Email", "Tag", "ReviewCount"];
 
   for (let index = 1; index <= maxReviews; index += 1) {
@@ -88,19 +142,18 @@ function populateSummarySheet(
     );
   }
   headers.push("FinalScore", "MaxDiff", "DiffWarning", "Result");
-  sheet.addRow(headers);
 
-  for (const item of snapshot.items) {
-    sheet.addRow(
-      buildSummaryRow(
-        item,
-        gradesByItem.get(item.id) ?? [],
-        snapshot,
-        judgeLabels,
-        maxReviews,
-      ),
-    );
-  }
+  const rows = snapshot.items.map((item) =>
+    buildSummaryRow(
+      item,
+      gradesByItem.get(item.id) ?? [],
+      snapshot,
+      judgeLabels,
+      maxReviews,
+    ),
+  );
+
+  return { headers, rows };
 }
 
 function buildSummaryRow(
@@ -162,13 +215,11 @@ function formatResultLabel(passStatus: boolean | null): string {
   return passStatus ? "Pass" : "Fail";
 }
 
-function populateCriteriaDetailSheet(
-  workbook: Awaited<ReturnType<typeof createExcelWorkbook>>,
+function buildCriteriaDetailTable(
   snapshot: RoomSnapshot,
   gradesByItem: Map<string, GradeRecord[]>,
   judgeLabels: Map<string, string>,
-): void {
-  const sheet = workbook.addWorksheet("CriteriaDetail");
+): TabularExportTable {
   const criteria = snapshot.config.rubric.criteria;
   const headers: string[] = [
     "ItemID",
@@ -182,15 +233,15 @@ function populateCriteriaDetailSheet(
     ),
     "Comment",
   ];
-  sheet.addRow(headers);
 
+  const rows: (string | number)[][] = [];
   for (const item of snapshot.items) {
     const itemGrades = gradesByItem.get(item.id) ?? [];
     for (const grade of itemGrades) {
       const criterionValues = criteria.map(
         (criterion) => grade.scores[criterion.id] ?? 0,
       );
-      sheet.addRow([
+      rows.push([
         item.id,
         item.name,
         item.tag,
@@ -202,4 +253,6 @@ function populateCriteriaDetailSheet(
       ]);
     }
   }
+
+  return { headers, rows };
 }

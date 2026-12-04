@@ -76,6 +76,7 @@ export function ManageView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [unlockAllOpen, setUnlockAllOpen] = useState(false);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
 
   const [assignmentMode, setAssignmentMode] = useState<AssignmentMode>(
     snapshot.config.rules.assignmentMode ?? "random",
@@ -278,10 +279,37 @@ export function ManageView({
         }),
         `${snapshot.config.roomId}-grades.xlsx`,
       );
+      setExportDialogOpen(false);
       setStatusMessage("Exported workbook.");
     } catch (error: unknown) {
       setActionError(
         error instanceof Error ? error.message : "Failed to export workbook.",
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleExportCsvZip = async (): Promise<void> => {
+    clearFeedback();
+    setIsBusy(true);
+    try {
+      const bytes = await controller.exportCsvZip(snapshot);
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      triggerFileDownload(
+        new Blob([copy], {
+          type: "application/zip",
+        }),
+        `${snapshot.config.roomId}-grades-csv.zip`,
+      );
+      setExportDialogOpen(false);
+      setStatusMessage("Exported CSV archive.");
+    } catch (error: unknown) {
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : "Failed to export CSV archive.",
       );
     } finally {
       setIsBusy(false);
@@ -581,7 +609,9 @@ export function ManageView({
               type="button"
               className="btn btn-sm btn-outline"
               disabled={isBusy}
-              onClick={() => void handleExportExcel()}
+              onClick={() => {
+                setExportDialogOpen(true);
+              }}
             >
               Export
             </button>
@@ -1037,6 +1067,61 @@ export function ManageView({
           setUnlockAllOpen(false);
         }}
       />
+
+      <ModalDialog
+        open={exportDialogOpen}
+        title="Export Results"
+        subtitle="Choose a format for exporting grading results."
+        onClose={() => {
+          setExportDialogOpen(false);
+        }}
+      >
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            className="btn btn-outline w-full justify-start h-auto py-3 text-left"
+            disabled={isBusy}
+            onClick={() => {
+              void handleExportExcel();
+            }}
+          >
+            <div>
+              <div className="text-sm font-semibold">Excel (.xlsx)</div>
+              <div className="text-xs font-normal opacity-75">
+                Full workbook with Summary and CriteriaDetail sheets.
+              </div>
+            </div>
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline w-full justify-start h-auto py-3 text-left"
+            disabled={isBusy}
+            onClick={() => {
+              void handleExportCsvZip();
+            }}
+          >
+            <div>
+              <div className="text-sm font-semibold">CSV (.zip)</div>
+              <div className="text-xs font-normal opacity-75">
+                Single ZIP archive containing summary.csv and
+                criteria-detail.csv.
+              </div>
+            </div>
+          </button>
+          <div className="flex justify-end pt-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={isBusy}
+              onClick={() => {
+                setExportDialogOpen(false);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
 
       <ModalDialog
         open={editingItem !== null}

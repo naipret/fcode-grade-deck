@@ -19,7 +19,10 @@ import type {
   TransportListener,
 } from "../repository/IRoomTransport";
 import { clearDraft, loadDraft, saveDraft } from "../util/DraftStorage";
-import { buildResultsWorkbookBytes } from "./ExcelExporter";
+import {
+  buildResultsCsvZipBytes,
+  buildResultsWorkbookBytes,
+} from "./ExcelExporter";
 import { selectNextRandomItem } from "./LockManager";
 
 /**
@@ -154,6 +157,10 @@ export class RoomController {
 
   public exportExcel(snapshot: RoomSnapshot): Promise<Uint8Array> {
     return buildResultsWorkbookBytes(snapshot);
+  }
+
+  public exportCsvZip(snapshot: RoomSnapshot): Promise<Uint8Array> {
+    return buildResultsCsvZipBytes(snapshot);
   }
 
   public pickRandomItem(
