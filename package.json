@@ -1,5 +1,5 @@
 {
-  "name": "fcode-rubric-grader",
+  "name": "grade-deck",
   "version": "1.0.0",
   "description": "Dual-mode serverless WebRTC P2P and localhost SQLite collaborative rubric grading web application.",
   "type": "module",
@@ -22,9 +22,12 @@
     "node": ">=24"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.11",
     "docx-preview": "^0.4.1",
     "exceljs": "^4.4.0",
+    "hono": "^4.13.23",
     "jszip": "^3.10.2",
+    "lucide-react": "^1.87.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

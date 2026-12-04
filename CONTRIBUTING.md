@@ -1,6 +1,6 @@
 # Contributing Guidelines
 
-This document defines version control practices, commit message standards, and pre-commit verification for `fcode-rubric-grader`.
+This document defines version control practices, commit message standards, and pre-commit verification for `grade-deck`.
 
 ---
 

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Repository guide for AI coding agents working on `fcode-rubric-grader`.
+Repository guide for AI coding agents working on `grade-deck`.
 
 ## Overview
 
@@ -11,13 +11,14 @@ Dual-mode collaborative rubric grading web application in 100% TypeScript (`stri
 Run these quality gates after any edit and confirm zero errors before reporting completion:
 
 ```bash
-pnpm run format:check
-pnpm run lint
-pnpm run test
-pnpm run build
+npm run format:check
+npm run lint
+npm run test
+npm run build
+npm run test:e2e
 ```
 
-Run `pnpm run format` to apply Prettier formatting fixes, `pnpm run serve` to launch the localhost Node.js server from TypeScript source, and `pnpm run start` to run the bundled server (`dist-server/index.js`) after building.
+Run `npm run format` to apply Prettier formatting fixes, `npm run serve` to launch the localhost Node.js server from TypeScript source, and `npm run start` to run the bundled server (`dist-server/index.js`) after building.
 
 ## Boundaries
 
