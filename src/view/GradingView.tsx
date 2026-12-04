@@ -5,6 +5,7 @@ import type {
   ReactElement,
   SyntheticEvent,
 } from "react";
+import { MAX_COMMENT_LENGTH } from "../config/AppLimits";
 import type { RoomController } from "../controller/RoomController";
 import {
   clampCriterionScore,
@@ -26,7 +27,8 @@ interface GradingViewProps {
   item: SubmissionItem;
   judgeName: string;
   judgeId: string;
-  onFinished: (nextItem: SubmissionItem | null) => void;
+  isHost: boolean;
+  onFinished: () => void;
   onCancel: () => void;
 }
 
@@ -93,6 +95,7 @@ export function GradingView({
   item,
   judgeName,
   judgeId,
+  isHost,
   onFinished,
   onCancel,
 }: GradingViewProps): ReactElement {
@@ -114,6 +117,9 @@ export function GradingView({
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState<boolean>(false);
   const [leftWidthPercent, setLeftWidthPercent] = useState<number>(58);
+
+  const isSessionLockedForJudge =
+    snapshot.config.rules.gradingLocked === true && !isHost;
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const isDraggingRef = useRef<boolean>(false);
@@ -178,20 +184,27 @@ export function GradingView({
       void controller.heartbeatLock(item.id, judgeName, judgeId);
     }, intervalMs);
 
-    const handleUnload = (): void => {
+    const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
+      if (hasUnsavedChanges) {
+        event.preventDefault();
+      }
       controller.releaseLockBeacon(item.id, judgeName, judgeId);
     };
-    window.addEventListener("beforeunload", handleUnload);
-    window.addEventListener("pagehide", handleUnload);
+    const handlePageHide = (): void => {
+      controller.releaseLockBeacon(item.id, judgeName, judgeId);
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("pagehide", handlePageHide);
 
     return (): void => {
       active = false;
       clearInterval(heartbeatTimer);
-      window.removeEventListener("beforeunload", handleUnload);
-      window.removeEventListener("pagehide", handleUnload);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("pagehide", handlePageHide);
     };
   }, [
     controller,
+    hasUnsavedChanges,
     item.id,
     judgeName,
     judgeId,
@@ -231,30 +244,23 @@ export function GradingView({
     persistDraft(scores, nextComment);
   };
 
-  const submitEvaluation = async (advanceToNext: boolean): Promise<void> => {
+  const submitEvaluation = async (): Promise<void> => {
+    if (isSessionLockedForJudge) {
+      setSaveError("Grading is locked by the host.");
+      return;
+    }
     setIsSaving(true);
     setSaveError(null);
     try {
-      const updatedSnapshot = await controller.submitGradeWithDraftCleanup(
-        snapshot.config.roomId,
-        {
-          itemId: item.id,
-          judgeName,
-          judgeId,
-          scores,
-          comment,
-        },
-      );
-      if (advanceToNext) {
-        const nextItem = controller.pickRandomItem(
-          updatedSnapshot,
-          judgeName,
-          judgeId,
-        );
-        onFinished(nextItem);
-      } else {
-        onFinished(null);
-      }
+      await controller.submitGradeWithDraftCleanup(snapshot.config.roomId, {
+        itemId: item.id,
+        judgeName,
+        judgeId,
+        scores,
+        comment,
+      });
+      setHasUnsavedChanges(false);
+      onFinished();
     } catch (error: unknown) {
       persistDraft(scores, comment);
       setSaveError(toErrorMessage(error));
@@ -265,7 +271,7 @@ export function GradingView({
 
   const handleFormSubmit = (event: SyntheticEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    void submitEvaluation(true);
+    void submitEvaluation();
   };
 
   const handleFormKeyDown = (event: KeyboardEvent<HTMLFormElement>): void => {
@@ -273,10 +279,11 @@ export function GradingView({
       (event.ctrlKey || event.metaKey) &&
       event.key === "Enter" &&
       !isSaving &&
-      lockState.status !== "conflict"
+      lockState.status !== "conflict" &&
+      !isSessionLockedForJudge
     ) {
       event.preventDefault();
-      void submitEvaluation(true);
+      void submitEvaluation();
     }
   };
 
@@ -360,7 +367,7 @@ export function GradingView({
             className="btn btn-xs btn-outline"
             disabled={isSaving}
             onClick={() => {
-              void submitEvaluation(false);
+              void submitEvaluation();
             }}
           >
             Retry
@@ -493,6 +500,7 @@ export function GradingView({
                 id="grading-comment"
                 className="textarea textarea-bordered w-full min-h-20 text-xs"
                 placeholder="Optional feedback..."
+                maxLength={MAX_COMMENT_LENGTH}
                 value={comment}
                 onChange={(event) => {
                   setHasUnsavedChanges(true);
@@ -503,24 +511,20 @@ export function GradingView({
           </div>
 
           <div className="px-4 py-3 border-t border-base-300 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-base-100">
-            <span className="text-xs opacity-60">Saved</span>
+            <span className="text-xs opacity-60">
+              {hasUnsavedChanges ? "Unsaved" : "Saved"}
+            </span>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                disabled={isSaving || lockState.status === "conflict"}
-                onClick={() => {
-                  void submitEvaluation(false);
-                }}
-              >
-                Save
-              </button>
               <button
                 type="submit"
                 className="btn btn-sm btn-primary"
-                disabled={isSaving || lockState.status === "conflict"}
+                disabled={
+                  isSaving ||
+                  lockState.status === "conflict" ||
+                  isSessionLockedForJudge
+                }
               >
-                Next
+                {isSaving ? "Saving..." : "Save"}
               </button>
             </div>
           </div>

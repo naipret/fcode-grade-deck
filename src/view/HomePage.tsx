@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement, SyntheticEvent } from "react";
+import {
+  MAX_PASSWORD_LENGTH,
+  MAX_ROOM_ID_LENGTH,
+  MIN_PASSWORD_LENGTH,
+} from "../config/AppLimits";
 import type { RoomController } from "../controller/RoomController";
 import type { RoomSummary } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
@@ -174,7 +179,7 @@ export function HomePage({
           type="button"
           className="btn btn-primary"
           onClick={() => {
-            navigateToHash("/host");
+            navigateToHash("/create");
           }}
         >
           Create
@@ -210,6 +215,7 @@ export function HomePage({
                 type="text"
                 className="input input-bordered font-mono w-full"
                 placeholder="ROOM-842A"
+                maxLength={MAX_ROOM_ID_LENGTH}
                 required
                 value={joinRoomId}
                 onChange={(event) => {
@@ -232,6 +238,8 @@ export function HomePage({
                 type="password"
                 autoComplete="current-password"
                 className="input input-bordered w-full"
+                minLength={MIN_PASSWORD_LENGTH}
+                maxLength={MAX_PASSWORD_LENGTH}
                 required
                 value={joinPassword}
                 onChange={(event) => {
@@ -294,7 +302,7 @@ export function HomePage({
                 type="button"
                 className="btn btn-sm btn-outline"
                 onClick={() => {
-                  navigateToHash("/host");
+                  navigateToHash("/create");
                 }}
               >
                 New
@@ -386,6 +394,8 @@ export function HomePage({
                 type="password"
                 autoComplete="current-password"
                 className="input input-bordered w-full"
+                minLength={MIN_PASSWORD_LENGTH}
+                maxLength={MAX_PASSWORD_LENGTH}
                 required
                 value={restorePassword}
                 onChange={(event) => {
@@ -459,6 +469,8 @@ export function HomePage({
             type="password"
             autoComplete="current-password"
             className="input input-bordered w-full"
+            minLength={MIN_PASSWORD_LENGTH}
+            maxLength={MAX_PASSWORD_LENGTH}
             value={deletePassword}
             onChange={(event) => {
               setDeletePassword(event.target.value);

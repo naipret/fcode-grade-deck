@@ -5,9 +5,15 @@ import type { RoomSnapshot, SubmissionItem } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import {
+  MAX_JUDGE_NAME_LENGTH,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+} from "../config/AppLimits";
 import { DashboardView } from "./DashboardView";
 import { DiffView } from "./DiffView";
 import { GradingView } from "./GradingView";
+import { ManageView } from "./ManageView";
 import {
   navigateToHash,
   type P2PNetworkConfig,
@@ -195,6 +201,7 @@ export function RoomWorkspacePage({
               id="direct-judge-name"
               type="text"
               className="input input-bordered w-full"
+              maxLength={MAX_JUDGE_NAME_LENGTH}
               required
               value={judgeName}
               onChange={(event) => {
@@ -216,6 +223,8 @@ export function RoomWorkspacePage({
               type="password"
               autoComplete="current-password"
               className="input input-bordered w-full"
+              minLength={MIN_PASSWORD_LENGTH}
+              maxLength={MAX_PASSWORD_LENGTH}
               required
               value={roomPasswordInput}
               onChange={(event) => {
@@ -246,14 +255,29 @@ export function RoomWorkspacePage({
         item={subView.item}
         judgeName={judgeName || snapshot.config.hostName}
         judgeId={judgeId}
-        onFinished={(nextItem) => {
-          if (nextItem !== null) {
-            setSubView({ kind: "grading", item: nextItem });
-          } else {
-            setSubView({ kind: "dashboard" });
-          }
+        isHost={isHost}
+        onFinished={() => {
+          setSubView({ kind: "dashboard" });
         }}
         onCancel={() => {
+          setSubView({ kind: "dashboard" });
+        }}
+      />
+    );
+  }
+
+  if (subView.kind === "manage") {
+    return (
+      <ManageView
+        controller={controller}
+        snapshot={snapshot}
+        judgeName={judgeName || snapshot.config.hostName}
+        judgeId={judgeId}
+        isHost={isHost}
+        onHostAuthenticated={() => {
+          onSessionStateChange(true);
+        }}
+        onBackToDashboard={() => {
           setSubView({ kind: "dashboard" });
         }}
       />
@@ -313,9 +337,6 @@ export function RoomWorkspacePage({
         judgeName={judgeName || snapshot.config.hostName}
         judgeId={judgeId}
         isHost={isHost}
-        onHostAuthenticated={() => {
-          onSessionStateChange(true);
-        }}
         onStartGradingItem={(item) => {
           setSubView({ kind: "grading", item });
         }}

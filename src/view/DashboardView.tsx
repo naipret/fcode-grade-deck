@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import type { ChangeEvent, ReactElement, SyntheticEvent } from "react";
+import { useMemo, useState } from "react";
+import type { ReactElement } from "react";
 import { computeItemDiff } from "../controller/DiffEngine";
 import type { RoomController } from "../controller/RoomController";
 import {
@@ -7,16 +7,12 @@ import {
   buildDisambiguatedJudgeLabels,
   filterVisibleGrades,
   isPassScore,
+  resolveJudgeKey,
 } from "../controller/ScoringEngine";
-import type {
-  AggregationMode,
-  RoomRules,
-  RoomSnapshot,
-  SubmissionItem,
-  VisibilityMode,
-} from "../model/DomainTypes";
+import type { RoomSnapshot, SubmissionItem } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { StatCard } from "./components/StatCard";
 import { buildShareableRoomUrl } from "./RouterHelper";
 
 type FilterTab = "all" | "ungraded" | "partial" | "complete" | "high_diff";
@@ -27,14 +23,13 @@ interface DashboardViewProps {
   judgeName: string;
   judgeId: string;
   isHost: boolean;
-  onHostAuthenticated: () => void;
   onStartGradingItem: (item: SubmissionItem) => void;
   onOpenItemDiff: (item: SubmissionItem) => void;
   onOpenGlobalDiff: () => void;
 }
 
 /**
- * Renders the room dashboard with four KPI cards, live cutoff and settings, search, and seven-column items table.
+ * Renders the room dashboard with three KPI cards, search filters, and submission table.
  *
  * @param props controller, synchronized snapshot, viewer identity, and navigation callbacks
  * @returns dashboard view component
@@ -45,7 +40,6 @@ export function DashboardView({
   judgeName,
   judgeId,
   isHost,
-  onHostAuthenticated,
   onStartGradingItem,
   onOpenItemDiff,
   onOpenGlobalDiff,
@@ -56,28 +50,18 @@ export function DashboardView({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [liveCutoff, setLiveCutoff] = useState<number>(
-    snapshot.config.rules.passCutoff,
-  );
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
-  const [draftRules, setDraftRules] = useState<RoomRules>(
-    snapshot.config.rules,
-  );
   const [unlockTarget, setUnlockTarget] = useState<{
     itemId: string;
     holderName: string;
     holderId?: string;
   } | null>(null);
-  const [hostAuthPassword, setHostAuthPassword] = useState<string>("");
-  const [hostAuthError, setHostAuthError] = useState<string | null>(null);
-  const [isAuthenticatingHost, setIsAuthenticatingHost] =
-    useState<boolean>(false);
-  const settingsDialogRef = useRef<HTMLDialogElement | null>(null);
-  const hostAuthDialogRef = useRef<HTMLDialogElement | null>(null);
 
-  const effectiveCutoff = isHost
-    ? snapshot.config.rules.passCutoff
-    : liveCutoff;
+  const gradingLocked = snapshot.config.rules.gradingLocked === true;
+  const assignmentMode = snapshot.config.rules.assignmentMode ?? "random";
+  const allowRegrading = snapshot.config.rules.allowRegrading;
+  const passCutoff = snapshot.config.rules.passCutoff;
+  const viewerKey = resolveJudgeKey({ judgeId, judgeName });
 
   const gradesByItemId = useMemo(() => {
     const grouped = new Map<string, RoomSnapshot["grades"]>();
@@ -105,9 +89,17 @@ export function DashboardView({
   );
 
   const itemRows = useMemo(() => {
-    const activeCutoff = effectiveCutoff;
     return snapshot.items.map((item) => {
       const rawGrades = gradesByItemId.get(item.id) ?? [];
+      const rawCount =
+        snapshot.gradeCountsByItem?.[item.id] ?? rawGrades.length;
+      const hasViewerGraded = rawGrades.some(
+        (grade) =>
+          resolveJudgeKey({
+            judgeId: grade.judgeId,
+            judgeName: grade.judgeName,
+          }) === viewerKey,
+      );
       const visibleGrades = filterVisibleGrades(
         rawGrades,
         snapshot.config.rules,
@@ -128,10 +120,11 @@ export function DashboardView({
         snapshot.config.rubric,
         snapshot.config.rules,
       );
-      const passStatus = isPassScore(finalScore, activeCutoff);
+      const passStatus = isPassScore(finalScore, passCutoff);
       return {
         item,
-        rawCount: rawGrades.length,
+        rawCount,
+        hasViewerGraded,
         visibleGrades,
         activeLock,
         finalScore,
@@ -140,13 +133,14 @@ export function DashboardView({
       };
     });
   }, [
-    effectiveCutoff,
     gradesByItemId,
     isHost,
     judgeId,
     judgeName,
     locksByItemId,
+    passCutoff,
     snapshot,
+    viewerKey,
   ]);
 
   const completedCount = itemRows.filter(
@@ -199,6 +193,9 @@ export function DashboardView({
   );
 
   const handleStartRandom = (): void => {
+    if (gradingLocked && !isHost) {
+      return;
+    }
     setNotice(null);
     const picked = controller.pickRandomItem(snapshot, judgeName, judgeId);
     if (picked === null) {
@@ -206,65 +203,6 @@ export function DashboardView({
       return;
     }
     onStartGradingItem(picked);
-  };
-
-  const handleCutoffChange = async (
-    event: ChangeEvent<HTMLInputElement>,
-  ): Promise<void> => {
-    const parsed = Number(event.target.value);
-    if (!Number.isFinite(parsed)) {
-      return;
-    }
-    setLiveCutoff(parsed);
-    if (isHost) {
-      try {
-        await controller.updateRules({
-          ...snapshot.config.rules,
-          passCutoff: parsed,
-        });
-      } catch (error: unknown) {
-        setErrorMessage(toErrorMessage(error));
-      }
-    }
-  };
-
-  const handleExportExcel = async (): Promise<void> => {
-    setErrorMessage(null);
-    try {
-      const exportSnapshot: RoomSnapshot = {
-        ...snapshot,
-        config: {
-          ...snapshot.config,
-          rules: { ...snapshot.config.rules, passCutoff: effectiveCutoff },
-        },
-      };
-      const bytes = await controller.exportExcel(exportSnapshot);
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      triggerFileDownload(
-        new Blob([copy], {
-          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        }),
-        `${snapshot.config.roomId}-results.xlsx`,
-      );
-    } catch (error: unknown) {
-      setErrorMessage(toErrorMessage(error));
-    }
-  };
-
-  const handleExportBackup = async (): Promise<void> => {
-    setErrorMessage(null);
-    try {
-      const backup = await controller.exportBackup();
-      triggerFileDownload(
-        new Blob([JSON.stringify(backup, null, 2)], {
-          type: "application/json",
-        }),
-        `${snapshot.config.roomId}-backup.json`,
-      );
-    } catch (error: unknown) {
-      setErrorMessage(toErrorMessage(error));
-    }
   };
 
   const handleRefresh = async (): Promise<void> => {
@@ -305,56 +243,6 @@ export function DashboardView({
     }, 2000);
   };
 
-  const openSettingsDialog = (): void => {
-    if (!isHost) {
-      setHostAuthPassword("");
-      setHostAuthError(null);
-      hostAuthDialogRef.current?.showModal();
-      return;
-    }
-    setDraftRules(snapshot.config.rules);
-    settingsDialogRef.current?.showModal();
-  };
-
-  const handleHostAuthSubmit = async (
-    event: SyntheticEvent<HTMLFormElement>,
-  ): Promise<void> => {
-    event.preventDefault();
-    if (hostAuthPassword.trim().length === 0) {
-      setHostAuthError("Enter the Host Password.");
-      return;
-    }
-    setHostAuthError(null);
-    setIsAuthenticatingHost(true);
-    try {
-      const updated = await controller.authenticateHost(
-        hostAuthPassword.trim(),
-      );
-      onHostAuthenticated();
-      hostAuthDialogRef.current?.close();
-      setHostAuthPassword("");
-      setDraftRules(updated.config.rules);
-      settingsDialogRef.current?.showModal();
-    } catch (error: unknown) {
-      setHostAuthError(toErrorMessage(error));
-    } finally {
-      setIsAuthenticatingHost(false);
-    }
-  };
-
-  const handleSaveSettings = async (
-    event: SyntheticEvent<HTMLFormElement>,
-  ): Promise<void> => {
-    event.preventDefault();
-    setErrorMessage(null);
-    try {
-      await controller.updateRules(draftRules);
-      settingsDialogRef.current?.close();
-    } catch (error: unknown) {
-      setErrorMessage(toErrorMessage(error));
-    }
-  };
-
   const progressPercent =
     snapshot.items.length > 0
       ? Math.round((completedCount / snapshot.items.length) * 100)
@@ -387,14 +275,8 @@ export function DashboardView({
           </button>
           <button
             type="button"
-            className="btn btn-sm btn-outline"
-            onClick={openSettingsDialog}
-          >
-            Settings
-          </button>
-          <button
-            type="button"
             className="btn btn-sm btn-primary"
+            disabled={gradingLocked && !isHost}
             onClick={handleStartRandom}
           >
             Start
@@ -402,66 +284,38 @@ export function DashboardView({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-base-100 border border-base-300 rounded-xl p-4 space-y-2">
-          <div className="text-xs font-medium opacity-70">Progress</div>
-          <div className="text-2xl font-bold tabular-nums">
-            {completedCount} / {snapshot.items.length}
-          </div>
-          <progress
-            className="progress progress-primary w-full"
-            value={progressPercent}
-            max={100}
-          />
-        </div>
-
-        <div className="bg-base-100 border border-base-300 rounded-xl p-4 space-y-1">
-          <div className="text-xs font-medium opacity-70">Pass</div>
-          <div className="text-2xl font-bold tabular-nums text-primary">
-            {passingCount} / {scoredRows.length}
-          </div>
-          <div className="text-xs opacity-70">
-            {passPercent}% of scored items
-          </div>
-        </div>
-
-        <button
-          type="button"
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <StatCard
+          label="Progress"
+          value={`${String(completedCount)} / ${String(snapshot.items.length)}`}
+          footer={
+            <progress
+              className="progress progress-primary w-full"
+              value={progressPercent}
+              max={100}
+            />
+          }
+        />
+        <StatCard
+          label="Pass"
+          value={`${String(passingCount)} / ${String(scoredRows.length)}`}
+          sublabel={`${String(passPercent)}% of scored items`}
+          accentClass="text-primary"
+        />
+        <StatCard
+          label="Disagreement"
+          value={String(highDiffCount)}
+          sublabel={`Spread ${String(snapshot.config.rules.totalDiffThreshold)}+`}
+          accentClass={highDiffCount > 0 ? "text-secondary" : undefined}
           onClick={onOpenGlobalDiff}
-          className="bg-base-100 border border-base-300 rounded-xl p-4 space-y-1 text-left hover:bg-base-200 transition-colors"
-        >
-          <div className="text-xs font-medium opacity-70">Disagreement</div>
-          <div
-            className={`text-2xl font-bold tabular-nums ${
-              highDiffCount > 0 ? "text-secondary" : ""
-            }`}
-          >
-            {highDiffCount}
-          </div>
-          <div className="text-xs opacity-70">
-            Spread {snapshot.config.rules.totalDiffThreshold}+
-          </div>
-        </button>
-
-        <div className="bg-base-100 border border-base-300 rounded-xl p-4 space-y-1.5">
-          <label
-            htmlFor="live-pass-cutoff"
-            className="block text-xs font-medium opacity-70"
-          >
-            Cutoff
-          </label>
-          <input
-            id="live-pass-cutoff"
-            type="number"
-            step="any"
-            className="input input-bordered input-sm w-full text-lg font-bold font-mono tabular-nums"
-            value={effectiveCutoff}
-            onChange={(event) => {
-              void handleCutoffChange(event);
-            }}
-          />
-        </div>
+        />
       </div>
+
+      {gradingLocked && (
+        <div role="status" className="alert alert-warning text-xs">
+          <span>Grading is locked by the host.</span>
+        </div>
+      )}
 
       {notice !== null && (
         <div role="status" className="alert alert-info text-xs">
@@ -521,26 +375,6 @@ export function DashboardView({
           >
             Diff
           </button>
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            onClick={() => {
-              void handleExportExcel();
-            }}
-          >
-            Export
-          </button>
-          {isHost && (
-            <button
-              type="button"
-              className="btn btn-xs btn-outline"
-              onClick={() => {
-                void handleExportBackup();
-              }}
-            >
-              Backup
-            </button>
-          )}
           <button
             type="button"
             className="btn btn-xs btn-outline"
@@ -690,15 +524,45 @@ export function DashboardView({
                     )}
                   </td>
                   <td className="text-right space-x-1.5 whitespace-nowrap">
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-primary"
-                      onClick={() => {
-                        onStartGradingItem(row.item);
-                      }}
-                    >
-                      Grade
-                    </button>
+                    {isHost ? (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        onClick={() => {
+                          onStartGradingItem(row.item);
+                        }}
+                      >
+                        {row.hasViewerGraded ? "Edit" : "Grade"}
+                      </button>
+                    ) : row.hasViewerGraded ? (
+                      allowRegrading ? (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-primary"
+                          disabled={gradingLocked}
+                          onClick={() => {
+                            onStartGradingItem(row.item);
+                          }}
+                        >
+                          Edit
+                        </button>
+                      ) : (
+                        <span className="text-xs text-base-content/60 px-2">
+                          Submitted
+                        </span>
+                      )
+                    ) : assignmentMode === "manual" ? (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        disabled={gradingLocked}
+                        onClick={() => {
+                          onStartGradingItem(row.item);
+                        }}
+                      >
+                        Grade
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="btn btn-xs btn-outline"
@@ -767,239 +631,6 @@ export function DashboardView({
         </div>
       </div>
 
-      <dialog ref={settingsDialogRef} className="modal">
-        <div className="modal-box bg-base-100 border border-base-300 max-w-md">
-          <form
-            onSubmit={(event) => {
-              void handleSaveSettings(event);
-            }}
-            className="space-y-4"
-          >
-            <h3 className="text-base font-bold">Settings</h3>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="form-control">
-                <label htmlFor="live-rule-visibility" className="label py-1">
-                  <span className="label-text text-xs">Visibility</span>
-                </label>
-                <select
-                  id="live-rule-visibility"
-                  className="select select-bordered select-sm w-full"
-                  value={draftRules.visibility}
-                  onChange={(event) => {
-                    setDraftRules((prev) => ({
-                      ...prev,
-                      visibility: event.target.value as VisibilityMode,
-                    }));
-                  }}
-                >
-                  <option value="public">Public</option>
-                  <option value="blind">Blind</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <label htmlFor="live-rule-aggregation" className="label py-1">
-                  <span className="label-text text-xs">Aggregation</span>
-                </label>
-                <select
-                  id="live-rule-aggregation"
-                  className="select select-bordered select-sm w-full"
-                  value={draftRules.aggregation}
-                  onChange={(event) => {
-                    setDraftRules((prev) => ({
-                      ...prev,
-                      aggregation: event.target.value as AggregationMode,
-                    }));
-                  }}
-                >
-                  <option value="average">Average</option>
-                  <option value="trimmed_mean">Trimmed Mean</option>
-                  <option value="sum">Sum</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <label htmlFor="live-rule-total-diff" className="label py-1">
-                  <span className="label-text text-xs">Total Diff</span>
-                </label>
-                <input
-                  id="live-rule-total-diff"
-                  type="number"
-                  min={0}
-                  step="any"
-                  className="input input-bordered input-sm w-full"
-                  value={draftRules.totalDiffThreshold}
-                  onChange={(event) => {
-                    setDraftRules((prev) => ({
-                      ...prev,
-                      totalDiffThreshold: Math.max(
-                        0,
-                        Number(event.target.value),
-                      ),
-                    }));
-                  }}
-                />
-              </div>
-
-              <div className="form-control">
-                <label htmlFor="live-rule-crit-diff" className="label py-1">
-                  <span className="label-text text-xs">Criterion Diff</span>
-                </label>
-                <input
-                  id="live-rule-crit-diff"
-                  type="number"
-                  min={0}
-                  step="any"
-                  className="input input-bordered input-sm w-full"
-                  value={draftRules.criterionDiffThreshold}
-                  onChange={(event) => {
-                    setDraftRules((prev) => ({
-                      ...prev,
-                      criterionDiffThreshold: Math.max(
-                        0,
-                        Number(event.target.value),
-                      ),
-                    }));
-                  }}
-                />
-              </div>
-
-              <div className="form-control">
-                <label htmlFor="live-rule-regrading" className="label py-1">
-                  <span className="label-text text-xs">Regrading</span>
-                </label>
-                <select
-                  id="live-rule-regrading"
-                  className="select select-bordered select-sm w-full"
-                  value={draftRules.allowRegrading ? "allowed" : "disabled"}
-                  onChange={(event) => {
-                    setDraftRules((prev) => ({
-                      ...prev,
-                      allowRegrading: event.target.value === "allowed",
-                    }));
-                  }}
-                >
-                  <option value="allowed">Allowed</option>
-                  <option value="disabled">Disabled</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <label htmlFor="live-rule-negative" className="label py-1">
-                  <span className="label-text text-xs">Negative</span>
-                </label>
-                <select
-                  id="live-rule-negative"
-                  className="select select-bordered select-sm w-full"
-                  value={
-                    draftRules.allowNegativeScores ? "allowed" : "disabled"
-                  }
-                  onChange={(event) => {
-                    setDraftRules((prev) => ({
-                      ...prev,
-                      allowNegativeScores: event.target.value === "allowed",
-                    }));
-                  }}
-                >
-                  <option value="allowed">Allowed</option>
-                  <option value="disabled">Disabled</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                onClick={() => {
-                  settingsDialogRef.current?.close();
-                }}
-              >
-                Close
-              </button>
-              <button type="submit" className="btn btn-sm btn-primary">
-                Save
-              </button>
-            </div>
-          </form>
-        </div>
-        <form method="dialog" className="modal-backdrop">
-          <button type="submit" aria-label="Close">
-            close
-          </button>
-        </form>
-      </dialog>
-
-      <dialog ref={hostAuthDialogRef} className="modal">
-        <div className="modal-box bg-base-100 border border-base-300 max-w-sm">
-          <form
-            onSubmit={(event) => {
-              void handleHostAuthSubmit(event);
-            }}
-            className="space-y-4"
-          >
-            <div>
-              <h3 className="text-base font-bold">Host Access</h3>
-              <p className="text-xs text-base-content/75 mt-1">
-                Enter the Host Password to unlock room settings and host
-                actions.
-              </p>
-            </div>
-            {hostAuthError !== null && (
-              <div role="alert" className="alert alert-error text-xs">
-                <span>{hostAuthError}</span>
-              </div>
-            )}
-            <div className="form-control">
-              <label htmlFor="settings-host-password" className="label py-1">
-                <span className="label-text text-xs font-medium">
-                  Host Password{" "}
-                  <span className="text-error" aria-hidden="true">
-                    *
-                  </span>
-                </span>
-              </label>
-              <input
-                id="settings-host-password"
-                type="password"
-                autoComplete="current-password"
-                className="input input-bordered w-full"
-                required
-                value={hostAuthPassword}
-                onChange={(event) => {
-                  setHostAuthPassword(event.target.value);
-                  setHostAuthError(null);
-                }}
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                disabled={isAuthenticatingHost}
-                onClick={() => {
-                  hostAuthDialogRef.current?.close();
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="btn btn-sm btn-primary"
-                disabled={isAuthenticatingHost}
-              >
-                {isAuthenticatingHost ? "Verifying..." : "Unlock"}
-              </button>
-            </div>
-          </form>
-        </div>
-        <form method="dialog" className="modal-backdrop">
-          <button type="submit" aria-label="Close">
-            close
-          </button>
-        </form>
-      </dialog>
-
       <ConfirmDialog
         open={unlockTarget !== null}
         title="Force Unlock"
@@ -1023,15 +654,4 @@ export function DashboardView({
       />
     </div>
   );
-}
-
-function triggerFileDownload(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
 }

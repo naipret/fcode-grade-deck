@@ -1,6 +1,17 @@
 import { useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ReactElement, SyntheticEvent } from "react";
 import {
+  MAX_CRITERION_NAME_LENGTH,
+  MAX_CRITERION_TEXT_LENGTH,
+  MAX_ITEM_EMAIL_LENGTH,
+  MAX_ITEM_ID_LENGTH,
+  MAX_ITEM_NAME_LENGTH,
+  MAX_ITEM_TAG_LENGTH,
+  MAX_PASSWORD_LENGTH,
+  MAX_ROOM_TITLE_LENGTH,
+  MIN_PASSWORD_LENGTH,
+} from "../config/AppLimits";
+import {
   createDefaultRoomRules,
   parseRoomRulesJson,
   serializeRoomRules,
@@ -9,6 +20,7 @@ import type { RoomController } from "../controller/RoomController";
 import { RoomBackupSchema } from "../model/DomainSchemas";
 import type {
   AggregationMode,
+  AssignmentMode,
   ColumnMapping,
   Criterion,
   MediaUploadEntry,
@@ -525,6 +537,12 @@ export function HostSetupWizard({
       if (password.trim().length === 0 || hostPassword.trim().length === 0) {
         return "Enter both passwords in Step 1 before continuing.";
       }
+      if (
+        password.trim().length < MIN_PASSWORD_LENGTH ||
+        hostPassword.trim().length < MIN_PASSWORD_LENGTH
+      ) {
+        return `Passwords must be at least ${String(MIN_PASSWORD_LENGTH)} characters.`;
+      }
       if (rubric.criteria.length === 0) {
         return "Add at least one rubric criterion in Step 1.";
       }
@@ -693,6 +711,7 @@ export function HostSetupWizard({
                 <input
                   id="host-room-title"
                   type="text"
+                  maxLength={MAX_ROOM_TITLE_LENGTH}
                   className="input input-bordered w-full"
                   required
                   value={title}
@@ -715,6 +734,8 @@ export function HostSetupWizard({
                   id="host-room-password"
                   type="password"
                   autoComplete="new-password"
+                  minLength={MIN_PASSWORD_LENGTH}
+                  maxLength={MAX_PASSWORD_LENGTH}
                   className="input input-bordered w-full"
                   placeholder="Required"
                   required
@@ -738,6 +759,8 @@ export function HostSetupWizard({
                   id="host-host-password"
                   type="password"
                   autoComplete="new-password"
+                  minLength={MIN_PASSWORD_LENGTH}
+                  maxLength={MAX_PASSWORD_LENGTH}
                   className="input input-bordered w-full"
                   placeholder="Required"
                   required
@@ -805,6 +828,7 @@ export function HostSetupWizard({
                   <div className="flex flex-wrap items-center gap-2.5">
                     <input
                       type="text"
+                      maxLength={MAX_CRITERION_NAME_LENGTH}
                       className="input input-bordered input-sm flex-1 min-w-48 font-semibold"
                       placeholder="Criterion"
                       aria-label={`Criterion ${String(index + 1)}`}
@@ -874,6 +898,7 @@ export function HostSetupWizard({
                       </label>
                       <textarea
                         rows={3}
+                        maxLength={MAX_CRITERION_TEXT_LENGTH}
                         className="textarea textarea-bordered w-full text-xs resize-y leading-relaxed"
                         placeholder="Criterion description..."
                         value={criterion.description}
@@ -890,6 +915,7 @@ export function HostSetupWizard({
                       </label>
                       <textarea
                         rows={3}
+                        maxLength={MAX_CRITERION_TEXT_LENGTH}
                         className="textarea textarea-bordered w-full text-xs resize-y leading-relaxed"
                         placeholder="Scoring notes or penalties..."
                         value={criterion.notes}
@@ -1037,6 +1063,7 @@ export function HostSetupWizard({
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                       <input
                         type="text"
+                        maxLength={MAX_ITEM_ID_LENGTH}
                         className="input input-bordered input-xs font-mono sm:col-span-2"
                         placeholder="ID"
                         aria-label={`ID for row ${String(index + 1)}`}
@@ -1049,6 +1076,7 @@ export function HostSetupWizard({
                       />
                       <input
                         type="text"
+                        maxLength={MAX_ITEM_NAME_LENGTH}
                         className="input input-bordered input-xs sm:col-span-4"
                         placeholder="Name"
                         aria-label={`Name for row ${String(index + 1)}`}
@@ -1061,6 +1089,7 @@ export function HostSetupWizard({
                       />
                       <input
                         type="email"
+                        maxLength={MAX_ITEM_EMAIL_LENGTH}
                         className="input input-bordered input-xs sm:col-span-4"
                         placeholder="Email"
                         aria-label={`Email for row ${String(index + 1)}`}
@@ -1073,6 +1102,7 @@ export function HostSetupWizard({
                       />
                       <input
                         type="text"
+                        maxLength={MAX_ITEM_TAG_LENGTH}
                         className="input input-bordered input-xs sm:col-span-2"
                         placeholder="Tag"
                         aria-label={`Tag for row ${String(index + 1)}`}
@@ -1201,6 +1231,26 @@ export function HostSetupWizard({
                 >
                   <option value="public">Public</option>
                   <option value="blind">Blind</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-assignment" className="label py-1">
+                  <span className="label-text text-xs">Assignment</span>
+                </label>
+                <select
+                  id="rule-assignment"
+                  className="select select-bordered select-sm w-full"
+                  value={rules.assignmentMode ?? "random"}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      assignmentMode: event.target.value as AssignmentMode,
+                    }));
+                  }}
+                >
+                  <option value="random">Random</option>
+                  <option value="manual">Manual</option>
                 </select>
               </div>
 
