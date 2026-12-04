@@ -1,0 +1,112 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import ExcelJS from "exceljs";
+import {
+  attachErrorCollectors,
+  completeJudgeNameModal,
+  createRoomViaWizard,
+  openItemGrading,
+} from "./helpers/appActions";
+
+test.describe("Dashboard filters, Excel export, and JSON backup", () => {
+  test("filters submissions, exports readable XLSX results, and prefills wizard from JSON backup", async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+
+    await page.goto("/");
+    await completeJudgeNameModal(page, "Export Host");
+
+    const { roomId } = await createRoomViaWizard(page, {
+      title: "Export Backup Room",
+      roomPassword: "export-room-pw",
+      hostPassword: "export-host-pw",
+      criterionName: "Impact",
+      criterionMaxScore: 10,
+      judgesPerItem: 1,
+      passCutoff: 5,
+      manualItems: [
+        { id: "EXP-1", name: "Gamma Project" },
+        { id: "EXP-2", name: "Delta Project" },
+      ],
+    });
+
+    await openItemGrading(page, "EXP-1");
+    await page.getByRole("spinbutton", { name: "Impact" }).fill("8");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Export Backup Room" }),
+    ).toBeVisible();
+
+    await page.getByLabel("Search submissions").fill("Delta");
+    await expect(page.getByText("Delta Project")).toBeVisible();
+    await expect(page.getByText("Gamma Project")).toHaveCount(0);
+    await page.getByLabel("Search submissions").fill("");
+
+    await page.getByRole("button", { name: "Complete" }).click();
+    await expect(page.getByText("Gamma Project")).toBeVisible();
+    await expect(page.getByText("Delta Project")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Ungraded" }).click();
+    await expect(page.getByText("Delta Project")).toBeVisible();
+    await expect(page.getByText("Gamma Project")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "All" }).click();
+    await expect(page.getByText("100% of scored items")).toBeVisible();
+    await page.locator("#live-pass-cutoff").fill("9");
+    await expect(page.getByText("0% of scored items")).toBeVisible();
+
+    const [xlsxDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export", exact: true }).click(),
+    ]);
+    expect(xlsxDownload.suggestedFilename()).toBe(`${roomId}-results.xlsx`);
+    const xlsxPath = await xlsxDownload.path();
+    expect(xlsxPath.length).toBeGreaterThan(0);
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(xlsxPath);
+    expect(workbook.worksheets.length).toBeGreaterThanOrEqual(2);
+    const firstSheetText = JSON.stringify(
+      workbook.worksheets[0]?.getSheetValues() ?? [],
+    );
+    expect(firstSheetText).toContain("Gamma Project");
+
+    const [backupDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Backup" }).click(),
+    ]);
+    expect(backupDownload.suggestedFilename()).toBe(`${roomId}-backup.json`);
+    const backupPath = await backupDownload.path();
+    expect(backupPath.length).toBeGreaterThan(0);
+    const backupJson = JSON.parse(readFileSync(backupPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(backupJson).toHaveProperty("config");
+    expect(backupJson).toHaveProperty("items");
+
+    await page.getByRole("link", { name: "Host" }).click();
+    await page
+      .locator("dialog[open]")
+      .getByRole("button", { name: "Leave" })
+      .click();
+    await expect(
+      page.getByRole("main").getByRole("heading", { name: "Host" }),
+    ).toBeVisible();
+
+    await page
+      .locator('input[accept=".json"]')
+      .nth(1)
+      .setInputFiles(backupPath);
+    await expect(page.getByText(`Loaded backup ${roomId}.`)).toBeVisible();
+    await expect(page.locator("#host-room-title")).toHaveValue(
+      "Export Backup Room",
+    );
+    await expect(page.getByLabel("Criterion 1", { exact: true })).toHaveValue(
+      "Impact",
+    );
+
+    errors.assertNoErrors();
+  });
+});

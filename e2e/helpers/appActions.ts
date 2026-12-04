@@ -179,7 +179,7 @@ export async function createRoomViaWizard(
       .fill(String(options.totalDiffThreshold));
   }
   if (options.passCutoff !== undefined) {
-    await page.locator("#rule-pass-cutoff").fill(String(options.passCutoff));
+    await page.locator("#rule-cutoff").fill(String(options.passCutoff));
   }
 
   await page.getByRole("button", { name: "Launch" }).click();
