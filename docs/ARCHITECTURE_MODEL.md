@@ -1,6 +1,6 @@
 # System Architecture and Data Model
 
-This document defines package boundaries, dual-mode transport routing, IndexedDB storage, and the SQLite schema for `fcode-rubric-grader`.
+This document defines package boundaries, dual-mode transport routing, IndexedDB storage, and the SQLite schema for `grade-deck`.
 
 ---
 
@@ -8,17 +8,17 @@ This document defines package boundaries, dual-mode transport routing, IndexedDB
 
 Source modules are organized into six frontend layers under `src/` and a dedicated localhost backend under `server/`.
 
-| Layer         | Directory        | Responsibility                                                                                                          | Prohibited Dependencies                  |
-| ------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| Configuration | `src/config`     | Supplies default `RoomRules`, JSON import and export, and five general-purpose presets                                  | Transport I/O or DOM rendering           |
-| Domain Model  | `src/model`      | Declares domain entities (`RoomConfig`, `Rubric`, `SubmissionItem`, `GradeRecord`)                                      | Network, IndexedDB, SQLite, or React DOM |
-| Repository    | `src/repository` | Defines `IRoomTransport`, `IndexedDBStore`, `P2PRoomTransport`, and `HttpRoomTransport`                                 | React components or workbook formatting  |
-| Controller    | `src/controller` | Enforces `ScoringEngine`, `DiffEngine`, `LockManager`, and `ExcelExporter`                                              | Trystero, `fetch`, or SQLite internals   |
-| View          | `src/view`       | Renders hash-routed React and DaisyUI pages (`HomePage`, `HostSetupWizard`, `DashboardView`, `GradingView`, `DiffView`) | Direct P2P packets or SQL queries        |
-| Utilities     | `src/util`       | Performs SHA-256 hashing, PDF `%PDF-` sanitization, file matching, CSV and XLSX parsing                                 | Remote transport state mutations         |
-| Server        | `server/`        | Serves REST endpoints, SSE streams, Range media downloads, and static `dist/` assets                                    | React or browser-only WebRTC globals     |
+| Layer         | Directory        | Responsibility                                                                                                                        | Prohibited Dependencies                  |
+| ------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Configuration | `src/config`     | Supplies default `RoomRules`, JSON import and export, and centralized `AppLimits`                                                     | Transport I/O or DOM rendering           |
+| Domain Model  | `src/model`      | Declares domain entities (`RoomConfig`, `Rubric`, `SubmissionItem`, `GradeRecord`)                                                    | Network, IndexedDB, SQLite, or React DOM |
+| Repository    | `src/repository` | Defines `IRoomTransport`, `IndexedDBStore`, `P2PRoomTransport`, and `HttpRoomTransport`                                               | React components or workbook formatting  |
+| Controller    | `src/controller` | Enforces `ScoringEngine`, `DiffEngine`, `LockManager`, and `ExcelExporter`                                                            | Trystero, `fetch`, or SQLite internals   |
+| View          | `src/view`       | Renders hash-routed React and DaisyUI pages (`HomePage`, `HostSetupWizard`, `DashboardView`, `GradingView`, `DiffView`, `ManageView`) | Direct P2P packets or SQL queries        |
+| Utilities     | `src/util`       | Performs SHA-256 hashing, PDF `%PDF-` sanitization, file matching, CSV and XLSX parsing                                               | Remote transport state mutations         |
+| Server        | `server/`        | Serves Hono REST endpoints, session auth, SSE streams, Range media downloads, and static `dist/` assets                               | React or browser-only WebRTC globals     |
 
-`vite.server.config.ts` bundles `server/index.ts` and its shared dependencies into a standalone Node.js 24 entrypoint at `dist-server/index.js`. The automated `Latest Release` workflow packages `dist/`, `dist-server/`, `README.md`, `LICENSE`, and a minimal runtime `package.json` so deployments execute `npm start` without installing `node_modules/`.
+`vite.server.config.ts` bundles `server/index.ts` and its shared dependencies into a standalone Node.js 24 entrypoint at `dist-server/index.js`. The automated `Latest Release` workflow packages `dist/`, `dist-server/`, `README.md`, `LICENSE`, and a minimal runtime `package.json` so deployments execute `node dist-server/index.js` without installing `node_modules/`.
 
 ---
 

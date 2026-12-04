@@ -1,6 +1,6 @@
 # Naming Conventions Specification
 
-This specification defines identifier casing, architectural suffixes, and method prefixes enforced across `fcode-rubric-grader`.
+This specification defines identifier casing, architectural suffixes, and method prefixes enforced across `grade-deck`.
 
 ---
 
@@ -21,14 +21,14 @@ Single-letter variable names and informal abbreviations such as `rnd`, `tmp`, or
 
 ## 2. Architectural Suffixes by Layer
 
-| Directory    | Required Suffix                                   | Responsibility                                                         | Examples                                                      |
-| ------------ | ------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `config`     | `*Rules`, `*Presets`                              | Declares default room rules and built-in rubric presets                | `DefaultRules`, `RubricPresets`                               |
-| `model`      | Domain noun or `*Schemas`                         | Defines immutable domain types and Zod validation schemas              | `DomainTypes`, `DomainSchemas`                                |
-| `repository` | `*Transport`, `*Store`, `*Provider`, `*Factory`   | Implements `IRoomTransport`, IndexedDB persistence, and transport init | `P2PRoomTransport`, `HttpRoomTransport`, `IndexedDBStore`     |
-| `controller` | `*Engine`, `*Manager`, `*Exporter`, `*Controller` | Enforces scoring, diffing, lock assignment, and Excel workbook export  | `ScoringEngine`, `DiffEngine`, `LockManager`, `ExcelExporter` |
-| `view`       | `*View`, `*Page`, `*Wizard`, `*Pane`, `*Helper`   | Renders React and DaisyUI pages and manages hash routing               | `DashboardView`, `GradingView`, `HostSetupWizard`             |
-| `util`       | `*Helper`, `*Sanitizer`, `*Matcher`, `*Parser`    | Provides stateless crypto, PDF sanitization, file matching, and CSV    | `CryptoHelper`, `PdfSanitizer`, `FilenameMatcher`             |
+| Directory    | Required Suffix                                                     | Responsibility                                                         | Examples                                                        |
+| ------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `config`     | `*Rules`, `*Limits`                                                 | Declares default room rules and centralized application limits         | `DefaultRules`, `AppLimits`                                     |
+| `model`      | Domain noun or `*Schemas`                                           | Defines immutable domain types and Zod validation schemas              | `DomainTypes`, `DomainSchemas`                                  |
+| `repository` | `*Transport`, `*Store`, `*Provider`, `*Factory`                     | Implements `IRoomTransport`, IndexedDB persistence, and transport init | `P2PRoomTransport`, `HttpRoomTransport`, `IndexedDBStore`       |
+| `controller` | `*Engine`, `*Manager`, `*Exporter`, `*Controller`                   | Enforces scoring, diffing, lock assignment, and Excel workbook export  | `ScoringEngine`, `DiffEngine`, `LockManager`, `ExcelExporter`   |
+| `view`       | `*View`, `*Page`, `*Wizard`, `*Pane`, `*Card`, `*Dialog`, `*Helper` | Renders React and DaisyUI pages, shared UI cards, and hash routing     | `DashboardView`, `GradingView`, `ManageView`, `HostSetupWizard` |
+| `util`       | `*Helper`, `*Sanitizer`, `*Matcher`, `*Parser`                      | Provides stateless crypto, PDF sanitization, file matching, and CSV    | `CryptoHelper`, `PdfSanitizer`, `FilenameMatcher`               |
 
 ---
 

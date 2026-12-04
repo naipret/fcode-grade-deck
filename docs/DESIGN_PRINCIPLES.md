@@ -1,6 +1,6 @@
 # Software Design Principles Specification
 
-This document describes how SOLID principles, Separation of Concerns, DRY, KISS, and YAGNI govern `fcode-rubric-grader`.
+This document describes how SOLID principles, Separation of Concerns, DRY, KISS, and YAGNI govern `grade-deck`.
 
 ---
 
@@ -40,5 +40,5 @@ Browser presentation under `src/view` contains no raw SQL, WebRTC signaling logi
 ### Keep It Simple, Stupid
 
 1. Media binaries load strictly on demand when a judge opens an item rather than preloading all files on room join.
-2. Unsupported binary attachments such as `.docx` render a clean download card without shipping heavy client-side document parsers.
-3. Localhost mode relies on Node.js 24 built-in `node:http` and `node:sqlite` with zero external database servers or reverse proxies.
+2. Unsupported binary attachments render a clean download card, while common document, image, audio, and video formats render inline without external servers.
+3. Localhost mode relies on Hono over Node.js 24 built-in `node:http` and `node:sqlite` with zero external database servers or reverse proxies.
