@@ -503,22 +503,35 @@ export function GradingView({
                             ) {
                               return;
                             }
-                            setScoreDrafts((prev) => ({
-                              ...prev,
-                              [criterion.id]: raw,
-                            }));
-                            if (
-                              raw === "" ||
-                              raw === "-" ||
-                              raw === "." ||
-                              raw === "-."
-                            ) {
+                            if (raw === "") {
+                              setScoreDrafts((prev) => ({
+                                ...prev,
+                                [criterion.id]: "",
+                              }));
+                              setHasUnsavedChanges(true);
+                              handleCriterionScoreChange(criterion, 0);
+                              return;
+                            }
+                            if (raw === "-" || raw === "." || raw === "-.") {
+                              setScoreDrafts((prev) => ({
+                                ...prev,
+                                [criterion.id]: raw,
+                              }));
                               return;
                             }
                             const parsed = Number(raw);
                             if (Number.isFinite(parsed)) {
+                              const clamped = clampCriterionScore(
+                                parsed,
+                                criterion,
+                              );
                               setHasUnsavedChanges(true);
                               handleCriterionScoreChange(criterion, parsed);
+                              setScoreDrafts((prev) => ({
+                                ...prev,
+                                [criterion.id]:
+                                  clamped !== parsed ? String(clamped) : raw,
+                              }));
                             }
                           }}
                           onBlur={() => {

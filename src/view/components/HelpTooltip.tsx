@@ -21,7 +21,6 @@ export function HelpTooltip({ text }: HelpTooltipProps): ReactElement {
         type="button"
         className="inline-flex text-base-content/50 hover:text-base-content cursor-help"
         aria-label={text}
-        title={text}
       >
         <HelpCircleIcon className="w-3.5 h-3.5" />
       </button>

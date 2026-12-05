@@ -89,6 +89,8 @@ export function ManageView({
   const [unlockAllOpen, setUnlockAllOpen] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const [submissionSearch, setSubmissionSearch] = useState("");
   const [judgeSortKey, setJudgeSortKey] = useState<JudgeSortKey>("status");
   const [judgeSortDir, setJudgeSortDir] = useState<SortDir>("asc");
@@ -439,6 +441,7 @@ export function ManageView({
   ): Promise<void> => {
     event.preventDefault();
     clearFeedback();
+    setAddError(null);
 
     const trimmedId = newItemId.trim();
     const trimmedName = newItemName.trim();
@@ -447,7 +450,7 @@ export function ManageView({
     const trimmedUrl = newItemUrl.trim();
 
     if (trimmedId.length === 0 || trimmedName.length === 0) {
-      setActionError("Submission ID and Name are required.");
+      setAddError("Submission ID and Name are required.");
       return;
     }
     if (
@@ -455,7 +458,7 @@ export function ManageView({
         (existing) => existing.id.toLowerCase() === trimmedId.toLowerCase(),
       )
     ) {
-      setActionError(`Submission ID ${trimmedId} already exists.`);
+      setAddError(`Submission ID ${trimmedId} already exists.`);
       return;
     }
 
@@ -509,7 +512,7 @@ export function ManageView({
       setAddDialogOpen(false);
       setStatusMessage(`Added submission ${trimmedId}.`);
     } catch (error: unknown) {
-      setActionError(
+      setAddError(
         error instanceof Error ? error.message : "Failed to add submission.",
       );
     } finally {
@@ -519,6 +522,7 @@ export function ManageView({
 
   const openEditModal = (item: SubmissionItem): void => {
     clearFeedback();
+    setEditError(null);
     setEditingItem(item);
     setEditName(item.name);
     setEditEmail(item.email);
@@ -535,10 +539,11 @@ export function ManageView({
       return;
     }
     clearFeedback();
+    setEditError(null);
 
     const trimmedName = editName.trim();
     if (trimmedName.length === 0) {
-      setActionError("Submission Name is required.");
+      setEditError("Submission Name is required.");
       return;
     }
 
@@ -587,7 +592,7 @@ export function ManageView({
       setEditFile(null);
       setStatusMessage(`Updated submission ${editingItem.id}.`);
     } catch (error: unknown) {
-      setActionError(
+      setEditError(
         error instanceof Error ? error.message : "Failed to update submission.",
       );
     } finally {
@@ -1095,6 +1100,7 @@ export function ManageView({
                 disabled={isBusy}
                 onClick={() => {
                   clearFeedback();
+                  setAddError(null);
                   setAddDialogOpen(true);
                 }}
               >
@@ -1287,6 +1293,7 @@ export function ManageView({
         subtitle="Add a new item or upload an attachment."
         onClose={() => {
           setAddDialogOpen(false);
+          setAddError(null);
           setNewItemFile(null);
         }}
       >
@@ -1294,6 +1301,11 @@ export function ManageView({
           onSubmit={(event) => void handleAddSubmission(event)}
           className="space-y-3"
         >
+          {addError !== null && (
+            <div role="alert" className="alert alert-error text-xs">
+              <span>{addError}</span>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="form-control">
               <label className="label py-1" htmlFor="add-item-id">
@@ -1428,6 +1440,7 @@ export function ManageView({
         title={editingItem !== null ? `Edit ${editingItem.id}` : "Edit Item"}
         onClose={() => {
           setEditingItem(null);
+          setEditError(null);
           setEditFile(null);
         }}
       >
@@ -1435,6 +1448,11 @@ export function ManageView({
           onSubmit={(event) => void handleSaveEditedSubmission(event)}
           className="space-y-3"
         >
+          {editError !== null && (
+            <div role="alert" className="alert alert-error text-xs">
+              <span>{editError}</span>
+            </div>
+          )}
           <div className="form-control">
             <label className="label py-1" htmlFor="edit-item-name">
               <span className="label-text text-xs">Name</span>
