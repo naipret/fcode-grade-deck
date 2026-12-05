@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactElement, SyntheticEvent } from "react";
 import {
   MAX_PASSWORD_LENGTH,
@@ -10,6 +10,8 @@ import type { RoomSummary } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { ModalDialog } from "./components/ModalDialog";
+import { PasswordInput } from "./components/PasswordInput";
 import { navigateToHash, parseP2PNetworkConfigInput } from "./RouterHelper";
 
 interface HomePageProps {
@@ -39,13 +41,13 @@ export function HomePage({
   const [networkConfigText, setNetworkConfigText] = useState<string>("");
   const [restoreTarget, setRestoreTarget] = useState<RoomSummary | null>(null);
   const [restorePassword, setRestorePassword] = useState<string>("");
+  const [restoreError, setRestoreError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
   const [deletePassword, setDeletePassword] = useState<string>("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [storedRooms, setStoredRooms] = useState<RoomSummary[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState<boolean>(false);
-  const restoreDialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     void controller
@@ -104,8 +106,8 @@ export function HomePage({
   const openRestoreDialog = (room: RoomSummary): void => {
     setRestoreTarget(room);
     setRestorePassword("");
+    setRestoreError(null);
     setErrorMessage(null);
-    restoreDialogRef.current?.showModal();
   };
 
   const handleRestoreSubmit = async (
@@ -115,12 +117,13 @@ export function HomePage({
     if (restoreTarget === null) {
       return;
     }
-    setErrorMessage(null);
+    setRestoreError(null);
     setIsBusy(true);
     try {
       const snapshot = await controller.restoreHostRoom(
         restoreTarget.roomId,
         restorePassword.trim(),
+        judgeId,
       );
       const activeName =
         judgeName.trim().length > 0
@@ -129,10 +132,11 @@ export function HomePage({
       saveJudgeName(activeName);
       onJudgeNameChange(activeName);
       onRoomJoined(true);
-      restoreDialogRef.current?.close();
-      navigateToHash(`/room/${encodeURIComponent(restoreTarget.roomId)}`);
+      const targetRoomId = restoreTarget.roomId;
+      setRestoreTarget(null);
+      navigateToHash(`/room/${encodeURIComponent(targetRoomId)}`);
     } catch (error: unknown) {
-      setErrorMessage(toErrorMessage(error));
+      setRestoreError(toErrorMessage(error));
     } finally {
       setIsBusy(false);
     }
@@ -233,9 +237,8 @@ export function HomePage({
                   </span>
                 </span>
               </label>
-              <input
+              <PasswordInput
                 id="join-room-password"
-                type="password"
                 autoComplete="current-password"
                 className="input input-bordered w-full"
                 minLength={MIN_PASSWORD_LENGTH}
@@ -363,73 +366,77 @@ export function HomePage({
         </div>
       </div>
 
-      <dialog ref={restoreDialogRef} className="modal">
-        <div className="modal-box bg-base-100 border border-base-300 max-w-sm">
-          <form
-            onSubmit={(event) => {
-              void handleRestoreSubmit(event);
-            }}
-            className="space-y-4"
-          >
-            <div>
-              <h3 className="text-base font-bold">Resume Room</h3>
-              {restoreTarget !== null && (
-                <p className="text-xs text-base-content/75 mt-0.5 truncate">
-                  {restoreTarget.title} ({restoreTarget.roomId})
-                </p>
-              )}
+      <ModalDialog
+        open={restoreTarget !== null}
+        title="Resume Room"
+        subtitle={
+          restoreTarget !== null
+            ? `${restoreTarget.title} (${restoreTarget.roomId})`
+            : undefined
+        }
+        maxWidthClass="max-w-sm"
+        onClose={() => {
+          setRestoreTarget(null);
+          setRestoreError(null);
+        }}
+      >
+        <form
+          onSubmit={(event) => {
+            void handleRestoreSubmit(event);
+          }}
+          className="space-y-4"
+        >
+          {restoreError !== null && (
+            <div role="alert" className="alert alert-error text-xs">
+              <span>{restoreError}</span>
             </div>
+          )}
 
-            <div className="form-control">
-              <label htmlFor="restore-room-password" className="label py-1">
-                <span className="label-text text-xs font-medium">
-                  Host Password{" "}
-                  <span className="text-error" aria-hidden="true">
-                    *
-                  </span>
+          <div className="form-control">
+            <label htmlFor="restore-room-password" className="label py-1">
+              <span className="label-text text-xs font-medium">
+                Host Password{" "}
+                <span className="text-error" aria-hidden="true">
+                  *
                 </span>
-              </label>
-              <input
-                id="restore-room-password"
-                type="password"
-                autoComplete="current-password"
-                className="input input-bordered w-full"
-                minLength={MIN_PASSWORD_LENGTH}
-                maxLength={MAX_PASSWORD_LENGTH}
-                required
-                value={restorePassword}
-                onChange={(event) => {
-                  setRestorePassword(event.target.value);
-                }}
-              />
-            </div>
+              </span>
+            </label>
+            <PasswordInput
+              id="restore-room-password"
+              autoComplete="current-password"
+              className="input input-bordered w-full"
+              minLength={MIN_PASSWORD_LENGTH}
+              maxLength={MAX_PASSWORD_LENGTH}
+              required
+              value={restorePassword}
+              onChange={(event) => {
+                setRestorePassword(event.target.value);
+                setRestoreError(null);
+              }}
+            />
+          </div>
 
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                onClick={() => {
-                  restoreDialogRef.current?.close();
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="btn btn-sm btn-primary"
-                disabled={isBusy}
-              >
-                {isBusy ? "Restoring..." : "Resume"}
-              </button>
-            </div>
-          </form>
-        </div>
-        <form method="dialog" className="modal-backdrop">
-          <button type="submit" aria-label="Close">
-            close
-          </button>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={() => {
+                setRestoreTarget(null);
+                setRestoreError(null);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn btn-sm btn-primary"
+              disabled={isBusy}
+            >
+              {isBusy ? "Restoring..." : "Resume"}
+            </button>
+          </div>
         </form>
-      </dialog>
+      </ModalDialog>
 
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -464,9 +471,8 @@ export function HomePage({
               </span>
             </span>
           </label>
-          <input
+          <PasswordInput
             id="delete-host-password"
-            type="password"
             autoComplete="current-password"
             className="input input-bordered w-full"
             minLength={MIN_PASSWORD_LENGTH}

@@ -25,6 +25,7 @@ import type {
 import { detectMediaKind, resolveMimeType } from "../util/MediaHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ModalDialog } from "./components/ModalDialog";
+import { PasswordInput } from "./components/PasswordInput";
 import { SectionCard } from "./components/SectionCard";
 
 /**
@@ -178,9 +179,8 @@ export function ManageView({
                   Host Password
                 </span>
               </label>
-              <input
+              <PasswordInput
                 id="manage-host-password"
-                type="password"
                 className="input input-bordered input-sm w-full"
                 value={hostPassword}
                 onChange={(event) => {

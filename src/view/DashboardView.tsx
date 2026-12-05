@@ -12,10 +12,17 @@ import {
 import type { RoomSnapshot, SubmissionItem } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import {
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
+} from "./components/Icons";
 import { StatCard } from "./components/StatCard";
 import { buildShareableRoomUrl } from "./RouterHelper";
 
 type FilterTab = "all" | "ungraded" | "partial" | "complete" | "high_diff";
+type SortKey = "index" | "submission" | "status" | "final" | "diff" | "result";
+type SortDir = "asc" | "desc";
 
 interface DashboardViewProps {
   controller: RoomController;
@@ -46,6 +53,8 @@ export function DashboardView({
 }: DashboardViewProps): ReactElement {
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [sortKey, setSortKey] = useState<SortKey>("index");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [notice, setNotice] = useState<string | null>(null);
@@ -89,7 +98,7 @@ export function DashboardView({
   );
 
   const itemRows = useMemo(() => {
-    return snapshot.items.map((item) => {
+    return snapshot.items.map((item, index) => {
       const rawGrades = gradesByItemId.get(item.id) ?? [];
       const rawCount =
         snapshot.gradeCountsByItem?.[item.id] ?? rawGrades.length;
@@ -122,6 +131,7 @@ export function DashboardView({
       );
       const passStatus = isPassScore(finalScore, passCutoff);
       return {
+        originalIndex: index + 1,
         item,
         rawCount,
         hasViewerGraded,
@@ -186,8 +196,91 @@ export function DashboardView({
     });
   }, [filterTab, itemRows, searchQuery, snapshot.config.rules.judgesPerItem]);
 
-  const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
-  const visibleRows = filteredRows.slice(
+  const sortedRows = useMemo(() => {
+    const copy = [...filteredRows];
+    if (sortKey === "index" && sortDir === "asc") {
+      return copy;
+    }
+    const factor = sortDir === "asc" ? 1 : -1;
+    copy.sort((left, right) => {
+      if (sortKey === "index") {
+        return (left.originalIndex - right.originalIndex) * factor;
+      }
+      if (sortKey === "submission") {
+        return (
+          left.item.name.localeCompare(right.item.name, undefined, {
+            sensitivity: "base",
+          }) * factor
+        );
+      }
+      if (sortKey === "status") {
+        return (left.rawCount - right.rawCount) * factor;
+      }
+      if (sortKey === "final") {
+        if (left.finalScore === null && right.finalScore === null) {
+          return left.originalIndex - right.originalIndex;
+        }
+        if (left.finalScore === null) {
+          return 1;
+        }
+        if (right.finalScore === null) {
+          return -1;
+        }
+        return (left.finalScore - right.finalScore) * factor;
+      }
+      if (sortKey === "diff") {
+        const leftDiff =
+          left.visibleGrades.length >= 2 ? left.diff.totalDiff : null;
+        const rightDiff =
+          right.visibleGrades.length >= 2 ? right.diff.totalDiff : null;
+        if (leftDiff === null && rightDiff === null) {
+          return left.originalIndex - right.originalIndex;
+        }
+        if (leftDiff === null) {
+          return 1;
+        }
+        if (rightDiff === null) {
+          return -1;
+        }
+        return (leftDiff - rightDiff) * factor;
+      }
+      const rankStatus = (status: boolean | null): number =>
+        status === true ? 2 : status === false ? 1 : 0;
+      return (
+        (rankStatus(left.passStatus) - rankStatus(right.passStatus)) * factor
+      );
+    });
+    return copy;
+  }, [filteredRows, sortDir, sortKey]);
+
+  const handleSortToggle = (key: SortKey): void => {
+    setCurrentPage(1);
+    if (sortKey !== key) {
+      setSortKey(key);
+      setSortDir("asc");
+      return;
+    }
+    if (sortDir === "asc") {
+      setSortDir("desc");
+      return;
+    }
+    setSortKey("index");
+    setSortDir("asc");
+  };
+
+  const renderSortIcon = (key: SortKey): ReactElement => {
+    if (sortKey !== key) {
+      return <ArrowUpDownIcon className="w-3 h-3 opacity-40" />;
+    }
+    return sortDir === "asc" ? (
+      <ArrowUpIcon className="w-3 h-3 text-primary" />
+    ) : (
+      <ArrowDownIcon className="w-3 h-3 text-primary" />
+    );
+  };
+
+  const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize));
+  const visibleRows = sortedRows.slice(
     (currentPage - 1) * pageSize,
     currentPage * pageSize,
   );
@@ -399,21 +492,88 @@ export function DashboardView({
           </caption>
           <thead className="bg-base-200 text-xs uppercase tracking-wider">
             <tr>
-              <th scope="col">Submission</th>
-              <th scope="col">Status</th>
+              <th scope="col" className="w-12">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                  onClick={() => {
+                    handleSortToggle("index");
+                  }}
+                >
+                  <span>#</span>
+                  {renderSortIcon("index")}
+                </button>
+              </th>
+              <th scope="col">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                  onClick={() => {
+                    handleSortToggle("submission");
+                  }}
+                >
+                  <span>Submission</span>
+                  {renderSortIcon("submission")}
+                </button>
+              </th>
+              <th scope="col">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                  onClick={() => {
+                    handleSortToggle("status");
+                  }}
+                >
+                  <span>Status</span>
+                  {renderSortIcon("status")}
+                </button>
+              </th>
               <th scope="col">Reviews</th>
-              <th scope="col">Final</th>
-              <th scope="col">Diff</th>
-              <th scope="col">Result</th>
+              <th scope="col">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                  onClick={() => {
+                    handleSortToggle("final");
+                  }}
+                >
+                  <span>Final</span>
+                  {renderSortIcon("final")}
+                </button>
+              </th>
+              <th scope="col">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                  onClick={() => {
+                    handleSortToggle("diff");
+                  }}
+                >
+                  <span>Diff</span>
+                  {renderSortIcon("diff")}
+                </button>
+              </th>
+              <th scope="col">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                  onClick={() => {
+                    handleSortToggle("result");
+                  }}
+                >
+                  <span>Result</span>
+                  {renderSortIcon("result")}
+                </button>
+              </th>
               <th scope="col" className="text-right">
                 Action
               </th>
             </tr>
           </thead>
           <tbody>
-            {filteredRows.length === 0 && (
+            {sortedRows.length === 0 && (
               <tr>
-                <td colSpan={7} className="text-center py-8 opacity-70 text-xs">
+                <td colSpan={8} className="text-center py-8 opacity-70 text-xs">
                   No submissions match the current filter.
                 </td>
               </tr>
@@ -430,7 +590,17 @@ export function DashboardView({
                 row.diff.hasCriterionDiffWarning;
 
               return (
-                <tr key={row.item.id} className="hover:bg-base-200/60">
+                <tr
+                  key={row.item.id}
+                  className={
+                    hasDiffWarning
+                      ? "bg-warning/10 hover:bg-warning/15"
+                      : "hover:bg-base-200/60"
+                  }
+                >
+                  <td className="font-mono text-xs opacity-70 tabular-nums">
+                    {row.originalIndex}
+                  </td>
                   <td className="max-w-xs">
                     <div
                       className="font-semibold truncate"
@@ -444,42 +614,16 @@ export function DashboardView({
                     </div>
                   </td>
                   <td>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="badge badge-outline badge-sm font-mono whitespace-nowrap">
-                        {row.rawCount} / {snapshot.config.rules.judgesPerItem}
-                      </span>
-                      {row.activeLock !== undefined && (
-                        <span className="badge badge-secondary badge-sm">
-                          Locked: {row.activeLock.judgeName}
-                        </span>
-                      )}
-                      {isHost && row.activeLock !== undefined && (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-outline"
-                          onClick={() => {
-                            if (row.activeLock !== undefined) {
-                              setUnlockTarget({
-                                itemId: row.item.id,
-                                holderName: row.activeLock.judgeName,
-                                ...(row.activeLock.judgeId !== undefined
-                                  ? { holderId: row.activeLock.judgeId }
-                                  : {}),
-                              });
-                            }
-                          }}
-                        >
-                          Unlock
-                        </button>
-                      )}
-                    </div>
+                    <span className="badge badge-outline badge-sm font-mono whitespace-nowrap">
+                      {row.rawCount} / {snapshot.config.rules.judgesPerItem}
+                    </span>
                   </td>
                   <td>
-                    <div className="flex flex-wrap items-center gap-1">
+                    <div className="flex flex-col items-start gap-1">
                       {row.visibleGrades.map((grade) => (
                         <span
                           key={grade.id}
-                          className="badge badge-neutral badge-sm font-mono whitespace-nowrap max-w-44 truncate"
+                          className="badge badge-neutral badge-sm font-mono whitespace-nowrap max-w-48 truncate"
                           title={`${judgeLabels.get(grade.id) ?? grade.judgeName}: ${String(grade.totalScore)}`}
                         >
                           {judgeLabels.get(grade.id) ?? grade.judgeName}:{" "}
@@ -492,18 +636,40 @@ export function DashboardView({
                       {hasComments && (
                         <span className="text-xs opacity-60">Note</span>
                       )}
+                      {row.activeLock !== undefined && (
+                        <div className="flex items-center gap-1.5">
+                          <span className="badge badge-secondary badge-sm">
+                            Locked: {row.activeLock.judgeName}
+                          </span>
+                          {isHost && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-outline"
+                              onClick={() => {
+                                if (row.activeLock !== undefined) {
+                                  setUnlockTarget({
+                                    itemId: row.item.id,
+                                    holderName: row.activeLock.judgeName,
+                                    ...(row.activeLock.judgeId !== undefined
+                                      ? { holderId: row.activeLock.judgeId }
+                                      : {}),
+                                  });
+                                }
+                              }}
+                            >
+                              Unlock
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </td>
                   <td className="font-mono font-semibold tabular-nums">
                     {row.finalScore ?? "-"}
                   </td>
-                  <td>
+                  <td className="font-mono tabular-nums">
                     {row.visibleGrades.length >= 2 ? (
-                      <span
-                        className={`badge badge-sm font-mono ${
-                          hasDiffWarning ? "badge-secondary" : "badge-ghost"
-                        }`}
-                      >
+                      <span className={hasDiffWarning ? "font-semibold" : ""}>
                         {row.diff.totalDiff}
                       </span>
                     ) : (
@@ -512,15 +678,19 @@ export function DashboardView({
                   </td>
                   <td>
                     {row.passStatus === null && (
-                      <span className="badge badge-ghost badge-sm">
+                      <span className="badge badge-ghost badge-sm w-16 justify-center">
                         Pending
                       </span>
                     )}
                     {row.passStatus === true && (
-                      <span className="badge badge-primary badge-sm">Pass</span>
+                      <span className="badge badge-primary badge-sm w-16 justify-center">
+                        Pass
+                      </span>
                     )}
                     {row.passStatus === false && (
-                      <span className="badge badge-error badge-sm">Fail</span>
+                      <span className="badge badge-error badge-sm w-16 justify-center">
+                        Fail
+                      </span>
                     )}
                   </td>
                   <td className="text-right space-x-1.5 whitespace-nowrap">

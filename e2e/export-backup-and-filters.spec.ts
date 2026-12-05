@@ -33,7 +33,7 @@ test.describe("Dashboard filters, Excel export, and JSON backup", () => {
     });
 
     await openItemGrading(page, "EXP-1");
-    await page.getByRole("spinbutton", { name: "Impact" }).fill("8");
+    await page.getByRole("textbox", { name: "Impact" }).fill("8");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Export Backup Room" }),

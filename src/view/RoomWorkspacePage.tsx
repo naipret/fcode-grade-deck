@@ -5,6 +5,7 @@ import type { RoomSnapshot, SubmissionItem } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { PasswordInput } from "./components/PasswordInput";
 import {
   MAX_JUDGE_NAME_LENGTH,
   MAX_PASSWORD_LENGTH,
@@ -218,9 +219,8 @@ export function RoomWorkspacePage({
                 </span>
               </span>
             </label>
-            <input
+            <PasswordInput
               id="direct-room-password"
-              type="password"
               autoComplete="current-password"
               className="input input-bordered w-full"
               minLength={MIN_PASSWORD_LENGTH}

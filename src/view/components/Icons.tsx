@@ -1,5 +1,10 @@
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ChevronLeft,
+  Eye,
+  EyeOff,
   GitCompare,
   LayoutDashboard,
   LayoutGrid,
@@ -121,4 +126,64 @@ export function MenuIcon({
   className = "w-4 h-4 shrink-0",
 }: IconProps): ReactElement {
   return <Menu aria-hidden="true" className={className} />;
+}
+
+/**
+ * Renders the eye icon to show password text.
+ *
+ * @param props optional SVG class name
+ * @returns icon element
+ */
+export function EyeIcon({
+  className = "w-4 h-4 shrink-0",
+}: IconProps): ReactElement {
+  return <Eye aria-hidden="true" className={className} />;
+}
+
+/**
+ * Renders the eye-off icon to hide password text.
+ *
+ * @param props optional SVG class name
+ * @returns icon element
+ */
+export function EyeOffIcon({
+  className = "w-4 h-4 shrink-0",
+}: IconProps): ReactElement {
+  return <EyeOff aria-hidden="true" className={className} />;
+}
+
+/**
+ * Renders the unsorted column indicator icon.
+ *
+ * @param props optional SVG class name
+ * @returns icon element
+ */
+export function ArrowUpDownIcon({
+  className = "w-3.5 h-3.5 shrink-0",
+}: IconProps): ReactElement {
+  return <ArrowUpDown aria-hidden="true" className={className} />;
+}
+
+/**
+ * Renders the ascending sort indicator icon.
+ *
+ * @param props optional SVG class name
+ * @returns icon element
+ */
+export function ArrowUpIcon({
+  className = "w-3.5 h-3.5 shrink-0",
+}: IconProps): ReactElement {
+  return <ArrowUp aria-hidden="true" className={className} />;
+}
+
+/**
+ * Renders the descending sort indicator icon.
+ *
+ * @param props optional SVG class name
+ * @returns icon element
+ */
+export function ArrowDownIcon({
+  className = "w-3.5 h-3.5 shrink-0",
+}: IconProps): ReactElement {
+  return <ArrowDown aria-hidden="true" className={className} />;
 }

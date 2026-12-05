@@ -94,7 +94,7 @@ test.describe("Collaborative grading, diff, and host management", () => {
       await expect(judgePage.getByText("Locked by Host Judge.")).toBeVisible();
       await judgePage.getByRole("button", { name: "Back" }).click();
 
-      await hostPage.getByRole("spinbutton", { name: "Execution" }).fill("10");
+      await hostPage.getByRole("textbox", { name: "Execution" }).fill("10");
       await hostPage.getByLabel("Comment").fill("Strong delivery");
       await hostPage.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
@@ -103,7 +103,7 @@ test.describe("Collaborative grading, diff, and host management", () => {
 
       await openItemGrading(judgePage, "TEAM-1");
       await expect(judgePage.getByText("Locked")).toBeVisible();
-      await judgePage.getByRole("spinbutton", { name: "Execution" }).fill("2");
+      await judgePage.getByRole("textbox", { name: "Execution" }).fill("2");
       await judgePage.getByLabel("Comment").fill("Needs improvement");
       await judgePage
         .getByRole("button", { name: "Save", exact: true })

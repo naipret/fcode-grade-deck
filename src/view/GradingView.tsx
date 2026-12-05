@@ -105,6 +105,7 @@ export function GradingView({
   );
 
   const [scores, setScores] = useState<Record<string, number>>(initial.scores);
+  const [scoreDrafts, setScoreDrafts] = useState<Record<string, string>>({});
   const [comment, setComment] = useState<string>(initial.comment);
   const restoredDraft = initial.restoredDraft;
   const [lockState, setLockState] = useState<{
@@ -316,6 +317,9 @@ export function GradingView({
           >
             {item.id} · {item.name}
           </span>
+          {item.tag.length > 0 && (
+            <span className="badge badge-outline badge-xs">{item.tag}</span>
+          )}
           {lockState.status === "held" && (
             <span className="badge badge-primary badge-xs">Locked</span>
           )}
@@ -436,6 +440,10 @@ export function GradingView({
                   const inputId = `score-${criterion.id}`;
                   const notesId = `notes-${criterion.id}`;
                   const currentScore = scores[criterion.id] ?? 0;
+                  const draftValue = scoreDrafts[criterion.id];
+                  const effectiveMin = snapshot.config.rules.allowNegativeScores
+                    ? criterion.minScore
+                    : Math.max(0, criterion.minScore ?? 0);
                   return (
                     <div
                       key={criterion.id}
@@ -443,12 +451,23 @@ export function GradingView({
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex-1 min-w-0">
-                          <label
-                            htmlFor={inputId}
-                            className="font-semibold text-sm block"
-                          >
-                            {criterion.name}
-                          </label>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label
+                              htmlFor={inputId}
+                              className="font-semibold text-sm"
+                            >
+                              {criterion.name}
+                            </label>
+                            <span className="badge badge-ghost badge-xs font-mono">
+                              Min{" "}
+                              {effectiveMin === null
+                                ? "?"
+                                : String(effectiveMin)}
+                            </span>
+                            <span className="badge badge-ghost badge-xs font-mono">
+                              Max {criterion.maxScore}
+                            </span>
+                          </div>
                           {criterion.description.length > 0 && (
                             <p className="text-xs opacity-75 mt-0.5 leading-relaxed">
                               {criterion.description}
@@ -466,21 +485,50 @@ export function GradingView({
 
                         <input
                           id={inputId}
-                          type="number"
-                          step="any"
-                          max={criterion.maxScore}
-                          min={criterion.minScore ?? undefined}
+                          type="text"
+                          inputMode="decimal"
                           aria-describedby={
                             criterion.notes.length > 0 ? notesId : undefined
                           }
                           className="input input-bordered input-sm w-20 text-right font-mono font-semibold tabular-nums shrink-0"
-                          value={currentScore}
+                          value={draftValue ?? String(currentScore)}
                           onChange={(event) => {
-                            const parsed = Number(event.target.value);
+                            const raw = event.target.value.trim();
+                            if (
+                              raw !== "" &&
+                              raw !== "-" &&
+                              raw !== "." &&
+                              raw !== "-." &&
+                              !/^-?\d*\.?\d*$/.test(raw)
+                            ) {
+                              return;
+                            }
+                            setScoreDrafts((prev) => ({
+                              ...prev,
+                              [criterion.id]: raw,
+                            }));
+                            if (
+                              raw === "" ||
+                              raw === "-" ||
+                              raw === "." ||
+                              raw === "-."
+                            ) {
+                              return;
+                            }
+                            const parsed = Number(raw);
                             if (Number.isFinite(parsed)) {
                               setHasUnsavedChanges(true);
                               handleCriterionScoreChange(criterion, parsed);
                             }
+                          }}
+                          onBlur={() => {
+                            setScoreDrafts((prev) =>
+                              Object.fromEntries(
+                                Object.entries(prev).filter(
+                                  ([key]) => key !== criterion.id,
+                                ),
+                              ),
+                            );
                           }}
                         />
                       </div>

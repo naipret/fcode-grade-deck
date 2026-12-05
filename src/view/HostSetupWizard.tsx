@@ -53,6 +53,7 @@ import {
 } from "../util/TabularParser";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ModalDialog } from "./components/ModalDialog";
+import { PasswordInput } from "./components/PasswordInput";
 import { navigateToHash } from "./RouterHelper";
 
 interface HostSetupWizardProps {
@@ -119,6 +120,7 @@ function deriveNameFromFilename(fileName: string): {
 export function HostSetupWizard({
   controller,
   initialJudgeName,
+  judgeId,
   onJudgeNameChange,
   onRoomReady,
 }: HostSetupWizardProps): ReactElement {
@@ -699,6 +701,7 @@ export function HostSetupWizard({
         roomId: roomId.trim() || generateRoomId(),
         title: title.trim() || "Grading Session",
         hostName: trimmedHost,
+        hostId: judgeId,
         password: password.trim(),
         hostPassword: hostPassword.trim(),
         rules: nextRules,
@@ -895,9 +898,8 @@ export function HostSetupWizard({
                     </span>
                   </span>
                 </label>
-                <input
+                <PasswordInput
                   id="host-room-password"
-                  type="password"
                   autoComplete="new-password"
                   minLength={MIN_PASSWORD_LENGTH}
                   maxLength={MAX_PASSWORD_LENGTH}
@@ -920,9 +922,8 @@ export function HostSetupWizard({
                     </span>
                   </span>
                 </label>
-                <input
+                <PasswordInput
                   id="host-host-password"
-                  type="password"
                   autoComplete="new-password"
                   minLength={MIN_PASSWORD_LENGTH}
                   maxLength={MAX_PASSWORD_LENGTH}
