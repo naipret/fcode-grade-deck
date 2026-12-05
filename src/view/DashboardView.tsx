@@ -586,9 +586,6 @@ export function DashboardView({
               const formatLabel =
                 row.item.media?.kind ??
                 (row.item.externalUrl.length > 0 ? "link" : "none");
-              const hasComments = row.visibleGrades.some(
-                (grade) => grade.comment.trim().length > 0,
-              );
               const hasDiffWarning =
                 row.diff.hasTotalDiffWarning ||
                 row.diff.hasCriterionDiffWarning;
@@ -624,26 +621,43 @@ export function DashboardView({
                   </td>
                   <td>
                     <div className="flex flex-col items-start gap-1">
-                      {row.visibleGrades.map((grade) => (
-                        <span
-                          key={grade.id}
-                          className="badge badge-neutral badge-sm font-mono whitespace-nowrap max-w-48 truncate"
-                          title={`${judgeLabels.get(grade.id) ?? grade.judgeName}: ${String(grade.totalScore)}`}
-                        >
-                          {judgeLabels.get(grade.id) ?? grade.judgeName}:{" "}
-                          {grade.totalScore}
-                        </span>
-                      ))}
+                      {row.visibleGrades.map((grade) => {
+                        const label =
+                          judgeLabels.get(grade.id) ?? grade.judgeName;
+                        const trimmedComment = grade.comment.trim();
+                        return (
+                          <div
+                            key={grade.id}
+                            className="flex items-center gap-1.5"
+                          >
+                            <span
+                              className="badge badge-neutral badge-sm font-mono whitespace-nowrap max-w-48 truncate"
+                              title={`${label}: ${String(grade.totalScore)}`}
+                            >
+                              {label}: {grade.totalScore}
+                            </span>
+                            {trimmedComment.length > 0 && (
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-outline"
+                                title={trimmedComment}
+                                onClick={() => {
+                                  onOpenItemDiff(row.item);
+                                }}
+                              >
+                                Note
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                       {row.visibleGrades.length === 0 && row.rawCount > 0 && (
                         <span className="text-xs opacity-60">Blind</span>
                       )}
-                      {hasComments && (
-                        <span className="text-xs opacity-60">Note</span>
-                      )}
                       {row.activeLock !== undefined && (
                         <div className="flex items-center gap-1.5">
-                          <span className="badge badge-secondary badge-sm">
-                            Locked: {row.activeLock.judgeName}
+                          <span className="badge badge-secondary badge-sm font-mono">
+                            {row.activeLock.judgeName}: Locked
                           </span>
                           {isHost && (
                             <button

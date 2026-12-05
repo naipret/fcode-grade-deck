@@ -89,7 +89,7 @@ test.describe("Collaborative grading, diff, and host management", () => {
       await openItemGrading(hostPage, "TEAM-1");
       await expect(hostPage.getByText("Locked")).toBeVisible();
 
-      await expect(judgePage.getByText("Locked: Host Judge")).toBeVisible();
+      await expect(judgePage.getByText("Host Judge: Locked")).toBeVisible();
       await openItemGrading(judgePage, "TEAM-1");
       await expect(judgePage.getByText("Locked by Host Judge.")).toBeVisible();
       await judgePage.getByRole("button", { name: "Back" }).click();
