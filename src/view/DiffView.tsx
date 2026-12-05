@@ -345,15 +345,12 @@ export function DiffView({
                   summary.hasTotalDiffWarning ||
                   summary.hasCriterionDiffWarning;
                 return (
-                  <tr
-                    key={summary.item.id}
-                    className={
-                      isFlagged
-                        ? "bg-warning/10 hover:bg-warning/15"
-                        : "hover:bg-base-200/60"
-                    }
-                  >
-                    <td className="font-mono text-xs opacity-70 tabular-nums">
+                  <tr key={summary.item.id} className="hover:bg-base-200/60">
+                    <td
+                      className={`font-mono text-xs opacity-70 tabular-nums ${
+                        isFlagged ? "border-l-4 border-l-warning" : ""
+                      }`}
+                    >
                       {originalIndex}
                     </td>
                     <td className="font-mono text-xs">{summary.item.id}</td>
@@ -361,10 +358,22 @@ export function DiffView({
                       {summary.item.name}
                     </td>
                     <td className="font-mono">{summary.grades.length}</td>
-                    <td className="font-mono tabular-nums">
+                    <td
+                      className={`font-mono tabular-nums ${
+                        summary.hasTotalDiffWarning
+                          ? "text-warning font-bold"
+                          : ""
+                      }`}
+                    >
                       {summary.totalDiff}
                     </td>
-                    <td className="font-mono tabular-nums">
+                    <td
+                      className={`font-mono tabular-nums ${
+                        summary.hasCriterionDiffWarning
+                          ? "text-warning font-bold"
+                          : ""
+                      }`}
+                    >
                       {summary.maxCriterionDiff}
                     </td>
                     <td>
@@ -505,21 +514,26 @@ export function DiffView({
           </thead>
           <tbody>
             {itemDiff.criterionEntries.map((entry) => (
-              <tr
-                key={entry.criterion.id}
-                className={
-                  entry.exceedsThreshold
-                    ? "bg-warning/10 hover:bg-warning/15"
-                    : ""
-                }
-              >
-                <td className="font-medium">{entry.criterion.name}</td>
+              <tr key={entry.criterion.id} className="hover:bg-base-200/60">
+                <td
+                  className={`font-medium ${
+                    entry.exceedsThreshold ? "border-l-4 border-l-warning" : ""
+                  }`}
+                >
+                  {entry.criterion.name}
+                </td>
                 {itemGrades.map((grade) => (
                   <td key={grade.id} className="font-mono tabular-nums">
                     {grade.scores[entry.criterion.id] ?? 0}
                   </td>
                 ))}
-                <td className="text-right font-mono font-semibold tabular-nums">
+                <td
+                  className={`text-right font-mono tabular-nums ${
+                    entry.exceedsThreshold
+                      ? "text-warning font-bold"
+                      : "font-semibold"
+                  }`}
+                >
                   {entry.diff}
                 </td>
               </tr>

@@ -591,15 +591,12 @@ export function DashboardView({
                 row.diff.hasCriterionDiffWarning;
 
               return (
-                <tr
-                  key={row.item.id}
-                  className={
-                    hasDiffWarning
-                      ? "bg-warning/10 hover:bg-warning/15"
-                      : "hover:bg-base-200/60"
-                  }
-                >
-                  <td className="font-mono text-xs opacity-70 tabular-nums">
+                <tr key={row.item.id} className="hover:bg-base-200/60">
+                  <td
+                    className={`font-mono text-xs opacity-70 tabular-nums ${
+                      hasDiffWarning ? "border-l-4 border-l-warning" : ""
+                    }`}
+                  >
                     {row.originalIndex}
                   </td>
                   <td className="max-w-xs">
@@ -687,7 +684,11 @@ export function DashboardView({
                   </td>
                   <td className="font-mono tabular-nums">
                     {row.visibleGrades.length >= 2 ? (
-                      <span className={hasDiffWarning ? "font-semibold" : ""}>
+                      <span
+                        className={
+                          hasDiffWarning ? "text-warning font-bold" : ""
+                        }
+                      >
                         {row.diff.totalDiff}
                       </span>
                     ) : (
