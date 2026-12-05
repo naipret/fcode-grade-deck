@@ -5,7 +5,7 @@ import type {
 } from "../model/DomainTypes";
 import { createExcelWorkbook } from "../util/ExcelJsHelper";
 import { escapeCsvCell } from "../util/TabularParser";
-import { computeItemDiff } from "./DiffEngine";
+import { computeItemDiff, isItemDiffFlagged } from "./DiffEngine";
 import {
   aggregateScores,
   buildDisambiguatedJudgeLabels,
@@ -195,8 +195,9 @@ function buildSummaryRow(
     snapshot.config.rules,
   );
   const passStatus = isPassScore(finalScore, snapshot.config.rules.passCutoff);
-  const warningLabel =
-    diff.hasTotalDiffWarning || diff.hasCriterionDiffWarning ? "Yes" : "No";
+  const warningLabel = isItemDiffFlagged(diff, snapshot.config.rules)
+    ? "Yes"
+    : "No";
 
   row.push(
     finalScore ?? "",

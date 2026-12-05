@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { ReactElement } from "react";
-import { computeItemDiff } from "../controller/DiffEngine";
+import { computeItemDiff, isItemDiffFlagged } from "../controller/DiffEngine";
 import type { RoomController } from "../controller/RoomController";
 import {
   aggregateScores,
@@ -166,8 +166,8 @@ export function DashboardView({
     scoredRows.length > 0
       ? Math.round((passingCount / scoredRows.length) * 100)
       : 0;
-  const highDiffCount = itemRows.filter(
-    (row) => row.diff.hasTotalDiffWarning || row.diff.hasCriterionDiffWarning,
+  const highDiffCount = itemRows.filter((row) =>
+    isItemDiffFlagged(row.diff, snapshot.config.rules),
   ).length;
 
   const filteredRows = useMemo(() => {
@@ -192,11 +192,11 @@ export function DashboardView({
         return row.rawCount >= target;
       }
       if (filterTab === "high_diff") {
-        return row.diff.hasTotalDiffWarning || row.diff.hasCriterionDiffWarning;
+        return isItemDiffFlagged(row.diff, snapshot.config.rules);
       }
       return true;
     });
-  }, [filterTab, itemRows, searchQuery, snapshot.config.rules.judgesPerItem]);
+  }, [filterTab, itemRows, searchQuery, snapshot.config.rules]);
 
   const sortedRows = useMemo(() => {
     const copy = [...filteredRows];
@@ -586,17 +586,21 @@ export function DashboardView({
               const formatLabel =
                 row.item.media?.kind ??
                 (row.item.externalUrl.length > 0 ? "link" : "none");
-              const hasDiffWarning =
-                row.diff.hasTotalDiffWarning ||
-                row.diff.hasCriterionDiffWarning;
+              const hasDiffWarning = isItemDiffFlagged(
+                row.diff,
+                snapshot.config.rules,
+              );
 
               return (
-                <tr key={row.item.id} className="hover:bg-base-200/60">
-                  <td
-                    className={`font-mono text-xs opacity-70 tabular-nums ${
-                      hasDiffWarning ? "border-l-4 border-l-warning" : ""
-                    }`}
-                  >
+                <tr
+                  key={row.item.id}
+                  className={
+                    hasDiffWarning
+                      ? "bg-warning/10 hover:bg-warning/15"
+                      : "hover:bg-base-200/60"
+                  }
+                >
+                  <td className="font-mono text-xs opacity-70 tabular-nums">
                     {row.originalIndex}
                   </td>
                   <td className="max-w-xs">

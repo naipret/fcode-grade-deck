@@ -36,6 +36,7 @@ export function createDefaultRoomRules(): RoomRules {
     allowRegrading: true,
     totalDiffThreshold: 15,
     criterionDiffThreshold: 5,
+    diffWarningMode: "total_and_criterion",
     passCutoff: 50,
     allowNegativeScores: true,
     lockTimeoutSeconds: 180,

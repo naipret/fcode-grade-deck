@@ -14,6 +14,11 @@ export type VisibilityMode = "public" | "blind";
 export type AssignmentMode = "random" | "manual";
 
 /**
+ * Defines which score discrepancies trigger a warning flag on submissions.
+ */
+export type DiffWarningMode = "total_and_criterion" | "total_only";
+
+/**
  * Defines supported media classification categories for submission items.
  */
 export type MediaKind = "pdf" | "image" | "video" | "link" | "binary" | "none";
@@ -66,6 +71,7 @@ export interface RoomRules {
   allowRegrading: boolean;
   totalDiffThreshold: number;
   criterionDiffThreshold: number;
+  diffWarningMode?: DiffWarningMode;
   passCutoff: number;
   allowNegativeScores: boolean;
   lockTimeoutSeconds: number;

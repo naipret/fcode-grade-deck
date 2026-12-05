@@ -23,6 +23,7 @@ import type {
   AssignmentMode,
   ColumnMapping,
   Criterion,
+  DiffWarningMode,
   MediaUploadEntry,
   RoomRules,
   Rubric,
@@ -1474,7 +1475,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-total-diff" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Total Diff
-                    <HelpTooltip text="Flag an item when total score spread reaches this threshold." />
+                    <HelpTooltip text="Maximum allowed difference between judges' total scores before warning." />
                   </span>
                 </label>
                 <input
@@ -1500,7 +1501,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-criterion-diff" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Criterion Diff
-                    <HelpTooltip text="Flag an item when any single criterion differs by this amount." />
+                    <HelpTooltip text="Maximum allowed difference between judges on a single criterion before warning." />
                   </span>
                 </label>
                 <input
@@ -1520,6 +1521,31 @@ export function HostSetupWizard({
                     }));
                   }}
                 />
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-diff-warning" className="label py-1">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Diff Warning
+                    <HelpTooltip text="Warn when total score or any single criterion exceeds its limit, or warn on total score only." />
+                  </span>
+                </label>
+                <select
+                  id="rule-diff-warning"
+                  className="select select-bordered select-sm w-full"
+                  value={rules.diffWarningMode ?? "total_and_criterion"}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      diffWarningMode: event.target.value as DiffWarningMode,
+                    }));
+                  }}
+                >
+                  <option value="total_and_criterion">
+                    Total and Criterion
+                  </option>
+                  <option value="total_only">Total Only</option>
+                </select>
               </div>
 
               <div className="form-control">

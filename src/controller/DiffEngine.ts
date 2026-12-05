@@ -129,3 +129,20 @@ function computeNumericSpread(values: readonly number[]): number {
   }
   return Math.round((maxValue - minValue) * 100) / 100;
 }
+
+/**
+ * Evaluates whether a submission item should be flagged according to the room's diffWarningMode rule.
+ *
+ * @param diff computed item diff summary
+ * @param rules active room rules
+ * @returns true when the item triggers the configured diff warning
+ */
+export function isItemDiffFlagged(
+  diff: ItemDiffSummary,
+  rules: RoomRules,
+): boolean {
+  if ((rules.diffWarningMode ?? "total_and_criterion") === "total_only") {
+    return diff.hasTotalDiffWarning;
+  }
+  return diff.hasTotalDiffWarning || diff.hasCriterionDiffWarning;
+}

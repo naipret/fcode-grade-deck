@@ -53,6 +53,14 @@ export const RubricSchema = z.object({
 });
 
 /**
+ * Validates which score discrepancies trigger a warning flag on submissions.
+ */
+export const DiffWarningModeSchema = z.enum([
+  "total_and_criterion",
+  "total_only",
+]);
+
+/**
  * Validates configurable operational room rules.
  */
 export const RoomRulesSchema = z.object({
@@ -66,6 +74,7 @@ export const RoomRulesSchema = z.object({
   allowRegrading: z.boolean(),
   totalDiffThreshold: z.number().min(0),
   criterionDiffThreshold: z.number().min(0),
+  diffWarningMode: DiffWarningModeSchema.optional(),
   passCutoff: z.number(),
   allowNegativeScores: z.boolean(),
   lockTimeoutSeconds: z

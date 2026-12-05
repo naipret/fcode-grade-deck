@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeGlobalDiff,
   computeItemDiff,
+  isItemDiffFlagged,
 } from "../src/controller/DiffEngine";
 import {
   aggregateScores,
@@ -249,6 +250,27 @@ describe("DiffEngine", () => {
     expect(global).toHaveLength(2);
     expect(global[0]?.item.id).toBe("ITEM-B");
     expect(global[1]?.item.id).toBe("ITEM-A");
+
+    const splitGrades: GradeRecord[] = [
+      makeGrade("ITEM-A", "Judge1", 40, 25, 0),
+      makeGrade("ITEM-A", "Judge2", 34, 31, 0),
+    ];
+    const splitDiff = computeItemDiff(
+      itemA,
+      splitGrades,
+      SYNTHETIC_RUBRIC,
+      rules,
+    );
+    expect(splitDiff.totalDiff).toBe(0);
+    expect(splitDiff.hasTotalDiffWarning).toBe(false);
+    expect(splitDiff.hasCriterionDiffWarning).toBe(true);
+    expect(isItemDiffFlagged(splitDiff, rules)).toBe(true);
+    expect(
+      isItemDiffFlagged(splitDiff, {
+        ...rules,
+        diffWarningMode: "total_only",
+      }),
+    ).toBe(false);
   });
 
   it("filters Blind Mode snapshots at the transport boundary while preserving item grade counts", async () => {

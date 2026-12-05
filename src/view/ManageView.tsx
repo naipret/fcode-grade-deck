@@ -16,6 +16,7 @@ import {
 import type {
   AggregationMode,
   AssignmentMode,
+  DiffWarningMode,
   MediaUploadEntry,
   RoomRules,
   RoomSnapshot,
@@ -117,6 +118,9 @@ export function ManageView({
   );
   const [criterionDiffThreshold, setCriterionDiffThreshold] = useState(
     String(snapshot.config.rules.criterionDiffThreshold),
+  );
+  const [diffWarningMode, setDiffWarningMode] = useState<DiffWarningMode>(
+    snapshot.config.rules.diffWarningMode ?? "total_and_criterion",
   );
   const [allowRegrading, setAllowRegrading] = useState(
     snapshot.config.rules.allowRegrading,
@@ -422,6 +426,7 @@ export function ManageView({
         aggregation,
         totalDiffThreshold: parsedTotalDiff,
         criterionDiffThreshold: parsedCriterionDiff,
+        diffWarningMode,
         allowRegrading,
         allowNegativeScores,
       };
@@ -987,7 +992,7 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-total-diff">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Total Diff
-                    <HelpTooltip text="Flag an item when total score spread reaches this threshold." />
+                    <HelpTooltip text="Maximum allowed difference between judges' total scores before warning." />
                   </span>
                 </label>
                 <input
@@ -1011,7 +1016,7 @@ export function ManageView({
                 >
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Criterion Diff
-                    <HelpTooltip text="Flag an item when any single criterion differs by this amount." />
+                    <HelpTooltip text="Maximum allowed difference between judges on a single criterion before warning." />
                   </span>
                 </label>
                 <input
@@ -1026,6 +1031,31 @@ export function ManageView({
                   }}
                   required
                 />
+              </div>
+
+              <div className="form-control">
+                <label
+                  className="label py-1"
+                  htmlFor="manage-rule-diff-warning"
+                >
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Diff Warning
+                    <HelpTooltip text="Warn when total score or any single criterion exceeds its limit, or warn on total score only." />
+                  </span>
+                </label>
+                <select
+                  id="manage-rule-diff-warning"
+                  className="select select-bordered select-sm w-full"
+                  value={diffWarningMode}
+                  onChange={(event) => {
+                    setDiffWarningMode(event.target.value as DiffWarningMode);
+                  }}
+                >
+                  <option value="total_and_criterion">
+                    Total and Criterion
+                  </option>
+                  <option value="total_only">Total Only</option>
+                </select>
               </div>
 
               <div className="form-control">

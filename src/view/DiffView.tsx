@@ -1,6 +1,10 @@
 import { useMemo, useState } from "react";
 import type { ReactElement } from "react";
-import { computeGlobalDiff, computeItemDiff } from "../controller/DiffEngine";
+import {
+  computeGlobalDiff,
+  computeItemDiff,
+  isItemDiffFlagged,
+} from "../controller/DiffEngine";
 import type { RoomController } from "../controller/RoomController";
 import {
   buildDisambiguatedJudgeLabels,
@@ -149,19 +153,16 @@ export function DiffView({
           factor
         );
       }
-      const leftFlag =
-        left.summary.hasTotalDiffWarning || left.summary.hasCriterionDiffWarning
-          ? 1
-          : 0;
-      const rightFlag =
-        right.summary.hasTotalDiffWarning ||
-        right.summary.hasCriterionDiffWarning
-          ? 1
-          : 0;
+      const leftFlag = isItemDiffFlagged(left.summary, snapshot.config.rules)
+        ? 1
+        : 0;
+      const rightFlag = isItemDiffFlagged(right.summary, snapshot.config.rules)
+        ? 1
+        : 0;
       return (leftFlag - rightFlag) * factor;
     });
     return rows;
-  }, [globalDiffs, itemIndexMap, sortDir, sortKey]);
+  }, [globalDiffs, itemIndexMap, snapshot.config.rules, sortDir, sortKey]);
 
   const handleSortToggle = (key: DiffSortKey): void => {
     if (sortKey !== key) {
@@ -341,16 +342,20 @@ export function DiffView({
                 </tr>
               )}
               {sortedDiffs.map(({ summary, originalIndex }) => {
-                const isFlagged =
-                  summary.hasTotalDiffWarning ||
-                  summary.hasCriterionDiffWarning;
+                const isFlagged = isItemDiffFlagged(
+                  summary,
+                  snapshot.config.rules,
+                );
                 return (
-                  <tr key={summary.item.id} className="hover:bg-base-200/60">
-                    <td
-                      className={`font-mono text-xs opacity-70 tabular-nums ${
-                        isFlagged ? "border-l-4 border-l-warning" : ""
-                      }`}
-                    >
+                  <tr
+                    key={summary.item.id}
+                    className={
+                      isFlagged
+                        ? "bg-warning/10 hover:bg-warning/15"
+                        : "hover:bg-base-200/60"
+                    }
+                  >
+                    <td className="font-mono text-xs opacity-70 tabular-nums">
                       {originalIndex}
                     </td>
                     <td className="font-mono text-xs">{summary.item.id}</td>
@@ -514,14 +519,15 @@ export function DiffView({
           </thead>
           <tbody>
             {itemDiff.criterionEntries.map((entry) => (
-              <tr key={entry.criterion.id} className="hover:bg-base-200/60">
-                <td
-                  className={`font-medium ${
-                    entry.exceedsThreshold ? "border-l-4 border-l-warning" : ""
-                  }`}
-                >
-                  {entry.criterion.name}
-                </td>
+              <tr
+                key={entry.criterion.id}
+                className={
+                  entry.exceedsThreshold
+                    ? "bg-warning/10 hover:bg-warning/15"
+                    : "hover:bg-base-200/60"
+                }
+              >
+                <td className="font-medium">{entry.criterion.name}</td>
                 {itemGrades.map((grade) => (
                   <td key={grade.id} className="font-mono tabular-nums">
                     {grade.scores[entry.criterion.id] ?? 0}
