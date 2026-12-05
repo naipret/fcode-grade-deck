@@ -169,6 +169,11 @@ export function DashboardView({
   const highDiffCount = itemRows.filter((row) =>
     isItemDiffFlagged(row.diff, snapshot.config.rules),
   ).length;
+  const diffWarningDescription =
+    (snapshot.config.rules.diffWarningMode ?? "total_and_criterion") ===
+    "total_only"
+      ? `Total score spread ≥ ${String(snapshot.config.rules.totalDiffThreshold)}`
+      : `Total score spread ≥ ${String(snapshot.config.rules.totalDiffThreshold)} or criterion spread ≥ ${String(snapshot.config.rules.criterionDiffThreshold)}`;
 
   const filteredRows = useMemo(() => {
     const target = snapshot.config.rules.judgesPerItem;
@@ -409,7 +414,7 @@ export function DashboardView({
         <StatCard
           label="Disagreement"
           value={String(highDiffCount)}
-          sublabel={`Spread ${String(snapshot.config.rules.totalDiffThreshold)}+`}
+          sublabel={diffWarningDescription}
           accentClass={highDiffCount > 0 ? "text-secondary" : undefined}
           onClick={onOpenGlobalDiff}
         />

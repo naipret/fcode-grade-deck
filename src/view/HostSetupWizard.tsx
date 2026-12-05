@@ -1356,6 +1356,9 @@ export function HostSetupWizard({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <h3 className="col-span-full border-b border-base-300 pb-1 text-xs font-semibold uppercase text-base-content/70">
+                Grading and scoring
+              </h3>
               <div className="form-control">
                 <label htmlFor="rule-judges" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
@@ -1471,11 +1474,14 @@ export function HostSetupWizard({
                 />
               </div>
 
+              <h3 className="col-span-full border-b border-base-300 pb-1 pt-2 text-xs font-semibold uppercase text-base-content/70">
+                Disagreement warnings
+              </h3>
               <div className="form-control">
                 <label htmlFor="rule-total-diff" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Total Diff
-                    <HelpTooltip text="Maximum allowed difference between judges' total scores before warning." />
+                    Total score spread
+                    <HelpTooltip text="Difference between the highest and lowest judge total scores. An item reaches this warning threshold at this value." />
                   </span>
                 </label>
                 <input
@@ -1500,8 +1506,8 @@ export function HostSetupWizard({
               <div className="form-control">
                 <label htmlFor="rule-criterion-diff" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Criterion Diff
-                    <HelpTooltip text="Maximum allowed difference between judges on a single criterion before warning." />
+                    Criterion spread
+                    <HelpTooltip text="Difference between the highest and lowest scores on one rubric criterion. An item reaches this warning threshold when any criterion does." />
                   </span>
                 </label>
                 <input
@@ -1526,8 +1532,8 @@ export function HostSetupWizard({
               <div className="form-control">
                 <label htmlFor="rule-diff-warning" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Diff Warning
-                    <HelpTooltip text="Warn when total score or any single criterion exceeds its limit, or warn on total score only." />
+                    Flag items when
+                    <HelpTooltip text="Choose whether an item is flagged by its total score spread alone or by its total score or any criterion spread." />
                   </span>
                 </label>
                 <select
@@ -1542,16 +1548,19 @@ export function HostSetupWizard({
                   }}
                 >
                   <option value="total_and_criterion">
-                    Total and Criterion
+                    Total score or any criterion
                   </option>
-                  <option value="total_only">Total Only</option>
+                  <option value="total_only">Total score only</option>
                 </select>
               </div>
 
+              <h3 className="col-span-full border-b border-base-300 pb-1 pt-2 text-xs font-semibold uppercase text-base-content/70">
+                Room behavior
+              </h3>
               <div className="form-control">
                 <label htmlFor="rule-lock-timeout" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Lock (s)
+                    Lock timeout (seconds)
                     <HelpTooltip text="Seconds before an inactive grading lock expires automatically." />
                   </span>
                 </label>
@@ -1576,7 +1585,7 @@ export function HostSetupWizard({
               <div className="form-control">
                 <label htmlFor="rule-heartbeat" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Heartbeat (s)
+                    Heartbeat interval (seconds)
                     <HelpTooltip text="Interval in seconds for renewing an active grading lock." />
                   </span>
                 </label>
@@ -1623,7 +1632,7 @@ export function HostSetupWizard({
               <div className="form-control">
                 <label htmlFor="rule-negative" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Negative
+                    Negative scores
                     <HelpTooltip text="Allow negative criterion scores and negative total scores." />
                   </span>
                 </label>
@@ -1644,42 +1653,47 @@ export function HostSetupWizard({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-base-300 pt-4">
-              <div className="form-control">
-                <label htmlFor="rule-relays" className="label py-1">
-                  <span className="label-text text-xs inline-flex items-center gap-1">
-                    Relays
-                    <HelpTooltip text="Optional comma-separated WebRTC signaling relay URLs for P2P mode." />
-                  </span>
-                </label>
-                <textarea
-                  id="rule-relays"
-                  rows={2}
-                  className="textarea textarea-bordered font-mono text-xs w-full resize-y"
-                  placeholder="Default public relays"
-                  value={relaysText}
-                  onChange={(event) => {
-                    setRelaysText(event.target.value);
-                  }}
-                />
-              </div>
+            <div className="space-y-2 border-t border-base-300 pt-4">
+              <h3 className="text-xs font-semibold uppercase text-base-content/70">
+                P2P connection
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="form-control">
+                  <label htmlFor="rule-relays" className="label py-1">
+                    <span className="label-text text-xs inline-flex items-center gap-1">
+                      Relays
+                      <HelpTooltip text="Optional comma-separated WebRTC signaling relay URLs for P2P mode." />
+                    </span>
+                  </label>
+                  <textarea
+                    id="rule-relays"
+                    rows={2}
+                    className="textarea textarea-bordered font-mono text-xs w-full resize-y"
+                    placeholder="Default public relays"
+                    value={relaysText}
+                    onChange={(event) => {
+                      setRelaysText(event.target.value);
+                    }}
+                  />
+                </div>
 
-              <div className="form-control">
-                <label htmlFor="rule-ice" className="label py-1">
-                  <span className="label-text text-xs inline-flex items-center gap-1">
-                    ICE Servers
-                    <HelpTooltip text="JSON array of STUN or TURN servers used by P2P WebRTC connections." />
-                  </span>
-                </label>
-                <textarea
-                  id="rule-ice"
-                  rows={2}
-                  className="textarea textarea-bordered font-mono text-xs w-full resize-y"
-                  value={iceServersJson}
-                  onChange={(event) => {
-                    setIceServersJson(event.target.value);
-                  }}
-                />
+                <div className="form-control">
+                  <label htmlFor="rule-ice" className="label py-1">
+                    <span className="label-text text-xs inline-flex items-center gap-1">
+                      ICE Servers
+                      <HelpTooltip text="JSON array of STUN or TURN servers used by P2P WebRTC connections." />
+                    </span>
+                  </label>
+                  <textarea
+                    id="rule-ice"
+                    rows={2}
+                    className="textarea textarea-bordered font-mono text-xs w-full resize-y"
+                    value={iceServersJson}
+                    onChange={(event) => {
+                      setIceServersJson(event.target.value);
+                    }}
+                  />
+                </div>
               </div>
             </div>
 

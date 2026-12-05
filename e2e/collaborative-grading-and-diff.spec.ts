@@ -28,8 +28,11 @@ test.describe("Collaborative grading, diff, and host management", () => {
         hostPassword: "collab-host-pw",
         criterionName: "Execution",
         criterionMaxScore: 10,
+        additionalCriteria: [{ name: "Design", maxScore: 10 }],
         judgesPerItem: 2,
-        totalDiffThreshold: 5,
+        totalDiffThreshold: 15,
+        criterionDiffThreshold: 5,
+        diffWarningMode: "total_only",
         passCutoff: 6,
         assignmentMode: "random",
         manualItems: [
@@ -74,7 +77,18 @@ test.describe("Collaborative grading, diff, and host management", () => {
 
       await hostPage.getByRole("button", { name: "Manage" }).click();
       await hostPage.getByRole("button", { name: "Settings" }).click();
+      await expect(hostPage.locator("#manage-rule-diff-warning")).toHaveValue(
+        "total_only",
+      );
+      await expect(hostPage.locator("#manage-rule-judges")).toBeDisabled();
+      await expect(hostPage.locator("#manage-rule-lock")).toBeDisabled();
+      await expect(hostPage.locator("#manage-rule-heartbeat")).toBeDisabled();
+      await expect(hostPage.locator("#manage-rule-relays")).toBeDisabled();
+      await expect(hostPage.locator("#manage-rule-ice")).toBeDisabled();
       await hostPage.locator("#manage-rule-assignment").selectOption("manual");
+      await hostPage
+        .locator("#manage-rule-diff-warning")
+        .selectOption("total_and_criterion");
       await hostPage.getByRole("button", { name: "Save" }).click();
       await hostPage.getByRole("button", { name: "Dashboard" }).click();
 
@@ -95,6 +109,7 @@ test.describe("Collaborative grading, diff, and host management", () => {
       await judgePage.getByRole("button", { name: "Back" }).click();
 
       await hostPage.getByRole("textbox", { name: "Execution" }).fill("10");
+      await hostPage.getByRole("textbox", { name: "Design" }).fill("0");
       await hostPage.getByLabel("Comment").fill("Strong delivery");
       await hostPage.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
@@ -103,7 +118,8 @@ test.describe("Collaborative grading, diff, and host management", () => {
 
       await openItemGrading(judgePage, "TEAM-1");
       await expect(judgePage.getByText("Locked")).toBeVisible();
-      await judgePage.getByRole("textbox", { name: "Execution" }).fill("2");
+      await judgePage.getByRole("textbox", { name: "Execution" }).fill("0");
+      await judgePage.getByRole("textbox", { name: "Design" }).fill("10");
       await judgePage.getByLabel("Comment").fill("Needs improvement");
       await judgePage
         .getByRole("button", { name: "Save", exact: true })
@@ -118,10 +134,34 @@ test.describe("Collaborative grading, diff, and host management", () => {
       ).toBeVisible();
 
       await expect(hostPage.getByText("1 / 2")).toBeVisible();
+      const flaggedItemRow = hostPage.locator("tbody tr", {
+        hasText: "TEAM-1",
+      });
+      await expect(flaggedItemRow.locator("td").nth(5)).toHaveText("0");
+      await expect(flaggedItemRow).toHaveClass(/bg-warning\/10/);
       await hostPage.getByRole("button", { name: "Flagged" }).click();
       await expect(hostPage.getByText("Alpha Team")).toBeVisible();
       await expect(hostPage.getByText("Beta Team")).toHaveCount(0);
       await hostPage.getByRole("button", { name: "All" }).click();
+
+      await hostPage.getByRole("button", { name: "Manage" }).click();
+      await hostPage.getByRole("button", { name: "Settings" }).click();
+      await hostPage
+        .locator("#manage-rule-diff-warning")
+        .selectOption("total_only");
+      await hostPage.getByRole("button", { name: "Save" }).click();
+      await hostPage.getByRole("button", { name: "Dashboard" }).click();
+      await hostPage.getByRole("button", { name: "Flagged" }).click();
+      await expect(hostPage.getByText("Alpha Team")).toHaveCount(0);
+      await hostPage.getByRole("button", { name: "All" }).click();
+
+      await hostPage.getByRole("button", { name: "Manage" }).click();
+      await hostPage.getByRole("button", { name: "Settings" }).click();
+      await hostPage
+        .locator("#manage-rule-diff-warning")
+        .selectOption("total_and_criterion");
+      await hostPage.getByRole("button", { name: "Save" }).click();
+      await hostPage.getByRole("button", { name: "Dashboard" }).click();
 
       await hostPage
         .getByRole("button", { name: "Diff", exact: true })
@@ -132,9 +172,9 @@ test.describe("Collaborative grading, diff, and host management", () => {
         .locator("tbody tr", { hasText: "TEAM-1" })
         .getByRole("button", { name: "Compare" })
         .click();
-      await expect(hostPage.getByText("Total Diff: 8")).toBeVisible();
+      await expect(hostPage.getByText("Total Diff: 0")).toBeVisible();
       await expect(hostPage.getByText("Host Judge (10)")).toBeVisible();
-      await expect(hostPage.getByText("Judge Two (2)")).toBeVisible();
+      await expect(hostPage.getByText("Judge Two (10)")).toBeVisible();
 
       await judgePage.getByRole("button", { name: "Manage" }).click();
       await expect(
@@ -171,14 +211,14 @@ test.describe("Collaborative grading, diff, and host management", () => {
       ).toBeVisible();
 
       const judgeTwoCard = hostPage
-        .locator(".card", { hasText: "Judge Two (2)" })
+        .locator(".card", { hasText: "Judge Two (10)" })
         .first();
       await judgeTwoCard.getByRole("button", { name: "Delete" }).click();
       await hostPage
         .locator("dialog[open]")
         .getByRole("button", { name: "Delete" })
         .click();
-      await expect(hostPage.getByText("Judge Two (2)")).toHaveCount(0);
+      await expect(hostPage.getByText("Judge Two (10)")).toHaveCount(0);
 
       await hostPage.getByRole("button", { name: "Back" }).click();
       await hostPage.getByRole("button", { name: "Dashboard" }).click();

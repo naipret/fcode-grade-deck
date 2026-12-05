@@ -19,11 +19,14 @@ export interface CreateRoomWizardOptions {
   hostPassword: string;
   criterionName: string;
   criterionMaxScore?: number;
+  additionalCriteria?: { name: string; maxScore?: number }[];
   rosterCsvPath?: string;
   filePaths?: string[];
   manualItems?: { id: string; name: string }[];
   judgesPerItem?: number;
   totalDiffThreshold?: number;
+  criterionDiffThreshold?: number;
+  diffWarningMode?: "total_and_criterion" | "total_only";
   passCutoff?: number;
   assignmentMode?: "random" | "manual";
 }
@@ -132,6 +135,20 @@ export async function createRoomViaWizard(
       .getByLabel("Maximum score for criterion 1")
       .fill(String(options.criterionMaxScore));
   }
+  for (const [index, criterion] of (
+    options.additionalCriteria ?? []
+  ).entries()) {
+    const criterionNumber = index + 2;
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page
+      .getByLabel(`Criterion ${String(criterionNumber)}`, { exact: true })
+      .fill(criterion.name);
+    if (criterion.maxScore !== undefined) {
+      await page
+        .getByLabel(`Maximum score for criterion ${String(criterionNumber)}`)
+        .fill(String(criterion.maxScore));
+    }
+  }
 
   await page.getByRole("button", { name: "Next" }).click();
   await expect(
@@ -178,6 +195,18 @@ export async function createRoomViaWizard(
     await page
       .locator("#rule-total-diff")
       .fill(String(options.totalDiffThreshold));
+  }
+  if (options.criterionDiffThreshold !== undefined) {
+    await page
+      .locator("#rule-criterion-diff")
+      .fill(String(options.criterionDiffThreshold));
+  }
+  const diffWarningModeSelect = page.locator("#rule-diff-warning");
+  await expect(diffWarningModeSelect).toHaveValue("total_and_criterion");
+  if (options.diffWarningMode !== undefined) {
+    await page
+      .locator("#rule-diff-warning")
+      .selectOption(options.diffWarningMode);
   }
   if (options.passCutoff !== undefined) {
     await page.locator("#rule-cutoff").fill(String(options.passCutoff));

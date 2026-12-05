@@ -905,68 +905,24 @@ export function ManageView({
             className="space-y-4"
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <h3 className="col-span-full border-b border-base-300 pb-1 text-xs font-semibold uppercase text-base-content/70">
+                Grading and scoring
+              </h3>
               <div className="form-control">
-                <label className="label py-1" htmlFor="manage-rule-assignment">
+                <label className="label py-1" htmlFor="manage-rule-judges">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Assignment
-                    <HelpTooltip text="Random assigns the next available item; Manual lets judges pick." />
-                  </span>
-                </label>
-                <select
-                  id="manage-rule-assignment"
-                  className="select select-bordered select-sm w-full"
-                  value={assignmentMode}
-                  onChange={(event) => {
-                    setAssignmentMode(event.target.value as AssignmentMode);
-                  }}
-                >
-                  <option value="random">Random</option>
-                  <option value="manual">Manual</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <label className="label py-1" htmlFor="manage-rule-cutoff">
-                  <span className="label-text text-xs inline-flex items-center gap-1">
-                    Cutoff (Max {maxPossibleScore})
-                    <HelpTooltip text="Minimum final score required to mark a submission as Pass." />
+                    Judges
+                    <HelpTooltip text="Number of independent reviews required for each submission. This is set when the room is created." />
                   </span>
                 </label>
                 <input
-                  id="manage-rule-cutoff"
+                  id="manage-rule-judges"
                   type="number"
-                  min={0}
-                  max={maxPossibleScore}
-                  step="any"
                   className="input input-bordered input-sm w-full"
-                  value={passCutoff}
-                  onChange={(event) => {
-                    setPassCutoff(event.target.value);
-                  }}
-                  required
+                  value={snapshot.config.rules.judgesPerItem}
+                  disabled
                 />
               </div>
-
-              <div className="form-control">
-                <label className="label py-1" htmlFor="manage-rule-visibility">
-                  <span className="label-text text-xs inline-flex items-center gap-1">
-                    Visibility
-                    <HelpTooltip text="Blind mode hides other judges' scores until host review." />
-                  </span>
-                </label>
-                <select
-                  id="manage-rule-visibility"
-                  className="select select-bordered select-sm w-full"
-                  value={visibility}
-                  onChange={(event) => {
-                    setVisibility(event.target.value as VisibilityMode);
-                  }}
-                >
-                  <option value="public">Public</option>
-                  <option value="blind">Blind</option>
-                </select>
-              </div>
-
               <div className="form-control">
                 <label className="label py-1" htmlFor="manage-rule-aggregation">
                   <span className="label-text text-xs inline-flex items-center gap-1">
@@ -987,12 +943,74 @@ export function ManageView({
                   <option value="sum">Sum</option>
                 </select>
               </div>
+              <div className="form-control">
+                <label className="label py-1" htmlFor="manage-rule-visibility">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Visibility
+                    <HelpTooltip text="Blind mode hides other judges' scores until host review." />
+                  </span>
+                </label>
+                <select
+                  id="manage-rule-visibility"
+                  className="select select-bordered select-sm w-full"
+                  value={visibility}
+                  onChange={(event) => {
+                    setVisibility(event.target.value as VisibilityMode);
+                  }}
+                >
+                  <option value="public">Public</option>
+                  <option value="blind">Blind</option>
+                </select>
+              </div>
+              <div className="form-control">
+                <label className="label py-1" htmlFor="manage-rule-assignment">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Assignment
+                    <HelpTooltip text="Random assigns the next available item; Manual lets judges pick." />
+                  </span>
+                </label>
+                <select
+                  id="manage-rule-assignment"
+                  className="select select-bordered select-sm w-full"
+                  value={assignmentMode}
+                  onChange={(event) => {
+                    setAssignmentMode(event.target.value as AssignmentMode);
+                  }}
+                >
+                  <option value="random">Random</option>
+                  <option value="manual">Manual</option>
+                </select>
+              </div>
+              <div className="form-control">
+                <label className="label py-1" htmlFor="manage-rule-cutoff">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Cutoff
+                    <HelpTooltip text="Minimum final score required to mark a submission as Pass." />
+                  </span>
+                </label>
+                <input
+                  id="manage-rule-cutoff"
+                  type="number"
+                  min={0}
+                  max={maxPossibleScore}
+                  step="any"
+                  className="input input-bordered input-sm w-full"
+                  value={passCutoff}
+                  onChange={(event) => {
+                    setPassCutoff(event.target.value);
+                  }}
+                  required
+                />
+              </div>
 
+              <h3 className="col-span-full border-b border-base-300 pb-1 pt-2 text-xs font-semibold uppercase text-base-content/70">
+                Disagreement warnings
+              </h3>
               <div className="form-control">
                 <label className="label py-1" htmlFor="manage-rule-total-diff">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Total Diff
-                    <HelpTooltip text="Maximum allowed difference between judges' total scores before warning." />
+                    Total score spread
+                    <HelpTooltip text="Difference between the highest and lowest judge total scores. An item reaches this warning threshold at this value." />
                   </span>
                 </label>
                 <input
@@ -1015,8 +1033,8 @@ export function ManageView({
                   htmlFor="manage-rule-criterion-diff"
                 >
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Criterion Diff
-                    <HelpTooltip text="Maximum allowed difference between judges on a single criterion before warning." />
+                    Criterion spread
+                    <HelpTooltip text="Difference between the highest and lowest scores on one rubric criterion. An item reaches this warning threshold when any criterion does." />
                   </span>
                 </label>
                 <input
@@ -1039,8 +1057,8 @@ export function ManageView({
                   htmlFor="manage-rule-diff-warning"
                 >
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Diff Warning
-                    <HelpTooltip text="Warn when total score or any single criterion exceeds its limit, or warn on total score only." />
+                    Flag items when
+                    <HelpTooltip text="Choose whether an item is flagged by its total score spread alone or by its total score or any criterion spread." />
                   </span>
                 </label>
                 <select
@@ -1052,12 +1070,45 @@ export function ManageView({
                   }}
                 >
                   <option value="total_and_criterion">
-                    Total and Criterion
+                    Total score or any criterion
                   </option>
-                  <option value="total_only">Total Only</option>
+                  <option value="total_only">Total score only</option>
                 </select>
               </div>
 
+              <h3 className="col-span-full border-b border-base-300 pb-1 pt-2 text-xs font-semibold uppercase text-base-content/70">
+                Room behavior
+              </h3>
+              <div className="form-control">
+                <label className="label py-1" htmlFor="manage-rule-lock">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Lock timeout (seconds)
+                    <HelpTooltip text="Seconds before an inactive grading lock expires automatically. This is set when the room is created." />
+                  </span>
+                </label>
+                <input
+                  id="manage-rule-lock"
+                  type="number"
+                  className="input input-bordered input-sm w-full"
+                  value={snapshot.config.rules.lockTimeoutSeconds}
+                  disabled
+                />
+              </div>
+              <div className="form-control">
+                <label className="label py-1" htmlFor="manage-rule-heartbeat">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Heartbeat interval (seconds)
+                    <HelpTooltip text="Interval for renewing an active grading lock. This is set when the room is created." />
+                  </span>
+                </label>
+                <input
+                  id="manage-rule-heartbeat"
+                  type="number"
+                  className="input input-bordered input-sm w-full"
+                  value={snapshot.config.rules.heartbeatIntervalSeconds}
+                  disabled
+                />
+              </div>
               <div className="form-control">
                 <label className="label py-1" htmlFor="manage-rule-regrading">
                   <span className="label-text text-xs inline-flex items-center gap-1">
@@ -1081,7 +1132,7 @@ export function ManageView({
               <div className="form-control">
                 <label className="label py-1" htmlFor="manage-rule-negative">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Negative
+                    Negative scores
                     <HelpTooltip text="Allow negative criterion scores and negative total scores." />
                   </span>
                 </label>
@@ -1096,6 +1147,44 @@ export function ManageView({
                   <option value="allowed">Allowed</option>
                   <option value="disabled">Disabled</option>
                 </select>
+              </div>
+
+              <h3 className="col-span-full border-b border-base-300 pb-1 pt-2 text-xs font-semibold uppercase text-base-content/70">
+                P2P connection
+              </h3>
+              <div className="form-control">
+                <label className="label py-1" htmlFor="manage-rule-relays">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Relays
+                    <HelpTooltip text="WebRTC signaling relay URLs. This is set when the room is created." />
+                  </span>
+                </label>
+                <textarea
+                  id="manage-rule-relays"
+                  rows={2}
+                  className="textarea textarea-bordered font-mono text-xs w-full resize-y"
+                  value={snapshot.config.rules.p2pRelays.join(", ")}
+                  disabled
+                />
+              </div>
+              <div className="form-control">
+                <label className="label py-1" htmlFor="manage-rule-ice">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    ICE Servers
+                    <HelpTooltip text="STUN and TURN servers used by P2P WebRTC connections. This is set when the room is created." />
+                  </span>
+                </label>
+                <textarea
+                  id="manage-rule-ice"
+                  rows={2}
+                  className="textarea textarea-bordered font-mono text-xs w-full resize-y"
+                  value={JSON.stringify(
+                    snapshot.config.rules.iceServers,
+                    null,
+                    2,
+                  )}
+                  disabled
+                />
               </div>
             </div>
 
