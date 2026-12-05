@@ -1,4 +1,4 @@
-import { useState, type JSX, type SyntheticEvent } from "react";
+import { useRef, useState, type JSX, type SyntheticEvent } from "react";
 import type { RoomController } from "../controller/RoomController";
 import {
   computeRubricMaxTotal,
@@ -24,9 +24,19 @@ import type {
 } from "../model/DomainTypes";
 import { detectMediaKind, resolveMimeType } from "../util/MediaHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { HelpTooltip } from "./components/HelpTooltip";
+import {
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
+} from "./components/Icons";
 import { ModalDialog } from "./components/ModalDialog";
 import { PasswordInput } from "./components/PasswordInput";
 import { SectionCard } from "./components/SectionCard";
+
+type JudgeSortKey = "name" | "status" | "graded" | "average";
+type SubmissionSortKey = "index" | "id" | "name" | "tag";
+type SortDir = "asc" | "desc";
 
 /**
  * Props for the dedicated host room management view.
@@ -78,6 +88,15 @@ export function ManageView({
   const [isBusy, setIsBusy] = useState(false);
   const [unlockAllOpen, setUnlockAllOpen] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [addDialogOpen, setAddDialogOpen] = useState(false);
+  const [submissionSearch, setSubmissionSearch] = useState("");
+  const [judgeSortKey, setJudgeSortKey] = useState<JudgeSortKey>("status");
+  const [judgeSortDir, setJudgeSortDir] = useState<SortDir>("asc");
+  const [submissionSortKey, setSubmissionSortKey] =
+    useState<SubmissionSortKey>("index");
+  const [submissionSortDir, setSubmissionSortDir] = useState<SortDir>("asc");
+  const addFileInputRef = useRef<HTMLInputElement | null>(null);
+  const editFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [assignmentMode, setAssignmentMode] = useState<AssignmentMode>(
     snapshot.config.rules.assignmentMode ?? "random",
@@ -487,6 +506,7 @@ export function ManageView({
       setNewItemTag("");
       setNewItemUrl("");
       setNewItemFile(null);
+      setAddDialogOpen(false);
       setStatusMessage(`Added submission ${trimmedId}.`);
     } catch (error: unknown) {
       setActionError(
@@ -576,6 +596,108 @@ export function ManageView({
   };
 
   const judgeRows = buildJudgeSummaryRows(snapshot, judgeName, judgeId, isHost);
+
+  const sortedJudgeRows = [...judgeRows].sort((left, right) => {
+    const factor = judgeSortDir === "asc" ? 1 : -1;
+    if (judgeSortKey === "name") {
+      return left.judgeName.localeCompare(right.judgeName) * factor;
+    }
+    if (judgeSortKey === "status") {
+      if (left.isOnline !== right.isOnline) {
+        return (left.isOnline ? -1 : 1) * factor;
+      }
+      return left.judgeName.localeCompare(right.judgeName);
+    }
+    if (judgeSortKey === "graded") {
+      return (left.gradedCount - right.gradedCount) * factor;
+    }
+    if (left.averageScore === null && right.averageScore === null) {
+      return left.judgeName.localeCompare(right.judgeName);
+    }
+    if (left.averageScore === null) {
+      return 1;
+    }
+    if (right.averageScore === null) {
+      return -1;
+    }
+    return (left.averageScore - right.averageScore) * factor;
+  });
+
+  const normalizedSubmissionQuery = submissionSearch.trim().toLowerCase();
+  const sortedSubmissionRows = snapshot.items
+    .map((item, index) => ({ item, originalIndex: index + 1 }))
+    .filter(
+      ({ item }) =>
+        normalizedSubmissionQuery.length === 0 ||
+        item.id.toLowerCase().includes(normalizedSubmissionQuery) ||
+        item.name.toLowerCase().includes(normalizedSubmissionQuery) ||
+        item.tag.toLowerCase().includes(normalizedSubmissionQuery),
+    );
+  if (!(submissionSortKey === "index" && submissionSortDir === "asc")) {
+    const factor = submissionSortDir === "asc" ? 1 : -1;
+    sortedSubmissionRows.sort((left, right) => {
+      if (submissionSortKey === "index") {
+        return (left.originalIndex - right.originalIndex) * factor;
+      }
+      if (submissionSortKey === "id") {
+        return left.item.id.localeCompare(right.item.id) * factor;
+      }
+      if (submissionSortKey === "name") {
+        return left.item.name.localeCompare(right.item.name) * factor;
+      }
+      return left.item.tag.localeCompare(right.item.tag) * factor;
+    });
+  }
+
+  const handleJudgeSortToggle = (key: JudgeSortKey): void => {
+    if (judgeSortKey !== key) {
+      setJudgeSortKey(key);
+      setJudgeSortDir("asc");
+      return;
+    }
+    if (judgeSortDir === "asc") {
+      setJudgeSortDir("desc");
+      return;
+    }
+    setJudgeSortKey("status");
+    setJudgeSortDir("asc");
+  };
+
+  const handleSubmissionSortToggle = (key: SubmissionSortKey): void => {
+    if (submissionSortKey !== key) {
+      setSubmissionSortKey(key);
+      setSubmissionSortDir("asc");
+      return;
+    }
+    if (submissionSortDir === "asc") {
+      setSubmissionSortDir("desc");
+      return;
+    }
+    setSubmissionSortKey("index");
+    setSubmissionSortDir("asc");
+  };
+
+  const renderJudgeSortIcon = (key: JudgeSortKey): JSX.Element => {
+    if (judgeSortKey !== key) {
+      return <ArrowUpDownIcon className="w-3 h-3 opacity-40" />;
+    }
+    return judgeSortDir === "asc" ? (
+      <ArrowUpIcon className="w-3 h-3 text-primary" />
+    ) : (
+      <ArrowDownIcon className="w-3 h-3 text-primary" />
+    );
+  };
+
+  const renderSubmissionSortIcon = (key: SubmissionSortKey): JSX.Element => {
+    if (submissionSortKey !== key) {
+      return <ArrowUpDownIcon className="w-3 h-3 opacity-40" />;
+    }
+    return submissionSortDir === "asc" ? (
+      <ArrowUpIcon className="w-3 h-3 text-primary" />
+    ) : (
+      <ArrowDownIcon className="w-3 h-3 text-primary" />
+    );
+  };
   const editingItemLocked =
     editingItem !== null &&
     snapshot.locks.some((lock) => lock.itemId === editingItem.id);
@@ -654,21 +776,65 @@ export function ManageView({
         )}
 
         {activeTab === "judges" && (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto rounded-lg border border-base-300">
             <table className="table table-sm w-full">
-              <thead>
+              <thead className="bg-base-200 text-xs uppercase tracking-wider">
                 <tr>
-                  <th>Name</th>
-                  <th>Status</th>
+                  <th>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                      onClick={() => {
+                        handleJudgeSortToggle("name");
+                      }}
+                    >
+                      <span>Name</span>
+                      {renderJudgeSortIcon("name")}
+                    </button>
+                  </th>
+                  <th>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                      onClick={() => {
+                        handleJudgeSortToggle("status");
+                      }}
+                    >
+                      <span>Status</span>
+                      {renderJudgeSortIcon("status")}
+                    </button>
+                  </th>
                   <th>Role</th>
-                  <th>Graded</th>
-                  <th>Average</th>
+                  <th>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                      onClick={() => {
+                        handleJudgeSortToggle("graded");
+                      }}
+                    >
+                      <span>Graded</span>
+                      {renderJudgeSortIcon("graded")}
+                    </button>
+                  </th>
+                  <th>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                      onClick={() => {
+                        handleJudgeSortToggle("average");
+                      }}
+                    >
+                      <span>Average</span>
+                      {renderJudgeSortIcon("average")}
+                    </button>
+                  </th>
                   <th>Active Lock</th>
                   <th className="text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
-                {judgeRows.length === 0 && (
+                {sortedJudgeRows.length === 0 && (
                   <tr>
                     <td
                       colSpan={7}
@@ -678,19 +844,19 @@ export function ManageView({
                     </td>
                   </tr>
                 )}
-                {judgeRows.map((row) => (
+                {sortedJudgeRows.map((row) => (
                   <tr key={row.key}>
                     <td className="font-medium">{row.judgeName}</td>
                     <td>
                       <span
-                        className={`badge badge-sm ${row.isOnline ? "badge-primary" : "badge-ghost"}`}
+                        className={`badge badge-sm w-16 justify-center ${row.isOnline ? "badge-primary" : "badge-ghost"}`}
                       >
                         {row.isOnline ? "Online" : "Offline"}
                       </span>
                     </td>
                     <td>
                       <span
-                        className={`badge badge-sm ${row.isHost ? "badge-secondary" : "badge-outline"}`}
+                        className={`badge badge-sm w-16 justify-center ${row.isHost ? "badge-secondary" : "badge-outline"}`}
                       >
                         {row.isHost ? "Host" : "Judge"}
                       </span>
@@ -726,18 +892,19 @@ export function ManageView({
         {activeTab === "settings" && (
           <form
             onSubmit={(event) => void handleSaveSettings(event)}
-            className="space-y-4 max-w-2xl"
+            className="space-y-4"
           >
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="form-control">
-                <label className="label" htmlFor="manage-rule-assignment">
-                  <span className="label-text text-xs font-medium">
+                <label className="label py-1" htmlFor="manage-rule-assignment">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
                     Assignment
+                    <HelpTooltip text="Random assigns the next available item; Manual lets judges pick." />
                   </span>
                 </label>
                 <select
                   id="manage-rule-assignment"
-                  className="select select-bordered select-sm"
+                  className="select select-bordered select-sm w-full"
                   value={assignmentMode}
                   onChange={(event) => {
                     setAssignmentMode(event.target.value as AssignmentMode);
@@ -749,9 +916,10 @@ export function ManageView({
               </div>
 
               <div className="form-control">
-                <label className="label" htmlFor="manage-rule-cutoff">
-                  <span className="label-text text-xs font-medium">
+                <label className="label py-1" htmlFor="manage-rule-cutoff">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
                     Cutoff (Max {maxPossibleScore})
+                    <HelpTooltip text="Minimum final score required to mark a submission as Pass." />
                   </span>
                 </label>
                 <input
@@ -760,7 +928,7 @@ export function ManageView({
                   min={0}
                   max={maxPossibleScore}
                   step="any"
-                  className="input input-bordered input-sm"
+                  className="input input-bordered input-sm w-full"
                   value={passCutoff}
                   onChange={(event) => {
                     setPassCutoff(event.target.value);
@@ -770,14 +938,15 @@ export function ManageView({
               </div>
 
               <div className="form-control">
-                <label className="label" htmlFor="manage-rule-visibility">
-                  <span className="label-text text-xs font-medium">
+                <label className="label py-1" htmlFor="manage-rule-visibility">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
                     Visibility
+                    <HelpTooltip text="Blind mode hides other judges' scores until host review." />
                   </span>
                 </label>
                 <select
                   id="manage-rule-visibility"
-                  className="select select-bordered select-sm"
+                  className="select select-bordered select-sm w-full"
                   value={visibility}
                   onChange={(event) => {
                     setVisibility(event.target.value as VisibilityMode);
@@ -789,14 +958,15 @@ export function ManageView({
               </div>
 
               <div className="form-control">
-                <label className="label" htmlFor="manage-rule-aggregation">
-                  <span className="label-text text-xs font-medium">
+                <label className="label py-1" htmlFor="manage-rule-aggregation">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
                     Aggregation
+                    <HelpTooltip text="How multiple judge scores combine into the final score." />
                   </span>
                 </label>
                 <select
                   id="manage-rule-aggregation"
-                  className="select select-bordered select-sm"
+                  className="select select-bordered select-sm w-full"
                   value={aggregation}
                   onChange={(event) => {
                     setAggregation(event.target.value as AggregationMode);
@@ -809,9 +979,10 @@ export function ManageView({
               </div>
 
               <div className="form-control">
-                <label className="label" htmlFor="manage-rule-total-diff">
-                  <span className="label-text text-xs font-medium">
+                <label className="label py-1" htmlFor="manage-rule-total-diff">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
                     Total Diff
+                    <HelpTooltip text="Flag an item when total score spread reaches this threshold." />
                   </span>
                 </label>
                 <input
@@ -819,7 +990,7 @@ export function ManageView({
                   type="number"
                   min={0}
                   step="any"
-                  className="input input-bordered input-sm"
+                  className="input input-bordered input-sm w-full"
                   value={totalDiffThreshold}
                   onChange={(event) => {
                     setTotalDiffThreshold(event.target.value);
@@ -829,9 +1000,13 @@ export function ManageView({
               </div>
 
               <div className="form-control">
-                <label className="label" htmlFor="manage-rule-criterion-diff">
-                  <span className="label-text text-xs font-medium">
+                <label
+                  className="label py-1"
+                  htmlFor="manage-rule-criterion-diff"
+                >
+                  <span className="label-text text-xs inline-flex items-center gap-1">
                     Criterion Diff
+                    <HelpTooltip text="Flag an item when any single criterion differs by this amount." />
                   </span>
                 </label>
                 <input
@@ -839,7 +1014,7 @@ export function ManageView({
                   type="number"
                   min={0}
                   step="any"
-                  className="input input-bordered input-sm"
+                  className="input input-bordered input-sm w-full"
                   value={criterionDiffThreshold}
                   onChange={(event) => {
                     setCriterionDiffThreshold(event.target.value);
@@ -847,38 +1022,49 @@ export function ManageView({
                   required
                 />
               </div>
-            </div>
 
-            <div className="flex flex-wrap gap-4 pt-1">
-              <label className="label cursor-pointer gap-2">
-                <input
+              <div className="form-control">
+                <label className="label py-1" htmlFor="manage-rule-regrading">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Regrading
+                    <HelpTooltip text="Allow judges to edit and resubmit their own grades." />
+                  </span>
+                </label>
+                <select
                   id="manage-rule-regrading"
-                  type="checkbox"
-                  className="checkbox checkbox-sm checkbox-primary"
-                  checked={allowRegrading}
+                  className="select select-bordered select-sm w-full"
+                  value={allowRegrading ? "allowed" : "disabled"}
                   onChange={(event) => {
-                    setAllowRegrading(event.target.checked);
+                    setAllowRegrading(event.target.value === "allowed");
                   }}
-                />
-                <span className="label-text text-xs">Allow Regrading</span>
-              </label>
-              <label className="label cursor-pointer gap-2">
-                <input
+                >
+                  <option value="allowed">Allowed</option>
+                  <option value="disabled">Disabled</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label className="label py-1" htmlFor="manage-rule-negative">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Negative
+                    <HelpTooltip text="Allow negative criterion scores and negative total scores." />
+                  </span>
+                </label>
+                <select
                   id="manage-rule-negative"
-                  type="checkbox"
-                  className="checkbox checkbox-sm checkbox-primary"
-                  checked={allowNegativeScores}
+                  className="select select-bordered select-sm w-full"
+                  value={allowNegativeScores ? "allowed" : "disabled"}
                   onChange={(event) => {
-                    setAllowNegativeScores(event.target.checked);
+                    setAllowNegativeScores(event.target.value === "allowed");
                   }}
-                />
-                <span className="label-text text-xs">
-                  Allow Negative Scores
-                </span>
-              </label>
+                >
+                  <option value="allowed">Allowed</option>
+                  <option value="disabled">Disabled</option>
+                </select>
+              </div>
             </div>
 
-            <div>
+            <div className="flex justify-end pt-2 border-t border-base-300">
               <button
                 type="submit"
                 className="btn btn-sm btn-primary"
@@ -891,140 +1077,112 @@ export function ManageView({
         )}
 
         {activeTab === "submissions" && (
-          <div className="space-y-5">
-            <form
-              onSubmit={(event) => void handleAddSubmission(event)}
-              className="rounded-lg border border-base-300 bg-base-200/40 p-4 space-y-3"
-            >
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-base-content/70">
-                Add Submission
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="form-control">
-                  <label className="label" htmlFor="add-item-id">
-                    <span className="label-text text-xs">ID</span>
-                  </label>
-                  <input
-                    id="add-item-id"
-                    type="text"
-                    className="input input-bordered input-sm"
-                    value={newItemId}
-                    onChange={(event) => {
-                      setNewItemId(event.target.value);
-                    }}
-                    maxLength={MAX_ITEM_ID_LENGTH}
-                    required
-                  />
-                </div>
-                <div className="form-control">
-                  <label className="label" htmlFor="add-item-name">
-                    <span className="label-text text-xs">Name</span>
-                  </label>
-                  <input
-                    id="add-item-name"
-                    type="text"
-                    className="input input-bordered input-sm"
-                    value={newItemName}
-                    onChange={(event) => {
-                      setNewItemName(event.target.value);
-                    }}
-                    maxLength={MAX_ITEM_NAME_LENGTH}
-                    required
-                  />
-                </div>
-                <div className="form-control">
-                  <label className="label" htmlFor="add-item-email">
-                    <span className="label-text text-xs">Email</span>
-                  </label>
-                  <input
-                    id="add-item-email"
-                    type="email"
-                    className="input input-bordered input-sm"
-                    value={newItemEmail}
-                    onChange={(event) => {
-                      setNewItemEmail(event.target.value);
-                    }}
-                    maxLength={MAX_ITEM_EMAIL_LENGTH}
-                  />
-                </div>
-                <div className="form-control">
-                  <label className="label" htmlFor="add-item-tag">
-                    <span className="label-text text-xs">Tag</span>
-                  </label>
-                  <input
-                    id="add-item-tag"
-                    type="text"
-                    className="input input-bordered input-sm"
-                    value={newItemTag}
-                    onChange={(event) => {
-                      setNewItemTag(event.target.value);
-                    }}
-                    maxLength={MAX_ITEM_TAG_LENGTH}
-                  />
-                </div>
-                <div className="form-control">
-                  <label className="label" htmlFor="add-item-url">
-                    <span className="label-text text-xs">External Link</span>
-                  </label>
-                  <input
-                    id="add-item-url"
-                    type="url"
-                    className="input input-bordered input-sm"
-                    value={newItemUrl}
-                    onChange={(event) => {
-                      setNewItemUrl(event.target.value);
-                    }}
-                    maxLength={MAX_EXTERNAL_URL_LENGTH}
-                  />
-                </div>
-                <div className="form-control">
-                  <label className="label" htmlFor="add-item-file">
-                    <span className="label-text text-xs">File</span>
-                  </label>
-                  <input
-                    id="add-item-file"
-                    type="file"
-                    className="file-input file-input-bordered file-input-sm w-full"
-                    onChange={(event) => {
-                      setNewItemFile(event.target.files?.[0] ?? null);
-                    }}
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="btn btn-sm btn-primary"
-                  disabled={isBusy}
-                >
-                  Add
-                </button>
-              </div>
-            </form>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <input
+                type="search"
+                placeholder="Search..."
+                aria-label="Search managed submissions"
+                className="input input-bordered input-xs w-56"
+                value={submissionSearch}
+                onChange={(event) => {
+                  setSubmissionSearch(event.target.value);
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                disabled={isBusy}
+                onClick={() => {
+                  clearFeedback();
+                  setAddDialogOpen(true);
+                }}
+              >
+                Add
+              </button>
+            </div>
 
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto rounded-lg border border-base-300">
               <table className="table table-sm w-full">
-                <thead>
+                <thead className="bg-base-200 text-xs uppercase tracking-wider">
                   <tr>
-                    <th>ID</th>
-                    <th>Name</th>
-                    <th>Tag</th>
+                    <th className="w-12">
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                        onClick={() => {
+                          handleSubmissionSortToggle("index");
+                        }}
+                      >
+                        <span>#</span>
+                        {renderSubmissionSortIcon("index")}
+                      </button>
+                    </th>
+                    <th>
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                        onClick={() => {
+                          handleSubmissionSortToggle("id");
+                        }}
+                      >
+                        <span>ID</span>
+                        {renderSubmissionSortIcon("id")}
+                      </button>
+                    </th>
+                    <th>
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                        onClick={() => {
+                          handleSubmissionSortToggle("name");
+                        }}
+                      >
+                        <span>Name</span>
+                        {renderSubmissionSortIcon("name")}
+                      </button>
+                    </th>
+                    <th>
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                        onClick={() => {
+                          handleSubmissionSortToggle("tag");
+                        }}
+                      >
+                        <span>Tag</span>
+                        {renderSubmissionSortIcon("tag")}
+                      </button>
+                    </th>
                     <th>Media</th>
                     <th>Lock</th>
                     <th className="text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {snapshot.items.map((item) => {
+                  {sortedSubmissionRows.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="text-center text-xs opacity-60 py-6"
+                      >
+                        No submissions match the current search.
+                      </td>
+                    </tr>
+                  )}
+                  {sortedSubmissionRows.map(({ item, originalIndex }) => {
                     const activeLock = snapshot.locks.find(
                       (lock) => lock.itemId === item.id,
                     );
                     return (
-                      <tr key={item.id}>
+                      <tr key={item.id} className="hover:bg-base-200/60">
+                        <td className="font-mono text-xs opacity-70 tabular-nums">
+                          {originalIndex}
+                        </td>
                         <td className="font-mono text-xs">{item.id}</td>
                         <td className="font-medium">{item.name}</td>
                         <td>{item.tag || "-"}</td>
-                        <td className="text-xs">
+                        <td className="text-xs font-mono">
                           {item.media?.fileName ??
                             (item.externalUrl.length > 0 ? "Link" : "None")}
                         </td>
@@ -1124,6 +1282,148 @@ export function ManageView({
       </ModalDialog>
 
       <ModalDialog
+        open={addDialogOpen}
+        title="Add Submission"
+        subtitle="Add a new item or upload an attachment."
+        onClose={() => {
+          setAddDialogOpen(false);
+          setNewItemFile(null);
+        }}
+      >
+        <form
+          onSubmit={(event) => void handleAddSubmission(event)}
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="form-control">
+              <label className="label py-1" htmlFor="add-item-id">
+                <span className="label-text text-xs">ID</span>
+              </label>
+              <input
+                id="add-item-id"
+                type="text"
+                className="input input-bordered input-sm w-full"
+                value={newItemId}
+                onChange={(event) => {
+                  setNewItemId(event.target.value);
+                }}
+                maxLength={MAX_ITEM_ID_LENGTH}
+                required
+              />
+            </div>
+            <div className="form-control">
+              <label className="label py-1" htmlFor="add-item-name">
+                <span className="label-text text-xs">Name</span>
+              </label>
+              <input
+                id="add-item-name"
+                type="text"
+                className="input input-bordered input-sm w-full"
+                value={newItemName}
+                onChange={(event) => {
+                  setNewItemName(event.target.value);
+                }}
+                maxLength={MAX_ITEM_NAME_LENGTH}
+                required
+              />
+            </div>
+            <div className="form-control">
+              <label className="label py-1" htmlFor="add-item-email">
+                <span className="label-text text-xs">Email</span>
+              </label>
+              <input
+                id="add-item-email"
+                type="email"
+                className="input input-bordered input-sm w-full"
+                value={newItemEmail}
+                onChange={(event) => {
+                  setNewItemEmail(event.target.value);
+                }}
+                maxLength={MAX_ITEM_EMAIL_LENGTH}
+              />
+            </div>
+            <div className="form-control">
+              <label className="label py-1" htmlFor="add-item-tag">
+                <span className="label-text text-xs">Tag</span>
+              </label>
+              <input
+                id="add-item-tag"
+                type="text"
+                className="input input-bordered input-sm w-full"
+                value={newItemTag}
+                onChange={(event) => {
+                  setNewItemTag(event.target.value);
+                }}
+                maxLength={MAX_ITEM_TAG_LENGTH}
+              />
+            </div>
+          </div>
+          <div className="form-control">
+            <label className="label py-1" htmlFor="add-item-url">
+              <span className="label-text text-xs">External Link</span>
+            </label>
+            <input
+              id="add-item-url"
+              type="url"
+              className="input input-bordered input-sm w-full"
+              value={newItemUrl}
+              onChange={(event) => {
+                setNewItemUrl(event.target.value);
+              }}
+              maxLength={MAX_EXTERNAL_URL_LENGTH}
+            />
+          </div>
+          <div className="form-control">
+            <label className="label py-1" htmlFor="add-item-file">
+              <span className="label-text text-xs">Attachment</span>
+            </label>
+            <input
+              ref={addFileInputRef}
+              id="add-item-file"
+              type="file"
+              className="hidden"
+              onChange={(event) => {
+                setNewItemFile(event.target.files?.[0] ?? null);
+              }}
+            />
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-100 px-3 py-2">
+              <span className="text-xs font-mono truncate opacity-75">
+                {newItemFile?.name ?? "No file"}
+              </span>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline shrink-0"
+                onClick={() => {
+                  addFileInputRef.current?.click();
+                }}
+              >
+                {newItemFile !== null ? "Replace" : "Attach"}
+              </button>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => {
+                setAddDialogOpen(false);
+                setNewItemFile(null);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn btn-sm btn-primary"
+              disabled={isBusy}
+            >
+              Add
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      <ModalDialog
         open={editingItem !== null}
         title={editingItem !== null ? `Edit ${editingItem.id}` : "Edit Item"}
         onClose={() => {
@@ -1136,13 +1436,13 @@ export function ManageView({
           className="space-y-3"
         >
           <div className="form-control">
-            <label className="label" htmlFor="edit-item-name">
+            <label className="label py-1" htmlFor="edit-item-name">
               <span className="label-text text-xs">Name</span>
             </label>
             <input
               id="edit-item-name"
               type="text"
-              className="input input-bordered input-sm"
+              className="input input-bordered input-sm w-full"
               value={editName}
               onChange={(event) => {
                 setEditName(event.target.value);
@@ -1151,44 +1451,46 @@ export function ManageView({
               required
             />
           </div>
-          <div className="form-control">
-            <label className="label" htmlFor="edit-item-email">
-              <span className="label-text text-xs">Email</span>
-            </label>
-            <input
-              id="edit-item-email"
-              type="email"
-              className="input input-bordered input-sm"
-              value={editEmail}
-              onChange={(event) => {
-                setEditEmail(event.target.value);
-              }}
-              maxLength={MAX_ITEM_EMAIL_LENGTH}
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="form-control">
+              <label className="label py-1" htmlFor="edit-item-email">
+                <span className="label-text text-xs">Email</span>
+              </label>
+              <input
+                id="edit-item-email"
+                type="email"
+                className="input input-bordered input-sm w-full"
+                value={editEmail}
+                onChange={(event) => {
+                  setEditEmail(event.target.value);
+                }}
+                maxLength={MAX_ITEM_EMAIL_LENGTH}
+              />
+            </div>
+            <div className="form-control">
+              <label className="label py-1" htmlFor="edit-item-tag">
+                <span className="label-text text-xs">Tag</span>
+              </label>
+              <input
+                id="edit-item-tag"
+                type="text"
+                className="input input-bordered input-sm w-full"
+                value={editTag}
+                onChange={(event) => {
+                  setEditTag(event.target.value);
+                }}
+                maxLength={MAX_ITEM_TAG_LENGTH}
+              />
+            </div>
           </div>
           <div className="form-control">
-            <label className="label" htmlFor="edit-item-tag">
-              <span className="label-text text-xs">Tag</span>
-            </label>
-            <input
-              id="edit-item-tag"
-              type="text"
-              className="input input-bordered input-sm"
-              value={editTag}
-              onChange={(event) => {
-                setEditTag(event.target.value);
-              }}
-              maxLength={MAX_ITEM_TAG_LENGTH}
-            />
-          </div>
-          <div className="form-control">
-            <label className="label" htmlFor="edit-item-url">
+            <label className="label py-1" htmlFor="edit-item-url">
               <span className="label-text text-xs">External Link</span>
             </label>
             <input
               id="edit-item-url"
               type="url"
-              className="input input-bordered input-sm"
+              className="input input-bordered input-sm w-full"
               value={editUrl}
               onChange={(event) => {
                 setEditUrl(event.target.value);
@@ -1197,18 +1499,36 @@ export function ManageView({
             />
           </div>
           <div className="form-control">
-            <label className="label" htmlFor="edit-item-file">
-              <span className="label-text text-xs">Replace File</span>
+            <label className="label py-1" htmlFor="edit-item-file">
+              <span className="label-text text-xs">Attachment</span>
             </label>
             <input
+              ref={editFileInputRef}
               id="edit-item-file"
               type="file"
-              className="file-input file-input-bordered file-input-sm w-full"
+              className="hidden"
               disabled={editingItemLocked}
               onChange={(event) => {
                 setEditFile(event.target.files?.[0] ?? null);
               }}
             />
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-100 px-3 py-2">
+              <span className="text-xs font-mono truncate opacity-75">
+                {editFile?.name ?? editingItem?.media?.fileName ?? "No file"}
+              </span>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline shrink-0"
+                disabled={editingItemLocked}
+                onClick={() => {
+                  editFileInputRef.current?.click();
+                }}
+              >
+                {editFile !== null || editingItem?.media !== null
+                  ? "Replace"
+                  : "Attach"}
+              </button>
+            </div>
             {editingItemLocked && (
               <p className="text-xs text-warning mt-1">
                 Unlock this item before replacing its attached file.

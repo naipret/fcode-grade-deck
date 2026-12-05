@@ -161,9 +161,11 @@ test.describe("Collaborative grading, diff, and host management", () => {
       await judgePage.getByRole("button", { name: "Unlock Grading" }).click();
 
       await judgePage.getByRole("button", { name: "Submissions" }).click();
-      await judgePage.locator("#add-item-id").fill("TEAM-3");
-      await judgePage.locator("#add-item-name").fill("Gamma Team");
       await judgePage.getByRole("button", { name: "Add", exact: true }).click();
+      const addModal = judgePage.locator("dialog[open]");
+      await addModal.locator("#add-item-id").fill("TEAM-3");
+      await addModal.locator("#add-item-name").fill("Gamma Team");
+      await addModal.getByRole("button", { name: "Add", exact: true }).click();
       await expect(
         judgePage.getByText("Added submission TEAM-3."),
       ).toBeVisible();
