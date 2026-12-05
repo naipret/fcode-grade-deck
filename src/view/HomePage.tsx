@@ -301,15 +301,6 @@ export function HomePage({
           <div className="card-body gap-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold">Saved</h3>
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                onClick={() => {
-                  navigateToHash("/create");
-                }}
-              >
-                New
-              </button>
             </div>
 
             {storedRooms.length === 0 ? (

@@ -346,18 +346,10 @@ export function RoomWorkspacePage({
         onOpenGlobalDiff={() => {
           setSubView({ kind: "global_diff" });
         }}
+        onLeaveRoom={() => {
+          setConfirmLeaveOpen(true);
+        }}
       />
-      <div className="flex justify-start">
-        <button
-          type="button"
-          className="btn btn-xs btn-outline btn-error"
-          onClick={() => {
-            setConfirmLeaveOpen(true);
-          }}
-        >
-          Leave
-        </button>
-      </div>
 
       <ConfirmDialog
         open={confirmLeaveOpen}

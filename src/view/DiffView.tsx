@@ -13,7 +13,16 @@ import type {
 } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import {
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
+} from "./components/Icons";
 import { MediaViewerPane } from "./MediaViewerPane";
+
+type DiffSortKey =
+  "index" | "id" | "name" | "reviews" | "total" | "criterion" | "status";
+type SortDir = "asc" | "desc";
 
 interface DiffViewProps {
   controller: RoomController;
@@ -47,6 +56,8 @@ export function DiffView({
   const [showMediaPreview, setShowMediaPreview] = useState<boolean>(false);
   const [deleteTarget, setDeleteTarget] = useState<GradeRecord | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState<DiffSortKey>("index");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
 
   const gradesByItemId = useMemo(() => {
     const grouped = new Map<string, GradeRecord[]>();
@@ -91,6 +102,91 @@ export function DiffView({
       ),
     [snapshot, visibleGrades],
   );
+
+  const itemIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    snapshot.items.forEach((item, index) => {
+      map.set(item.id, index + 1);
+    });
+    return map;
+  }, [snapshot.items]);
+
+  const sortedDiffs = useMemo(() => {
+    const rows = globalDiffs.map((summary) => ({
+      summary,
+      originalIndex: itemIndexMap.get(summary.item.id) ?? 0,
+    }));
+    if (sortKey === "index" && sortDir === "asc") {
+      rows.sort((a, b) => a.originalIndex - b.originalIndex);
+      return rows;
+    }
+    const factor = sortDir === "asc" ? 1 : -1;
+    rows.sort((left, right) => {
+      if (sortKey === "index") {
+        return (left.originalIndex - right.originalIndex) * factor;
+      }
+      if (sortKey === "id") {
+        return (
+          left.summary.item.id.localeCompare(right.summary.item.id) * factor
+        );
+      }
+      if (sortKey === "name") {
+        return (
+          left.summary.item.name.localeCompare(right.summary.item.name) * factor
+        );
+      }
+      if (sortKey === "reviews") {
+        return (
+          (left.summary.grades.length - right.summary.grades.length) * factor
+        );
+      }
+      if (sortKey === "total") {
+        return (left.summary.totalDiff - right.summary.totalDiff) * factor;
+      }
+      if (sortKey === "criterion") {
+        return (
+          (left.summary.maxCriterionDiff - right.summary.maxCriterionDiff) *
+          factor
+        );
+      }
+      const leftFlag =
+        left.summary.hasTotalDiffWarning || left.summary.hasCriterionDiffWarning
+          ? 1
+          : 0;
+      const rightFlag =
+        right.summary.hasTotalDiffWarning ||
+        right.summary.hasCriterionDiffWarning
+          ? 1
+          : 0;
+      return (leftFlag - rightFlag) * factor;
+    });
+    return rows;
+  }, [globalDiffs, itemIndexMap, sortDir, sortKey]);
+
+  const handleSortToggle = (key: DiffSortKey): void => {
+    if (sortKey !== key) {
+      setSortKey(key);
+      setSortDir("asc");
+      return;
+    }
+    if (sortDir === "asc") {
+      setSortDir("desc");
+      return;
+    }
+    setSortKey("index");
+    setSortDir("asc");
+  };
+
+  const renderSortIcon = (key: DiffSortKey): ReactElement => {
+    if (sortKey !== key) {
+      return <ArrowUpDownIcon className="w-3 h-3 opacity-40" />;
+    }
+    return sortDir === "asc" ? (
+      <ArrowUpIcon className="w-3 h-3 text-primary" />
+    ) : (
+      <ArrowDownIcon className="w-3 h-3 text-primary" />
+    );
+  };
 
   const openDeleteDialog = (grade: GradeRecord): void => {
     setDeleteTarget(grade);
@@ -144,64 +240,158 @@ export function DiffView({
             </caption>
             <thead className="bg-base-200 text-xs uppercase tracking-wider">
               <tr>
-                <th scope="col">ID</th>
-                <th scope="col">Name</th>
-                <th scope="col">Reviews</th>
-                <th scope="col">Total</th>
-                <th scope="col">Criterion</th>
-                <th scope="col">Status</th>
+                <th scope="col" className="w-12">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                    onClick={() => {
+                      handleSortToggle("index");
+                    }}
+                  >
+                    <span>#</span>
+                    {renderSortIcon("index")}
+                  </button>
+                </th>
+                <th scope="col">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                    onClick={() => {
+                      handleSortToggle("id");
+                    }}
+                  >
+                    <span>ID</span>
+                    {renderSortIcon("id")}
+                  </button>
+                </th>
+                <th scope="col">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                    onClick={() => {
+                      handleSortToggle("name");
+                    }}
+                  >
+                    <span>Name</span>
+                    {renderSortIcon("name")}
+                  </button>
+                </th>
+                <th scope="col">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                    onClick={() => {
+                      handleSortToggle("reviews");
+                    }}
+                  >
+                    <span>Reviews</span>
+                    {renderSortIcon("reviews")}
+                  </button>
+                </th>
+                <th scope="col">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                    onClick={() => {
+                      handleSortToggle("total");
+                    }}
+                  >
+                    <span>Total</span>
+                    {renderSortIcon("total")}
+                  </button>
+                </th>
+                <th scope="col">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                    onClick={() => {
+                      handleSortToggle("criterion");
+                    }}
+                  >
+                    <span>Criterion</span>
+                    {renderSortIcon("criterion")}
+                  </button>
+                </th>
+                <th scope="col">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
+                    onClick={() => {
+                      handleSortToggle("status");
+                    }}
+                  >
+                    <span>Status</span>
+                    {renderSortIcon("status")}
+                  </button>
+                </th>
                 <th scope="col" className="text-right">
                   Action
                 </th>
               </tr>
             </thead>
             <tbody>
-              {globalDiffs.length === 0 && (
+              {sortedDiffs.length === 0 && (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="text-center py-8 opacity-70 text-xs"
                   >
                     No items currently have two or more visible reviews.
                   </td>
                 </tr>
               )}
-              {globalDiffs.map((summary) => (
-                <tr key={summary.item.id} className="hover:bg-base-200/60">
-                  <td className="font-mono text-xs">{summary.item.id}</td>
-                  <td className="max-w-xs truncate" title={summary.item.name}>
-                    {summary.item.name}
-                  </td>
-                  <td className="font-mono">{summary.grades.length}</td>
-                  <td className="font-mono tabular-nums">
-                    {summary.totalDiff}
-                  </td>
-                  <td className="font-mono tabular-nums">
-                    {summary.maxCriterionDiff}
-                  </td>
-                  <td>
-                    {summary.hasTotalDiffWarning ||
-                    summary.hasCriterionDiffWarning ? (
-                      <span className="badge badge-secondary badge-xs">
-                        Flagged
-                      </span>
-                    ) : (
-                      <span className="badge badge-ghost badge-xs">Normal</span>
-                    )}
-                  </td>
-                  <td className="text-right">
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-primary"
-                      onClick={() => {
-                        onSelectItem(summary.item);
-                      }}
-                    >
-                      Compare
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {sortedDiffs.map(({ summary, originalIndex }) => {
+                const isFlagged =
+                  summary.hasTotalDiffWarning ||
+                  summary.hasCriterionDiffWarning;
+                return (
+                  <tr
+                    key={summary.item.id}
+                    className={
+                      isFlagged
+                        ? "bg-warning/10 hover:bg-warning/15"
+                        : "hover:bg-base-200/60"
+                    }
+                  >
+                    <td className="font-mono text-xs opacity-70 tabular-nums">
+                      {originalIndex}
+                    </td>
+                    <td className="font-mono text-xs">{summary.item.id}</td>
+                    <td className="max-w-xs truncate" title={summary.item.name}>
+                      {summary.item.name}
+                    </td>
+                    <td className="font-mono">{summary.grades.length}</td>
+                    <td className="font-mono tabular-nums">
+                      {summary.totalDiff}
+                    </td>
+                    <td className="font-mono tabular-nums">
+                      {summary.maxCriterionDiff}
+                    </td>
+                    <td>
+                      {isFlagged ? (
+                        <span className="badge badge-secondary badge-sm w-16 justify-center">
+                          Flagged
+                        </span>
+                      ) : (
+                        <span className="badge badge-ghost badge-sm w-16 justify-center">
+                          Normal
+                        </span>
+                      )}
+                    </td>
+                    <td className="text-right">
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        onClick={() => {
+                          onSelectItem(summary.item);
+                        }}
+                      >
+                        Compare
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -317,7 +507,11 @@ export function DiffView({
             {itemDiff.criterionEntries.map((entry) => (
               <tr
                 key={entry.criterion.id}
-                className={entry.exceedsThreshold ? "bg-secondary/15" : ""}
+                className={
+                  entry.exceedsThreshold
+                    ? "bg-warning/10 hover:bg-warning/15"
+                    : ""
+                }
               >
                 <td className="font-medium">{entry.criterion.name}</td>
                 {itemGrades.map((grade) => (

@@ -287,21 +287,15 @@ test.describe("Wizard and room lifecycle", () => {
       await expect(
         mapDialog.getByRole("heading", { name: "Confirm Columns" }),
       ).toBeVisible();
-      await expect(
-        mapDialog.getByText("Source Folder (Optional)"),
-      ).toBeVisible();
+      await expect(mapDialog.getByText("Attachment Folder")).toBeVisible();
 
       await mapDialog.locator("#map-fileReference").selectOption("");
-      await expect(mapDialog.getByText("Source Folder (Optional)")).toHaveCount(
-        0,
-      );
+      await expect(mapDialog.getByText("Attachment Folder")).toHaveCount(0);
 
       await mapDialog
         .locator("#map-fileReference")
         .selectOption("File Reference");
-      await expect(
-        mapDialog.getByText("Source Folder (Optional)"),
-      ).toBeVisible();
+      await expect(mapDialog.getByText("Attachment Folder")).toBeVisible();
 
       await mapDialog
         .locator("#submission-folder-input")

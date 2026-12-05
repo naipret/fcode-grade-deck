@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   GitCompare,
+  HelpCircle,
   LayoutDashboard,
   LayoutGrid,
   Menu,
@@ -186,4 +187,16 @@ export function ArrowDownIcon({
   className = "w-3.5 h-3.5 shrink-0",
 }: IconProps): ReactElement {
   return <ArrowDown aria-hidden="true" className={className} />;
+}
+
+/**
+ * Renders the help circle icon for field tooltips.
+ *
+ * @param props optional SVG class name
+ * @returns icon element
+ */
+export function HelpCircleIcon({
+  className = "w-3.5 h-3.5 shrink-0",
+}: IconProps): ReactElement {
+  return <HelpCircle aria-hidden="true" className={className} />;
 }

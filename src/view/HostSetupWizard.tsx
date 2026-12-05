@@ -52,6 +52,7 @@ import {
   serializeSubmissionsCsv,
 } from "../util/TabularParser";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { HelpTooltip } from "./components/HelpTooltip";
 import { ModalDialog } from "./components/ModalDialog";
 import { PasswordInput } from "./components/PasswordInput";
 import { navigateToHash } from "./RouterHelper";
@@ -1356,7 +1357,10 @@ export function HostSetupWizard({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="form-control">
                 <label htmlFor="rule-judges" className="label py-1">
-                  <span className="label-text text-xs">Judges</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Judges
+                    <HelpTooltip text="Number of independent reviews required for each submission." />
+                  </span>
                 </label>
                 <input
                   id="rule-judges"
@@ -1376,7 +1380,10 @@ export function HostSetupWizard({
 
               <div className="form-control">
                 <label htmlFor="rule-aggregation" className="label py-1">
-                  <span className="label-text text-xs">Aggregation</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Aggregation
+                    <HelpTooltip text="How multiple judge scores combine into the final score." />
+                  </span>
                 </label>
                 <select
                   id="rule-aggregation"
@@ -1397,7 +1404,10 @@ export function HostSetupWizard({
 
               <div className="form-control">
                 <label htmlFor="rule-visibility" className="label py-1">
-                  <span className="label-text text-xs">Visibility</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Visibility
+                    <HelpTooltip text="Blind mode hides other judges' scores until host review." />
+                  </span>
                 </label>
                 <select
                   id="rule-visibility"
@@ -1417,7 +1427,10 @@ export function HostSetupWizard({
 
               <div className="form-control">
                 <label htmlFor="rule-assignment" className="label py-1">
-                  <span className="label-text text-xs">Assignment</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Assignment
+                    <HelpTooltip text="Random assigns the next available item; Manual lets judges pick." />
+                  </span>
                 </label>
                 <select
                   id="rule-assignment"
@@ -1437,7 +1450,10 @@ export function HostSetupWizard({
 
               <div className="form-control">
                 <label htmlFor="rule-cutoff" className="label py-1">
-                  <span className="label-text text-xs">Cutoff</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Cutoff
+                    <HelpTooltip text="Minimum final score required to mark a submission as Pass." />
+                  </span>
                 </label>
                 <input
                   id="rule-cutoff"
@@ -1456,7 +1472,10 @@ export function HostSetupWizard({
 
               <div className="form-control">
                 <label htmlFor="rule-total-diff" className="label py-1">
-                  <span className="label-text text-xs">Total Diff</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Total Diff
+                    <HelpTooltip text="Flag an item when total score spread reaches this threshold." />
+                  </span>
                 </label>
                 <input
                   id="rule-total-diff"
@@ -1479,7 +1498,10 @@ export function HostSetupWizard({
 
               <div className="form-control">
                 <label htmlFor="rule-criterion-diff" className="label py-1">
-                  <span className="label-text text-xs">Criterion Diff</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Criterion Diff
+                    <HelpTooltip text="Flag an item when any single criterion differs by this amount." />
+                  </span>
                 </label>
                 <input
                   id="rule-criterion-diff"
@@ -1502,7 +1524,10 @@ export function HostSetupWizard({
 
               <div className="form-control">
                 <label htmlFor="rule-lock-timeout" className="label py-1">
-                  <span className="label-text text-xs">Lock (s)</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Lock (s)
+                    <HelpTooltip text="Seconds before an inactive grading lock expires automatically." />
+                  </span>
                 </label>
                 <input
                   id="rule-lock-timeout"
@@ -1524,7 +1549,10 @@ export function HostSetupWizard({
 
               <div className="form-control">
                 <label htmlFor="rule-heartbeat" className="label py-1">
-                  <span className="label-text text-xs">Heartbeat (s)</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Heartbeat (s)
+                    <HelpTooltip text="Interval in seconds for renewing an active grading lock." />
+                  </span>
                 </label>
                 <input
                   id="rule-heartbeat"
@@ -1545,7 +1573,10 @@ export function HostSetupWizard({
               </div>
               <div className="form-control">
                 <label htmlFor="rule-regrading" className="label py-1">
-                  <span className="label-text text-xs">Regrading</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Regrading
+                    <HelpTooltip text="Allow judges to edit and resubmit their own grades." />
+                  </span>
                 </label>
                 <select
                   id="rule-regrading"
@@ -1565,7 +1596,10 @@ export function HostSetupWizard({
 
               <div className="form-control">
                 <label htmlFor="rule-negative" className="label py-1">
-                  <span className="label-text text-xs">Negative</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Negative
+                    <HelpTooltip text="Allow negative criterion scores and negative total scores." />
+                  </span>
                 </label>
                 <select
                   id="rule-negative"
@@ -1587,12 +1621,15 @@ export function HostSetupWizard({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-base-300 pt-4">
               <div className="form-control">
                 <label htmlFor="rule-relays" className="label py-1">
-                  <span className="label-text text-xs">Relays</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Relays
+                    <HelpTooltip text="Optional comma-separated WebRTC signaling relay URLs for P2P mode." />
+                  </span>
                 </label>
-                <input
+                <textarea
                   id="rule-relays"
-                  type="text"
-                  className="input input-bordered input-sm font-mono text-xs w-full"
+                  rows={2}
+                  className="textarea textarea-bordered font-mono text-xs w-full resize-y"
                   placeholder="Default public relays"
                   value={relaysText}
                   onChange={(event) => {
@@ -1603,7 +1640,10 @@ export function HostSetupWizard({
 
               <div className="form-control">
                 <label htmlFor="rule-ice" className="label py-1">
-                  <span className="label-text text-xs">ICE Servers</span>
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    ICE Servers
+                    <HelpTooltip text="JSON array of STUN or TURN servers used by P2P WebRTC connections." />
+                  </span>
                 </label>
                 <textarea
                   id="rule-ice"
@@ -1778,7 +1818,7 @@ export function HostSetupWizard({
           </div>
 
           {submissionMappingOpen && pendingMapping.fileReference.length > 0 && (
-            <div className="rounded-lg border border-base-300 bg-base-200/60 p-3 space-y-2">
+            <div className="form-control border-t border-base-300 pt-3">
               <input
                 ref={handleFolderInputRef}
                 id="submission-folder-input"
@@ -1787,11 +1827,35 @@ export function HostSetupWizard({
                 className="hidden"
                 onChange={handleFolderSelected}
               />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium">
-                  Source Folder (Optional)
+              <label className="label py-1">
+                <span className="label-text text-xs inline-flex items-center gap-1">
+                  Attachment Folder
+                  <HelpTooltip text="Optional folder containing files listed in the mapped File Reference column." />
                 </span>
-                <div className="flex items-center gap-2">
+              </label>
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-100 px-3 py-2">
+                <div className="min-w-0 flex-1 text-xs">
+                  {!pendingFolderSelected ? (
+                    <span className="opacity-60">
+                      Optional. Leave empty to keep file names only.
+                    </span>
+                  ) : (
+                    <div className="space-y-0.5">
+                      <div className="font-mono truncate">
+                        {pendingFolderName.length > 0
+                          ? `${pendingFolderName} (${String(pendingFolderFiles.length)} files)`
+                          : `${String(pendingFolderFiles.length)} files selected`}
+                      </div>
+                      {folderMatchPreview !== null && (
+                        <div className="text-primary">
+                          Matched {folderMatchPreview.matchedCount} of{" "}
+                          {folderMatchPreview.referencedCount} file references.
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
                   {pendingFolderSelected && (
                     <button
                       type="button"
@@ -1812,30 +1876,10 @@ export function HostSetupWizard({
                       folderInputRef.current?.click();
                     }}
                   >
-                    {pendingFolderSelected ? "Change Folder" : "Choose Folder"}
+                    {pendingFolderSelected ? "Change" : "Choose Folder"}
                   </button>
                 </div>
               </div>
-              {!pendingFolderSelected ? (
-                <p className="text-xs opacity-70">
-                  Leave empty to keep file reference names without attaching
-                  files.
-                </p>
-              ) : (
-                <div className="text-xs space-y-0.5">
-                  <p className="font-mono">
-                    {pendingFolderName.length > 0
-                      ? `${pendingFolderName} (${String(pendingFolderFiles.length)} direct files)`
-                      : `${String(pendingFolderFiles.length)} direct files selected`}
-                  </p>
-                  {folderMatchPreview !== null && (
-                    <p className="text-primary">
-                      Matched {folderMatchPreview.matchedCount} of{" "}
-                      {folderMatchPreview.referencedCount} file references.
-                    </p>
-                  )}
-                </div>
-              )}
             </div>
           )}
 

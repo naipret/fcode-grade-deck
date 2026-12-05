@@ -33,6 +33,7 @@ interface DashboardViewProps {
   onStartGradingItem: (item: SubmissionItem) => void;
   onOpenItemDiff: (item: SubmissionItem) => void;
   onOpenGlobalDiff: () => void;
+  onLeaveRoom?: () => void;
 }
 
 /**
@@ -50,6 +51,7 @@ export function DashboardView({
   onStartGradingItem,
   onOpenItemDiff,
   onOpenGlobalDiff,
+  onLeaveRoom,
 }: DashboardViewProps): ReactElement {
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -374,6 +376,15 @@ export function DashboardView({
           >
             Start
           </button>
+          {onLeaveRoom !== undefined && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline btn-error"
+              onClick={onLeaveRoom}
+            >
+              Leave
+            </button>
+          )}
         </div>
       </div>
 
@@ -461,13 +472,6 @@ export function DashboardView({
               setCurrentPage(1);
             }}
           />
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            onClick={onOpenGlobalDiff}
-          >
-            Diff
-          </button>
           <button
             type="button"
             className="btn btn-xs btn-outline"
