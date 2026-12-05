@@ -203,6 +203,7 @@ export class P2PRoomTransport implements IRoomTransport {
   public async restoreHostRoom(
     roomId: string,
     password: string,
+    _judgeId?: string,
   ): Promise<RoomSnapshot> {
     await this.leaveRoom();
     const stored = await this.store.loadRoomState(roomId);

@@ -46,8 +46,9 @@ export class RoomController {
   public restoreHostRoom(
     roomId: string,
     password: string,
+    judgeId?: string,
   ): Promise<RoomSnapshot> {
-    return this.transport.restoreHostRoom(roomId, password);
+    return this.transport.restoreHostRoom(roomId, password, judgeId);
   }
 
   public joinRoom(request: JoinRoomRequest): Promise<RoomSnapshot> {

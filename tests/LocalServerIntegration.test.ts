@@ -751,4 +751,78 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     );
     expect(hasServerTransportMeta()).toBe(false);
   });
+
+  it("preserves UTF-8 filenames and hostId identity across upload and stream", async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-srv-"));
+    tempDirs.push(dataDir);
+
+    const server = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+
+    const transport = new HttpRoomTransport({ baseUrl });
+    const vietnameseFileName = "SE210438_Thông tin (1).pdf";
+    const created = await transport.createRoom({
+      roomId: "utf8-room",
+      title: "UTF-8 Media Room",
+      hostName: "Nguyễn Văn Phú",
+      hostId: "host-uuid-123",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: createDefaultRoomRules(),
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "SE210438",
+          name: "Nguyễn Nguyễn Lê",
+          email: "",
+          tag: "CN1",
+          externalUrl: "",
+          fileReference: vietnameseFileName,
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [
+        {
+          itemId: "SE210438",
+          fileName: vietnameseFileName,
+          mimeType: "application/pdf",
+          bytes: new TextEncoder().encode("%PDF-1.4\nTest"),
+        },
+      ],
+    });
+
+    expect(created.items[0]?.media?.fileName).toBe(vietnameseFileName);
+
+    const downloaded = await transport.fetchMedia("SE210438");
+    expect(downloaded.fileName).toBe(vietnameseFileName);
+
+    const hostAuthResponse = await fetch(
+      `${baseUrl}/api/rooms/utf8-room/restore`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          passwordHash: await hashRoomPassword("utf8-room", "host-password"),
+          judgeId: "host-uuid-123",
+        }),
+      },
+    );
+    expect(hostAuthResponse.status).toBe(200);
+    const { token } = (await hostAuthResponse.json()) as { token: string };
+    const sseResponse = await fetch(
+      `${baseUrl}/api/rooms/utf8-room/events?token=${encodeURIComponent(token)}`,
+    );
+    expect(sseResponse.status).toBe(200);
+    const reader = sseResponse.body?.getReader();
+    expect(reader).toBeDefined();
+    if (reader !== undefined) {
+      const eventText = await readSseUntil(reader, "peers_update");
+      expect(eventText).toContain('"judgeId":"host-uuid-123"');
+      await reader.cancel();
+    }
+
+    await transport.leaveRoom();
+  });
 });

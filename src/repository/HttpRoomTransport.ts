@@ -76,6 +76,7 @@ export class HttpRoomTransport implements IRoomTransport {
         roomId: request.roomId,
         title: request.title,
         hostName: request.hostName,
+        ...(request.hostId !== undefined ? { hostId: request.hostId } : {}),
         passwordHash,
         hostPasswordHash,
         rules: request.rules,
@@ -101,6 +102,7 @@ export class HttpRoomTransport implements IRoomTransport {
   public async restoreHostRoom(
     roomId: string,
     password: string,
+    judgeId?: string,
   ): Promise<RoomSnapshot> {
     await this.leaveRoom();
     const passwordHash = await hashRoomPassword(roomId, password);
@@ -110,7 +112,10 @@ export class HttpRoomTransport implements IRoomTransport {
     }>(`/api/rooms/${encodeURIComponent(roomId)}/restore`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ passwordHash }),
+      body: JSON.stringify({
+        passwordHash,
+        ...(judgeId !== undefined ? { judgeId } : {}),
+      }),
     });
     this.activeRoomId = roomId;
     this.activeSessionToken = response.token;

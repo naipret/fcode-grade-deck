@@ -16,6 +16,7 @@ export interface CreateRoomRequest {
   roomId: string;
   title: string;
   hostName: string;
+  hostId?: string;
   password: string;
   hostPassword: string;
   rules: RoomRules;
@@ -86,7 +87,11 @@ export interface IRoomTransport {
 
   createRoom(request: CreateRoomRequest): Promise<RoomSnapshot>;
 
-  restoreHostRoom(roomId: string, password: string): Promise<RoomSnapshot>;
+  restoreHostRoom(
+    roomId: string,
+    password: string,
+    judgeId?: string,
+  ): Promise<RoomSnapshot>;
 
   joinRoom(request: JoinRoomRequest): Promise<RoomSnapshot>;
 

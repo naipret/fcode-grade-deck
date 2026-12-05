@@ -650,8 +650,10 @@ export class LocalServer {
         const roomId = c.req.param("roomId");
         const itemId = c.req.param("itemId");
         const session = c.get("session");
-        const fileName =
-          c.req.header("x-media-filename")?.trim() ?? `${itemId}.bin`;
+        const fileName = decodeHeaderFileName(
+          c.req.header("x-media-filename"),
+          `${itemId}.bin`,
+        );
         const mimeType =
           c.req.header("content-type")?.trim() ?? "application/octet-stream";
         const bytes = await readBoundedBytes(c, MAX_MEDIA_BODY_BYTES);
@@ -1018,7 +1020,7 @@ function streamMediaWithRange(
 ): Response {
   const totalSize = statSync(record.filePath).size;
   const rangeHeader = c.req.header("range");
-  const safeDisposition = record.fileName.replaceAll(/["\r\n]/g, "_");
+  const contentDisposition = buildMediaContentDisposition(record.fileName);
 
   if (rangeHeader !== undefined) {
     const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
@@ -1045,7 +1047,7 @@ function streamMediaWithRange(
           "Accept-Ranges": "bytes",
           "Content-Range": `bytes ${String(start)}-${String(end)}/${String(totalSize)}`,
           "Content-Length": String(end - start + 1),
-          "Content-Disposition": `inline; filename="${safeDisposition}"`,
+          "Content-Disposition": contentDisposition,
         },
       });
     }
@@ -1060,9 +1062,31 @@ function streamMediaWithRange(
       "Content-Type": record.mimeType,
       "Accept-Ranges": "bytes",
       "Content-Length": String(totalSize),
-      "Content-Disposition": `inline; filename="${safeDisposition}"`,
+      "Content-Disposition": contentDisposition,
     },
   });
+}
+
+function decodeHeaderFileName(
+  rawHeader: string | undefined,
+  fallback: string,
+): string {
+  const trimmed = rawHeader?.trim() ?? "";
+  if (trimmed.length === 0) {
+    return fallback;
+  }
+  try {
+    return decodeURIComponent(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
+
+function buildMediaContentDisposition(fileName: string): string {
+  const asciiFallback = fileName
+    .replaceAll(/[^\x20-\x7e]/g, "_")
+    .replaceAll(/["\r\n\\]/g, "_");
+  return `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
 }
 
 function injectServerTransportMeta(rawHtml: string): string {
