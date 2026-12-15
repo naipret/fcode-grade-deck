@@ -3,6 +3,7 @@ import type {
   IceServerConfig,
   OnlineJudgePresence,
   RoomSnapshot,
+  Rubric,
 } from "../model/DomainTypes";
 import {
   GradeRecordSchema,
@@ -10,6 +11,7 @@ import {
   OnlineJudgePresenceSchema,
   RoomRulesSchema,
   RoomSnapshotSchema,
+  RubricSchema,
   SubmissionItemSchema,
 } from "../model/DomainSchemas";
 
@@ -107,7 +109,9 @@ export type P2PControlMessage =
     }
   | { type: "grade_delete"; gradeId: string }
   | { type: "rules_update"; rules: RoomSnapshot["config"]["rules"] }
+  | { type: "rubric_update"; rubric: Rubric }
   | { type: "items_update"; items: RoomSnapshot["items"] }
+  | { type: "item_delete"; itemId: string }
   | {
       type: "peers_update";
       connectedPeers: number;
@@ -210,10 +214,12 @@ export const P2PControlMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("grade_delete"), gradeId: z.string().min(1) }),
   z.object({ type: z.literal("rules_update"), rules: RoomRulesSchema }),
+  z.object({ type: z.literal("rubric_update"), rubric: RubricSchema }),
   z.object({
     type: z.literal("items_update"),
     items: z.array(SubmissionItemSchema),
   }),
+  z.object({ type: z.literal("item_delete"), itemId: z.string().min(1) }),
   z.object({
     type: z.literal("peers_update"),
     connectedPeers: z.number().int().nonnegative(),

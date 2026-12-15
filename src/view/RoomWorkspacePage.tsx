@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ReactElement, SyntheticEvent } from "react";
 import type { RoomController } from "../controller/RoomController";
-import type { RoomSnapshot } from "../model/DomainTypes";
+import type { ConnectionStatus, RoomSnapshot } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
@@ -62,6 +62,11 @@ export function RoomWorkspacePage({
   onActiveSectionChange,
 }: RoomWorkspacePageProps): ReactElement {
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(
+    () => controller.getConnectionStatus(),
+  );
+  const [lastController, setLastController] =
+    useState<RoomController>(controller);
   const [subView, setSubView] = useState<WorkspaceSubView>({
     kind:
       routeSection === "diff"
@@ -76,6 +81,11 @@ export function RoomWorkspacePage({
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState<boolean>(false);
+
+  if (controller !== lastController) {
+    setLastController(controller);
+    setConnectionStatus(controller.getConnectionStatus());
+  }
 
   if (routeSection !== lastRouteSection) {
     setLastRouteSection(routeSection);
@@ -139,9 +149,14 @@ export function RoomWorkspacePage({
       }
     });
 
+    const unsubscribeStatus = controller.subscribeConnectionStatus((status) => {
+      setConnectionStatus(status);
+    });
+
     return (): void => {
       active = false;
       unsubscribe();
+      unsubscribeStatus();
     };
   }, [controller, roomId]);
 
@@ -254,46 +269,84 @@ export function RoomWorkspacePage({
     );
   }
 
+  const renderConnectionBanner = (): ReactElement | null => {
+    if (connectionStatus === "reconnecting") {
+      return (
+        <div role="status" className="alert alert-warning text-xs mb-4">
+          <span>Reconnecting...</span>
+        </div>
+      );
+    }
+    if (connectionStatus === "disconnected") {
+      return (
+        <div
+          role="alert"
+          className="alert alert-error text-xs mb-4 flex items-center justify-between gap-2"
+        >
+          <span>Disconnected from the room. Reconnect to resume syncing.</span>
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            onClick={() => {
+              void controller.leaveRoom().then(() => {
+                setSnapshot(null);
+              });
+            }}
+          >
+            Reconnect
+          </button>
+        </div>
+      );
+    }
+    return null;
+  };
+
   if (subView.kind === "grading") {
     const activeItem = snapshot.items.find(
       (entry) => entry.id === subView.itemId,
     );
     if (activeItem !== undefined) {
       return (
-        <GradingView
-          key={activeItem.id}
-          controller={controller}
-          snapshot={snapshot}
-          item={activeItem}
-          judgeName={judgeName || snapshot.config.hostName}
-          judgeId={judgeId}
-          isHost={isHost}
-          onFinished={() => {
-            setSubView({ kind: "dashboard" });
-          }}
-          onCancel={() => {
-            setSubView({ kind: "dashboard" });
-          }}
-        />
+        <>
+          {renderConnectionBanner()}
+          <GradingView
+            key={activeItem.id}
+            controller={controller}
+            snapshot={snapshot}
+            item={activeItem}
+            judgeName={judgeName || snapshot.config.hostName}
+            judgeId={judgeId}
+            isHost={isHost}
+            onFinished={() => {
+              setSubView({ kind: "dashboard" });
+            }}
+            onCancel={() => {
+              setSubView({ kind: "dashboard" });
+            }}
+          />
+        </>
       );
     }
   }
 
   if (subView.kind === "manage") {
     return (
-      <ManageView
-        controller={controller}
-        snapshot={snapshot}
-        judgeName={judgeName || snapshot.config.hostName}
-        judgeId={judgeId}
-        isHost={isHost}
-        onHostAuthenticated={() => {
-          onSessionStateChange(true);
-        }}
-        onBackToDashboard={() => {
-          setSubView({ kind: "dashboard" });
-        }}
-      />
+      <>
+        {renderConnectionBanner()}
+        <ManageView
+          controller={controller}
+          snapshot={snapshot}
+          judgeName={judgeName || snapshot.config.hostName}
+          judgeId={judgeId}
+          isHost={isHost}
+          onHostAuthenticated={() => {
+            onSessionStateChange(true);
+          }}
+          onBackToDashboard={() => {
+            setSubView({ kind: "dashboard" });
+          }}
+        />
+      </>
     );
   }
 
@@ -303,11 +356,39 @@ export function RoomWorkspacePage({
     );
     if (activeItem !== undefined) {
       return (
+        <>
+          {renderConnectionBanner()}
+          <DiffView
+            key={activeItem.id}
+            controller={controller}
+            snapshot={snapshot}
+            selectedItem={activeItem}
+            judgeName={judgeName || snapshot.config.hostName}
+            judgeId={judgeId}
+            isHost={isHost}
+            onSelectItem={(item) => {
+              setSubView({ kind: "item_diff", itemId: item.id });
+            }}
+            onRegradeItem={(item) => {
+              setSubView({ kind: "grading", itemId: item.id });
+            }}
+            onBackToDashboard={() => {
+              setSubView({ kind: "dashboard" });
+            }}
+          />
+        </>
+      );
+    }
+  }
+
+  if (subView.kind === "global_diff") {
+    return (
+      <>
+        {renderConnectionBanner()}
         <DiffView
-          key={activeItem.id}
           controller={controller}
           snapshot={snapshot}
-          selectedItem={activeItem}
+          selectedItem={null}
           judgeName={judgeName || snapshot.config.hostName}
           judgeId={judgeId}
           isHost={isHost}
@@ -321,34 +402,13 @@ export function RoomWorkspacePage({
             setSubView({ kind: "dashboard" });
           }}
         />
-      );
-    }
-  }
-
-  if (subView.kind === "global_diff") {
-    return (
-      <DiffView
-        controller={controller}
-        snapshot={snapshot}
-        selectedItem={null}
-        judgeName={judgeName || snapshot.config.hostName}
-        judgeId={judgeId}
-        isHost={isHost}
-        onSelectItem={(item) => {
-          setSubView({ kind: "item_diff", itemId: item.id });
-        }}
-        onRegradeItem={(item) => {
-          setSubView({ kind: "grading", itemId: item.id });
-        }}
-        onBackToDashboard={() => {
-          setSubView({ kind: "dashboard" });
-        }}
-      />
+      </>
     );
   }
 
   return (
     <div className="space-y-4">
+      {renderConnectionBanner()}
       <DashboardView
         controller={controller}
         snapshot={snapshot}

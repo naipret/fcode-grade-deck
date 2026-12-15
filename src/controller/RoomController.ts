@@ -1,14 +1,17 @@
 import type {
+  ConnectionStatus,
   GradeDraft,
   MediaUploadEntry,
   RoomBackup,
   RoomRules,
   RoomSnapshot,
   RoomSummary,
+  Rubric,
   SubmissionItem,
   TransportMode,
 } from "../model/DomainTypes";
 import type {
+  ConnectionStatusListener,
   CreateRoomRequest,
   IRoomTransport,
   JoinRoomRequest,
@@ -82,11 +85,19 @@ export class RoomController {
     return this.transport.updateRules(rules);
   }
 
+  public updateRubric(rubric: Rubric): Promise<RoomSnapshot> {
+    return this.transport.updateRubric(rubric);
+  }
+
   public updateItems(
     items: SubmissionItem[],
     mediaEntries: MediaUploadEntry[],
   ): Promise<RoomSnapshot> {
     return this.transport.updateItems(items, mediaEntries);
+  }
+
+  public deleteItem(itemId: string): Promise<RoomSnapshot> {
+    return this.transport.deleteItem(itemId);
   }
 
   public acquireLock(
@@ -205,5 +216,15 @@ export class RoomController {
 
   public subscribe(listener: TransportListener): () => void {
     return this.transport.subscribe(listener);
+  }
+
+  public getConnectionStatus(): ConnectionStatus {
+    return this.transport.getConnectionStatus();
+  }
+
+  public subscribeConnectionStatus(
+    listener: ConnectionStatusListener,
+  ): () => void {
+    return this.transport.subscribeConnectionStatus(listener);
   }
 }

@@ -16,6 +16,7 @@ import {
   resolveJudgeKey,
   sanitizeCriterionComments,
   validateGradeScores,
+  validateRubricTextUpdate,
 } from "../src/controller/ScoringEngine";
 import { hashRoomPassword } from "../src/util/CryptoHelper";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
@@ -345,5 +346,67 @@ describe("DiffEngine", () => {
     const hashB = await hashRoomPassword("room-2", "secret-pass");
     expect(hashA).toHaveLength(64);
     expect(hashA).not.toBe(hashB);
+  });
+
+  it("validates text-only rubric updates and rejects structural mutations", () => {
+    const updated = validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+      ...SYNTHETIC_RUBRIC,
+      name: "  Updated Rubric Title  ",
+      description: "  Clarified instructions  ",
+      criteria: SYNTHETIC_RUBRIC.criteria.map((criterion, index) =>
+        index === 0
+          ? {
+              ...criterion,
+              category: "  Core  ",
+              name: "  Architecture  ",
+              description: "  Updated description  ",
+              notes: "  Updated notes  ",
+            }
+          : criterion,
+      ),
+    });
+    expect(updated.name).toBe("Updated Rubric Title");
+    expect(updated.description).toBe("Clarified instructions");
+    expect(updated.criteria[0]?.category).toBe("Core");
+    expect(updated.criteria[0]?.name).toBe("Architecture");
+
+    expect(() =>
+      validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+        ...SYNTHETIC_RUBRIC,
+        id: "other-id",
+      }),
+    ).toThrow(/identifier/i);
+
+    expect(() =>
+      validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+        ...SYNTHETIC_RUBRIC,
+        criteria: SYNTHETIC_RUBRIC.criteria.slice(0, 2),
+      }),
+    ).toThrow(/added or removed/i);
+
+    expect(() =>
+      validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+        ...SYNTHETIC_RUBRIC,
+        criteria: [...SYNTHETIC_RUBRIC.criteria].reverse(),
+      }),
+    ).toThrow(/order and identifiers/i);
+
+    expect(() =>
+      validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+        ...SYNTHETIC_RUBRIC,
+        criteria: SYNTHETIC_RUBRIC.criteria.map((criterion, index) =>
+          index === 0 ? { ...criterion, maxScore: 99 } : criterion,
+        ),
+      }),
+    ).toThrow(/score bounds/i);
+
+    expect(() =>
+      validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+        ...SYNTHETIC_RUBRIC,
+        criteria: SYNTHETIC_RUBRIC.criteria.map((criterion, index) =>
+          index === 2 ? { ...criterion, minScore: 0 } : criterion,
+        ),
+      }),
+    ).toThrow(/score bounds/i);
   });
 });

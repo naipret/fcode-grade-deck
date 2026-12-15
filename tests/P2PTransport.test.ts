@@ -643,4 +643,150 @@ describe("P2PRoomTransport", () => {
     await peerTransport.leaveRoom();
     await hostTransport.leaveRoom();
   });
+
+  it("supports Wave 3 deleteItem, orphan grade prevention, text-only rubric updates, and host disconnect status", async () => {
+    const provider = new InMemoryP2PNetworkProvider();
+    const hostStore = new IndexedDBStore(null);
+    const hostTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: hostStore,
+    });
+    const peerTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+
+    const statuses: string[] = [];
+    const unsubscribeStatus = peerTransport.subscribeConnectionStatus(
+      (status) => {
+        statuses.push(status);
+      },
+    );
+
+    const mediaBytes = new TextEncoder().encode("synthetic-media");
+    const created = await hostTransport.createRoom({
+      roomId: "p2p-wave3-room",
+      title: "P2P Wave 3 Room",
+      hostName: "Host",
+      hostId: "host-w3",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: {
+        ...createDefaultRoomRules(),
+        itemLockMode: "single",
+      },
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "DEL-1",
+          name: "First Item",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "first.txt",
+          metadata: {},
+          media: {
+            fileName: "first.txt",
+            mimeType: "text/plain",
+            byteLength: mediaBytes.byteLength,
+            kind: "binary",
+          },
+        },
+        {
+          id: "DEL-2",
+          name: "Second Item",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [
+        {
+          itemId: "DEL-1",
+          fileName: "first.txt",
+          mimeType: "text/plain",
+          bytes: mediaBytes,
+        },
+      ],
+    });
+
+    await peerTransport.joinRoom({
+      roomId: "p2p-wave3-room",
+      judgeName: "JudgeOne",
+      judgeId: "judge-w3",
+      password: "room-password",
+    });
+    expect(peerTransport.getConnectionStatus()).toBe("connected");
+    expect(statuses).toContain("connected");
+
+    await peerTransport.acquireLock("DEL-1", "JudgeOne", "judge-w3");
+    await expect(hostTransport.deleteItem("DEL-1")).rejects.toThrow(
+      /Unlock this submission/i,
+    );
+
+    await peerTransport.submitGrade({
+      itemId: "DEL-1",
+      judgeName: "JudgeOne",
+      judgeId: "judge-w3",
+      scores: { "criterion-1": 8 },
+      comment: "Reviewed before deletion",
+    });
+
+    const afterDelete = await hostTransport.deleteItem("DEL-1");
+    expect(afterDelete.items.map((item) => item.id)).toEqual(["DEL-2"]);
+    expect(afterDelete.grades).toHaveLength(0);
+    expect(
+      await hostStore.loadMediaEntry("p2p-wave3-room", "DEL-1"),
+    ).toBeNull();
+
+    await hostTransport.updateRules({
+      ...created.config.rules,
+      itemLockMode: "concurrent",
+    });
+
+    await expect(
+      peerTransport.submitGrade({
+        itemId: "DEL-1",
+        judgeName: "JudgeOne",
+        judgeId: "judge-w3",
+        scores: { "criterion-1": 7 },
+        comment: "Orphan attempt",
+      }),
+    ).rejects.toThrow(/not found/i);
+
+    await expect(
+      hostTransport.updateRubric({
+        ...created.config.rubric,
+        criteria: [],
+      }),
+    ).rejects.toThrow(/added or removed/i);
+
+    const updatedRubricSnapshot = await hostTransport.updateRubric({
+      ...created.config.rubric,
+      name: "Refined Rubric",
+      description: "Clarified wording",
+      criteria: created.config.rubric.criteria.map((criterion) => ({
+        ...criterion,
+        name: "Clarified Criterion",
+        notes: "Updated note",
+      })),
+    });
+    expect(updatedRubricSnapshot.config.rubric.name).toBe("Refined Rubric");
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const peerSnapshot = await peerTransport.getSnapshot();
+    expect(peerSnapshot.items.map((item) => item.id)).toEqual(["DEL-2"]);
+    expect(peerSnapshot.config.rubric.name).toBe("Refined Rubric");
+
+    await hostTransport.leaveRoom();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(peerTransport.getConnectionStatus()).toBe("disconnected");
+    expect(statuses[statuses.length - 1]).toBe("disconnected");
+
+    unsubscribeStatus();
+    await peerTransport.leaveRoom();
+  });
 });

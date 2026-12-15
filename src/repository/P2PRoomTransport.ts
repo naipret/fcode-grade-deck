@@ -15,8 +15,10 @@ import {
   resolveJudgeKey,
   sanitizeCriterionComments,
   validateGradeScores,
+  validateRubricTextUpdate,
 } from "../controller/ScoringEngine";
 import type {
+  ConnectionStatus,
   GradeRecord,
   MediaUploadEntry,
   OnlineJudgePresence,
@@ -25,6 +27,7 @@ import type {
   RoomRules,
   RoomSnapshot,
   RoomSummary,
+  Rubric,
   SubmissionItem,
 } from "../model/DomainTypes";
 import {
@@ -35,6 +38,7 @@ import {
 } from "../util/CryptoHelper";
 import { toErrorMessage } from "../util/GuardHelper";
 import type {
+  ConnectionStatusListener,
   CreateRoomRequest,
   IRoomTransport,
   JoinRoomRequest,
@@ -102,6 +106,7 @@ export class P2PRoomTransport implements IRoomTransport {
   private readonly requestTimeoutMs: number;
   private readonly nowProvider: () => number;
   private readonly listeners = new Set<TransportListener>();
+  private readonly statusListeners = new Set<ConnectionStatusListener>();
   private readonly mediaCache = new Map<string, MediaFetchResult>();
   private readonly pendingControl = new Map<string, PendingControlRequest>();
   private readonly pendingMedia = new Map<string, PendingMediaTransfer>();
@@ -125,6 +130,7 @@ export class P2PRoomTransport implements IRoomTransport {
     | null = null;
 
   private snapshot: RoomSnapshot | null = null;
+  private connectionStatus: ConnectionStatus = "disconnected";
   private activePasswordHash: string | null = null;
   private activeHostPasswordHash: string | null = null;
   private isHost = false;
@@ -196,6 +202,7 @@ export class P2PRoomTransport implements IRoomTransport {
     this.activePasswordHash = passwordHash;
     this.activeHostPasswordHash = hostPasswordHash;
     this.snapshot = initialSnapshot;
+    this.setConnectionStatus("connected");
     this.connectNetwork(
       request.roomId,
       passwordHash,
@@ -253,6 +260,7 @@ export class P2PRoomTransport implements IRoomTransport {
         },
       ],
     };
+    this.setConnectionStatus("connected");
     this.connectNetwork(
       roomId,
       storedPasswordHash,
@@ -300,6 +308,7 @@ export class P2PRoomTransport implements IRoomTransport {
     }
 
     this.snapshot = joinRes.snapshot;
+    this.setConnectionStatus("connected");
     this.emitSnapshot();
     return this.getSnapshot();
   }
@@ -339,6 +348,7 @@ export class P2PRoomTransport implements IRoomTransport {
     this.activePasswordHash = null;
     this.activeHostPasswordHash = null;
     this.snapshot = null;
+    this.setConnectionStatus("disconnected");
     this.sendControlFn = null;
     this.sendMediaFn = null;
 
@@ -403,6 +413,16 @@ export class P2PRoomTransport implements IRoomTransport {
     return this.getSnapshot();
   }
 
+  public async updateRubric(rubric: Rubric): Promise<RoomSnapshot> {
+    const current = this.requireHostSnapshot();
+    const validated = validateRubricTextUpdate(current.config.rubric, rubric);
+    current.config = { ...current.config, rubric: validated };
+    await this.persistHostSnapshot();
+    this.broadcastDelta({ type: "rubric_update", rubric: validated });
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
   public async updateItems(
     items: SubmissionItem[],
     mediaEntries: MediaUploadEntry[],
@@ -421,6 +441,30 @@ export class P2PRoomTransport implements IRoomTransport {
     }
     await this.persistHostSnapshot();
     this.broadcastDelta({ type: "items_update", items });
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
+  public async deleteItem(itemId: string): Promise<RoomSnapshot> {
+    const current = this.requireHostSnapshot();
+    if (!current.items.some((item) => item.id === itemId)) {
+      throw new Error(`Submission ${itemId} not found.`);
+    }
+    current.locks = pruneExpiredLocks(current.locks, this.nowProvider());
+    if (
+      (current.config.rules.itemLockMode ?? "single") === "single" &&
+      current.locks.some((lock) => lock.itemId === itemId)
+    ) {
+      throw new Error("Unlock this submission before deleting it.");
+    }
+    current.items = current.items.filter((item) => item.id !== itemId);
+    current.grades = current.grades.filter((grade) => grade.itemId !== itemId);
+    current.locks = current.locks.filter((lock) => lock.itemId !== itemId);
+    this.mediaCache.delete(itemId);
+    await this.store.deleteMediaEntry(current.config.roomId, itemId);
+    await this.persistHostSnapshot();
+    this.broadcastDelta({ type: "item_delete", itemId });
+    this.broadcastFilteredSnapshots(current);
     this.emitSnapshot();
     return this.getSnapshot();
   }
@@ -735,6 +779,19 @@ export class P2PRoomTransport implements IRoomTransport {
     };
   }
 
+  public getConnectionStatus(): ConnectionStatus {
+    return this.connectionStatus;
+  }
+
+  public subscribeConnectionStatus(
+    listener: ConnectionStatusListener,
+  ): () => void {
+    this.statusListeners.add(listener);
+    return (): void => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
   private connectNetwork(
     roomId: string,
     password: string,
@@ -791,6 +848,7 @@ export class P2PRoomTransport implements IRoomTransport {
       if (peerId === this.hostPeerId && this.snapshot !== null) {
         this.snapshot.hostOnline = false;
         this.emitSnapshot();
+        this.setConnectionStatus("disconnected");
       }
     });
   }
@@ -1153,8 +1211,34 @@ export class P2PRoomTransport implements IRoomTransport {
       this.emitSnapshot();
       return;
     }
+    if (message.type === "rubric_update" && this.snapshot !== null) {
+      this.snapshot.config.rubric = message.rubric;
+      this.emitSnapshot();
+      return;
+    }
     if (message.type === "items_update" && this.snapshot !== null) {
       this.snapshot.items = message.items;
+      this.emitSnapshot();
+      return;
+    }
+    if (message.type === "item_delete" && this.snapshot !== null) {
+      this.mediaCache.delete(message.itemId);
+      this.snapshot.items = this.snapshot.items.filter(
+        (item) => item.id !== message.itemId,
+      );
+      this.snapshot.grades = this.snapshot.grades.filter(
+        (grade) => grade.itemId !== message.itemId,
+      );
+      this.snapshot.locks = this.snapshot.locks.filter(
+        (lock) => lock.itemId !== message.itemId,
+      );
+      if (this.snapshot.gradeCountsByItem !== undefined) {
+        this.snapshot.gradeCountsByItem = Object.fromEntries(
+          Object.entries(this.snapshot.gradeCountsByItem).filter(
+            ([key]) => key !== message.itemId,
+          ),
+        );
+      }
       this.emitSnapshot();
       return;
     }
@@ -1295,6 +1379,9 @@ export class P2PRoomTransport implements IRoomTransport {
     fromPeer = false,
   ): Promise<void> {
     const current = this.requireHostSnapshot();
+    if (!current.items.some((item) => item.id === request.itemId)) {
+      throw new Error(`Submission ${request.itemId} not found.`);
+    }
     if (fromPeer && current.config.rules.gradingLocked === true) {
       throw new Error("Grading is locked by the host.");
     }
@@ -1580,7 +1667,9 @@ export class P2PRoomTransport implements IRoomTransport {
           | "grade_upsert"
           | "grade_delete"
           | "rules_update"
+          | "rubric_update"
           | "items_update"
+          | "item_delete"
           | "peers_update";
       }
     >,
@@ -1617,6 +1706,16 @@ export class P2PRoomTransport implements IRoomTransport {
     const copy = structuredClone(this.snapshot);
     for (const listener of this.listeners) {
       listener(copy);
+    }
+  }
+
+  private setConnectionStatus(status: ConnectionStatus): void {
+    if (this.connectionStatus === status) {
+      return;
+    }
+    this.connectionStatus = status;
+    for (const listener of this.statusListeners) {
+      listener(status);
     }
   }
 

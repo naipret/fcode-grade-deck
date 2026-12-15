@@ -34,6 +34,11 @@ export type MediaKind = "pdf" | "image" | "video" | "link" | "binary" | "none";
 export type TransportMode = "p2p" | "http";
 
 /**
+ * Defines the live connection state of the active room transport.
+ */
+export type ConnectionStatus = "connected" | "reconnecting" | "disconnected";
+
+/**
  * Represents an ICE server configuration entry for WebRTC connections.
  */
 export interface IceServerConfig {

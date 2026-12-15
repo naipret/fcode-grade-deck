@@ -1126,4 +1126,163 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     await judgeB.leaveRoom();
     await hostTransport.leaveRoom();
   });
+
+  it("supports Wave 3 deleteItem cascade, concurrent orphan grade 404 prevention, text-only rubric updates, and 401 disconnect status", async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-srv-w3-"));
+    tempDirs.push(dataDir);
+
+    const server = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+
+    const hostTransport = new HttpRoomTransport({ baseUrl });
+    const judgeTransport = new HttpRoomTransport({ baseUrl });
+    const mediaBytes = new TextEncoder().encode("wave3-media-bytes");
+
+    const created = await hostTransport.createRoom({
+      roomId: "http-wave3-room",
+      title: "HTTP Wave 3 Room",
+      hostName: "HostAdmin",
+      hostId: "host-w3",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: {
+        ...createDefaultRoomRules(),
+        itemLockMode: "single",
+      },
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "W3-1",
+          name: "Alpha Submission",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "alpha.txt",
+          metadata: {},
+          media: null,
+        },
+        {
+          id: "W3-2",
+          name: "Beta Submission",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [
+        {
+          itemId: "W3-1",
+          fileName: "alpha.txt",
+          mimeType: "text/plain",
+          bytes: mediaBytes,
+        },
+      ],
+    });
+
+    await judgeTransport.joinRoom({
+      roomId: "http-wave3-room",
+      judgeName: "JudgeW3",
+      judgeId: "judge-w3",
+      password: "room-password",
+    });
+    expect(judgeTransport.getConnectionStatus()).toBe("connected");
+
+    await judgeTransport.acquireLock("W3-1", "JudgeW3", "judge-w3");
+    await expect(hostTransport.deleteItem("W3-1")).rejects.toThrow(
+      /Unlock this submission/i,
+    );
+
+    await judgeTransport.submitGrade({
+      itemId: "W3-1",
+      judgeName: "JudgeW3",
+      judgeId: "judge-w3",
+      scores: { "criterion-1": 9 },
+      comment: "Initial review",
+    });
+
+    const afterDelete = await hostTransport.deleteItem("W3-1");
+    expect(afterDelete.items.map((item) => item.id)).toEqual(["W3-2"]);
+    expect(afterDelete.grades).toHaveLength(0);
+    await expect(hostTransport.fetchMedia("W3-1")).rejects.toThrow(/404/);
+
+    await hostTransport.updateRules({
+      ...created.config.rules,
+      itemLockMode: "concurrent",
+    });
+
+    await expect(
+      judgeTransport.submitGrade({
+        itemId: "W3-1",
+        judgeName: "JudgeW3",
+        judgeId: "judge-w3",
+        scores: { "criterion-1": 6 },
+        comment: "Orphan grade attempt",
+      }),
+    ).rejects.toThrow(/not found/i);
+
+    await expect(
+      hostTransport.updateRubric({
+        ...created.config.rubric,
+        criteria: created.config.rubric.criteria.map((criterion) => ({
+          ...criterion,
+          maxScore: 50,
+        })),
+      }),
+    ).rejects.toThrow(/score bounds/i);
+
+    const updatedRubricSnapshot = await hostTransport.updateRubric({
+      ...created.config.rubric,
+      name: "Updated Rubric Name",
+      description: "Updated Rubric Description",
+      criteria: created.config.rubric.criteria.map((criterion) => ({
+        ...criterion,
+        name: "Updated Criterion Name",
+        notes: "Updated Criterion Notes",
+      })),
+    });
+    expect(updatedRubricSnapshot.config.rubric.name).toBe(
+      "Updated Rubric Name",
+    );
+
+    await server.stop();
+    const restartedServer = new LocalServer({ port: 0, dataDir });
+    activeServers.push(restartedServer);
+    const restarted = await restartedServer.start();
+
+    const expiredClient = new HttpRoomTransport({ baseUrl: restarted.baseUrl });
+    await expiredClient.joinRoom({
+      roomId: "http-wave3-room",
+      judgeName: "JudgeW3",
+      judgeId: "judge-w3",
+      password: "room-password",
+    });
+    expect(expiredClient.getConnectionStatus()).toBe("connected");
+
+    await restartedServer.stop();
+    const server3 = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server3);
+    const restarted3 = await server3.start();
+    const statuses: string[] = [];
+    expiredClient.subscribeConnectionStatus((status) => {
+      statuses.push(status);
+    });
+    const staleBase = (expiredClient as unknown as { baseUrl: string }).baseUrl;
+    expect(staleBase).toBe(restarted.baseUrl);
+    (expiredClient as unknown as { baseUrl: string }).baseUrl =
+      restarted3.baseUrl;
+
+    await expect(expiredClient.getSnapshot()).rejects.toThrow(
+      /Invalid or expired room session/i,
+    );
+    expect(expiredClient.getConnectionStatus()).toBe("disconnected");
+    expect(statuses).toContain("disconnected");
+
+    await hostTransport.leaveRoom();
+    await judgeTransport.leaveRoom();
+    await expiredClient.leaveRoom();
+  });
 });

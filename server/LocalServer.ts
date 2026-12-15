@@ -86,6 +86,10 @@ const UpdateRulesBodySchema = z.object({
   rules: RoomRulesSchema,
 });
 
+const UpdateRubricBodySchema = z.object({
+  rubric: RubricSchema,
+});
+
 const UpdateItemsBodySchema = z.object({
   items: z.array(SubmissionItemSchema),
 });
@@ -492,6 +496,25 @@ export class LocalServer {
     );
 
     app.put(
+      "/api/rooms/:roomId/rubric",
+      requireSession,
+      requireHost,
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const session = c.get("session");
+        const body = UpdateRubricBodySchema.parse(await readBoundedJson(c));
+        const snapshot = this.repository.updateRubric(roomId, body.rubric);
+        this.broadcastRoomUpdate(roomId, "rubric_update", {
+          rubric: snapshot.config.rubric,
+        });
+        this.broadcastSnapshotSync(roomId, snapshot);
+        return c.json({
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
+
+    app.put(
       "/api/rooms/:roomId/items",
       requireSession,
       requireHost,
@@ -503,6 +526,23 @@ export class LocalServer {
         this.broadcastRoomUpdate(roomId, "items_update", {
           items: snapshot.items,
         });
+        return c.json({
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
+
+    app.delete(
+      "/api/rooms/:roomId/items/:itemId",
+      requireSession,
+      requireHost,
+      (c) => {
+        const roomId = c.req.param("roomId");
+        const itemId = c.req.param("itemId");
+        const session = c.get("session");
+        const snapshot = this.repository.deleteItem(roomId, itemId);
+        this.broadcastRoomUpdate(roomId, "item_delete", { itemId });
+        this.broadcastSnapshotSync(roomId, snapshot);
         return c.json({
           snapshot: this.decorateSnapshot(roomId, snapshot, session),
         });

@@ -20,6 +20,7 @@ import {
   resolveJudgeKey,
   sanitizeCriterionComments,
   validateGradeScores,
+  validateRubricTextUpdate,
 } from "../src/controller/ScoringEngine";
 import {
   RoomConfigSchema,
@@ -124,6 +125,7 @@ export class SqliteRoomRepository {
   private readonly db: DatabaseSync;
   private readonly dataDir: string;
   private readonly nowProvider: () => number;
+  private isClosed = false;
 
   public constructor(
     dataDir: string,
@@ -138,6 +140,10 @@ export class SqliteRoomRepository {
   }
 
   public close(): void {
+    if (this.isClosed) {
+      return;
+    }
+    this.isClosed = true;
     this.db.close();
   }
 
@@ -288,6 +294,17 @@ export class SqliteRoomRepository {
     return snapshot;
   }
 
+  public updateRubric(roomId: string, rubric: Rubric): RoomSnapshot {
+    const existing = this.requireSnapshot(roomId);
+    const validated = validateRubricTextUpdate(existing.config.rubric, rubric);
+    this.runInTransaction(() => {
+      this.db
+        .prepare("UPDATE rooms SET rubric_json = ? WHERE room_id = ?")
+        .run(JSON.stringify(validated), roomId);
+    });
+    return this.requireSnapshot(roomId);
+  }
+
   public updateItems(roomId: string, items: SubmissionItem[]): RoomSnapshot {
     const existing = this.requireSnapshot(roomId);
     const incomingIds = new Set(items.map((item) => item.id));
@@ -304,6 +321,49 @@ export class SqliteRoomRepository {
       throw new Error(`Room ${roomId} not found.`);
     }
     return snapshot;
+  }
+
+  public deleteItem(roomId: string, itemId: string): RoomSnapshot {
+    const snapshot = this.requireSnapshot(roomId);
+    if (!snapshot.items.some((item) => item.id === itemId)) {
+      throw new Error(`Submission ${itemId} not found.`);
+    }
+    if (
+      (snapshot.config.rules.itemLockMode ?? "single") === "single" &&
+      snapshot.locks.some((lock) => lock.itemId === itemId)
+    ) {
+      throw new Error("Unlock this submission before deleting it.");
+    }
+    const mediaRow = this.db
+      .prepare(
+        "SELECT stored_name FROM media_files WHERE room_id = ? AND item_id = ?",
+      )
+      .get(roomId, itemId) as { stored_name: string } | undefined;
+
+    this.runInTransaction(() => {
+      this.db
+        .prepare("DELETE FROM items WHERE room_id = ? AND item_id = ?")
+        .run(roomId, itemId);
+      this.db
+        .prepare("DELETE FROM grades WHERE room_id = ? AND item_id = ?")
+        .run(roomId, itemId);
+      this.db
+        .prepare("DELETE FROM locks WHERE room_id = ? AND item_id = ?")
+        .run(roomId, itemId);
+      this.db
+        .prepare("DELETE FROM media_files WHERE room_id = ? AND item_id = ?")
+        .run(roomId, itemId);
+    });
+
+    if (mediaRow !== undefined) {
+      const mediaDir = this.resolveRoomMediaDir(roomId);
+      const filePath = this.resolveSafeMediaFilePath(
+        mediaDir,
+        mediaRow.stored_name,
+      );
+      rmSync(filePath, { force: true });
+    }
+    return this.requireSnapshot(roomId);
   }
 
   public acquireLock(
@@ -412,6 +472,9 @@ export class SqliteRoomRepository {
     criterionComments?: Record<string, string>,
   ): RoomSnapshot {
     const snapshot = this.requireSnapshot(roomId);
+    if (!snapshot.items.some((item) => item.id === itemId)) {
+      throw new Error(`Submission ${itemId} not found.`);
+    }
     if (!isHost && snapshot.config.rules.gradingLocked === true) {
       throw new Error("Grading is locked by the host.");
     }

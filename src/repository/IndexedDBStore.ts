@@ -233,6 +233,28 @@ export class IndexedDBStore {
     }
   }
 
+  /**
+   * Deletes binary media bytes for a single item in a room.
+   *
+   * @param roomId room identifier
+   * @param itemId submission item identifier
+   */
+  public async deleteMediaEntry(roomId: string, itemId: string): Promise<void> {
+    const key = buildMediaKey(roomId, itemId);
+    this.memoryMedia.delete(key);
+    const db = await this.openDatabase();
+    if (db === null) {
+      return;
+    }
+    try {
+      await runIdbTransaction(db, [MEDIA_STORE], "readwrite", (tx) => {
+        tx.objectStore(MEDIA_STORE).delete(key);
+      });
+    } finally {
+      db.close();
+    }
+  }
+
   private openDatabase(): Promise<IDBDatabase | null> {
     if (this.idbFactory === null) {
       return Promise.resolve(null);

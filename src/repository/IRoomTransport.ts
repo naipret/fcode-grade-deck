@@ -1,4 +1,5 @@
 import type {
+  ConnectionStatus,
   MediaUploadEntry,
   RoomBackup,
   RoomRules,
@@ -81,6 +82,11 @@ export type MediaProgressCallback = (
 export type TransportListener = (snapshot: RoomSnapshot) => void;
 
 /**
+ * Observer notified whenever transport connection status changes.
+ */
+export type ConnectionStatusListener = (status: ConnectionStatus) => void;
+
+/**
  * Unified transport contract implemented by both P2P WebRTC and HTTP server backends.
  */
 export interface IRoomTransport {
@@ -108,10 +114,14 @@ export interface IRoomTransport {
 
   updateRules(rules: RoomRules): Promise<RoomSnapshot>;
 
+  updateRubric(rubric: Rubric): Promise<RoomSnapshot>;
+
   updateItems(
     items: SubmissionItem[],
     mediaEntries: MediaUploadEntry[],
   ): Promise<RoomSnapshot>;
+
+  deleteItem(itemId: string): Promise<RoomSnapshot>;
 
   acquireLock(
     itemId: string,
@@ -148,4 +158,8 @@ export interface IRoomTransport {
   exportBackup(): Promise<RoomBackup>;
 
   subscribe(listener: TransportListener): () => void;
+
+  getConnectionStatus(): ConnectionStatus;
+
+  subscribeConnectionStatus(listener: ConnectionStatusListener): () => void;
 }

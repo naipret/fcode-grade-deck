@@ -261,7 +261,9 @@ describe("DraftStorage and Retry Banner Flow", () => {
       listStoredRooms: () => Promise.resolve([]),
       deleteStoredRoom: () => Promise.resolve(),
       updateRules: () => Promise.resolve(snapshot),
+      updateRubric: () => Promise.resolve(snapshot),
       updateItems: () => Promise.resolve(snapshot),
+      deleteItem: () => Promise.resolve(snapshot),
       acquireLock: () => Promise.resolve({ acquired: true, snapshot }),
       heartbeatLock: () => Promise.resolve({ acquired: true, snapshot }),
       releaseLock: () => Promise.resolve(snapshot),
@@ -298,6 +300,8 @@ describe("DraftStorage and Retry Banner Flow", () => {
           grades: snapshot.grades,
         }),
       subscribe: () => (): void => undefined,
+      getConnectionStatus: () => "connected",
+      subscribeConnectionStatus: () => (): void => undefined,
     };
 
     const controller = new RoomController(stubTransport);

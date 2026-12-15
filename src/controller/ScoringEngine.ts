@@ -1,4 +1,5 @@
 import { MAX_CRITERION_COMMENT_LENGTH } from "../config/AppLimits";
+import { RubricSchema } from "../model/DomainSchemas";
 import type {
   AggregationMode,
   Criterion,
@@ -372,4 +373,67 @@ export function hasRequiredComment(
   return Object.values(criterionComments).some(
     (note) => note.trim().length > 0,
   );
+}
+
+/**
+ * Validates that a mid-session rubric update only modifies text fields while preserving criterion count, order, IDs, and score bounds.
+ *
+ * @param existing current room rubric
+ * @param incoming candidate updated rubric
+ * @returns normalized rubric with trimmed names and preserved structural fields
+ * @throws Error when rubric ID, criterion count, criterion order, criterion IDs, or score bounds change
+ */
+export function validateRubricTextUpdate(
+  existing: Rubric,
+  incoming: Rubric,
+): Rubric {
+  const parsed = RubricSchema.parse(incoming);
+  if (parsed.id !== existing.id) {
+    throw new Error("Rubric identifier cannot be changed mid-session.");
+  }
+  const trimmedRubricName = parsed.name.trim();
+  if (trimmedRubricName.length === 0) {
+    throw new Error("Rubric name is required.");
+  }
+  if (parsed.criteria.length !== existing.criteria.length) {
+    throw new Error("Criteria cannot be added or removed mid-session.");
+  }
+  const nextCriteria: Criterion[] = [];
+  for (let index = 0; index < existing.criteria.length; index += 1) {
+    const current = existing.criteria[index];
+    const candidate = parsed.criteria[index];
+    if (current === undefined || candidate === undefined) {
+      throw new Error("Criteria cannot be added or removed mid-session.");
+    }
+    if (candidate.id !== current.id) {
+      throw new Error(
+        "Criterion order and identifiers cannot be changed mid-session.",
+      );
+    }
+    if (
+      candidate.maxScore !== current.maxScore ||
+      candidate.minScore !== current.minScore
+    ) {
+      throw new Error("Criterion score bounds cannot be modified mid-session.");
+    }
+    const trimmedCriterionName = candidate.name.trim();
+    if (trimmedCriterionName.length === 0) {
+      throw new Error(`Criterion name is required for ${current.id}.`);
+    }
+    nextCriteria.push({
+      id: current.id,
+      category: candidate.category.trim(),
+      name: trimmedCriterionName,
+      description: candidate.description.trim(),
+      notes: candidate.notes.trim(),
+      maxScore: current.maxScore,
+      minScore: current.minScore,
+    });
+  }
+  return {
+    id: existing.id,
+    name: trimmedRubricName,
+    description: parsed.description.trim(),
+    criteria: nextCriteria,
+  };
 }
