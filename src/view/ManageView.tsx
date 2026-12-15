@@ -13,6 +13,7 @@ import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
 } from "../config/AppLimits";
+import { LOCKED_RULE_SUFFIX, RULE_HELP_TEXT } from "../config/RuleHelpText";
 import type {
   AggregationMode,
   AssignmentMode,
@@ -26,13 +27,9 @@ import type {
 import { detectMediaKind, resolveMimeType } from "../util/MediaHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { HelpTooltip } from "./components/HelpTooltip";
-import {
-  ArrowDownIcon,
-  ArrowUpDownIcon,
-  ArrowUpIcon,
-} from "./components/Icons";
 import { ModalDialog } from "./components/ModalDialog";
 import { PasswordInput } from "./components/PasswordInput";
+import { SortableHeader } from "./components/SortableHeader";
 import { SectionCard } from "./components/SectionCard";
 
 type JudgeSortKey = "name" | "status" | "graded" | "average";
@@ -128,6 +125,24 @@ export function ManageView({
   const [allowNegativeScores, setAllowNegativeScores] = useState(
     snapshot.config.rules.allowNegativeScores,
   );
+  const [isSettingsDirty, setIsSettingsDirty] = useState(false);
+  const [syncedRules, setSyncedRules] = useState(snapshot.config.rules);
+
+  if (snapshot.config.rules !== syncedRules) {
+    setSyncedRules(snapshot.config.rules);
+    if (!isSettingsDirty) {
+      const rules = snapshot.config.rules;
+      setAssignmentMode(rules.assignmentMode ?? "random");
+      setPassCutoff(String(rules.passCutoff));
+      setVisibility(rules.visibility);
+      setAggregation(rules.aggregation);
+      setTotalDiffThreshold(String(rules.totalDiffThreshold));
+      setCriterionDiffThreshold(String(rules.criterionDiffThreshold));
+      setDiffWarningMode(rules.diffWarningMode ?? "total_and_criterion");
+      setAllowRegrading(rules.allowRegrading);
+      setAllowNegativeScores(rules.allowNegativeScores);
+    }
+  }
 
   const [newItemId, setNewItemId] = useState("");
   const [newItemName, setNewItemName] = useState("");
@@ -431,6 +446,7 @@ export function ManageView({
         allowNegativeScores,
       };
       await controller.updateRules(nextRules);
+      setIsSettingsDirty(false);
       setStatusMessage("Room settings saved.");
     } catch (error: unknown) {
       setActionError(
@@ -687,27 +703,6 @@ export function ManageView({
     setSubmissionSortDir("asc");
   };
 
-  const renderJudgeSortIcon = (key: JudgeSortKey): JSX.Element => {
-    if (judgeSortKey !== key) {
-      return <ArrowUpDownIcon className="w-3 h-3 opacity-40" />;
-    }
-    return judgeSortDir === "asc" ? (
-      <ArrowUpIcon className="w-3 h-3 text-primary" />
-    ) : (
-      <ArrowDownIcon className="w-3 h-3 text-primary" />
-    );
-  };
-
-  const renderSubmissionSortIcon = (key: SubmissionSortKey): JSX.Element => {
-    if (submissionSortKey !== key) {
-      return <ArrowUpDownIcon className="w-3 h-3 opacity-40" />;
-    }
-    return submissionSortDir === "asc" ? (
-      <ArrowUpIcon className="w-3 h-3 text-primary" />
-    ) : (
-      <ArrowDownIcon className="w-3 h-3 text-primary" />
-    );
-  };
   const editingItemLocked =
     editingItem !== null &&
     snapshot.locks.some((lock) => lock.itemId === editingItem.id);
@@ -790,57 +785,39 @@ export function ManageView({
             <table className="table table-sm w-full">
               <thead className="bg-base-200 text-xs uppercase tracking-wider">
                 <tr>
-                  <th>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                      onClick={() => {
-                        handleJudgeSortToggle("name");
-                      }}
-                    >
-                      <span>Name</span>
-                      {renderJudgeSortIcon("name")}
-                    </button>
+                  <SortableHeader
+                    label="Name"
+                    columnKey="name"
+                    activeKey={judgeSortKey}
+                    direction={judgeSortDir}
+                    onToggle={handleJudgeSortToggle}
+                  />
+                  <SortableHeader
+                    label="Status"
+                    columnKey="status"
+                    activeKey={judgeSortKey}
+                    direction={judgeSortDir}
+                    onToggle={handleJudgeSortToggle}
+                  />
+                  <th scope="col">Role</th>
+                  <SortableHeader
+                    label="Graded"
+                    columnKey="graded"
+                    activeKey={judgeSortKey}
+                    direction={judgeSortDir}
+                    onToggle={handleJudgeSortToggle}
+                  />
+                  <SortableHeader
+                    label="Average"
+                    columnKey="average"
+                    activeKey={judgeSortKey}
+                    direction={judgeSortDir}
+                    onToggle={handleJudgeSortToggle}
+                  />
+                  <th scope="col">Active Lock</th>
+                  <th scope="col" className="text-right">
+                    Action
                   </th>
-                  <th>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                      onClick={() => {
-                        handleJudgeSortToggle("status");
-                      }}
-                    >
-                      <span>Status</span>
-                      {renderJudgeSortIcon("status")}
-                    </button>
-                  </th>
-                  <th>Role</th>
-                  <th>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                      onClick={() => {
-                        handleJudgeSortToggle("graded");
-                      }}
-                    >
-                      <span>Graded</span>
-                      {renderJudgeSortIcon("graded")}
-                    </button>
-                  </th>
-                  <th>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                      onClick={() => {
-                        handleJudgeSortToggle("average");
-                      }}
-                    >
-                      <span>Average</span>
-                      {renderJudgeSortIcon("average")}
-                    </button>
-                  </th>
-                  <th>Active Lock</th>
-                  <th className="text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -911,8 +888,10 @@ export function ManageView({
               <div className="form-control">
                 <label className="label py-1" htmlFor="manage-rule-judges">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Judges
-                    <HelpTooltip text="Number of independent reviews required for each submission. This is set when the room is created." />
+                    Target Reviews
+                    <HelpTooltip
+                      text={`${RULE_HELP_TEXT.judgesPerItem}${LOCKED_RULE_SUFFIX}`}
+                    />
                   </span>
                 </label>
                 <input
@@ -927,7 +906,7 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-aggregation">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Aggregation
-                    <HelpTooltip text="How multiple judge scores combine into the final score." />
+                    <HelpTooltip text={RULE_HELP_TEXT.aggregation} />
                   </span>
                 </label>
                 <select
@@ -936,6 +915,7 @@ export function ManageView({
                   value={aggregation}
                   onChange={(event) => {
                     setAggregation(event.target.value as AggregationMode);
+                    setIsSettingsDirty(true);
                   }}
                 >
                   <option value="average">Average</option>
@@ -947,7 +927,7 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-visibility">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Visibility
-                    <HelpTooltip text="Blind mode hides other judges' scores until host review." />
+                    <HelpTooltip text={RULE_HELP_TEXT.visibility} />
                   </span>
                 </label>
                 <select
@@ -956,6 +936,7 @@ export function ManageView({
                   value={visibility}
                   onChange={(event) => {
                     setVisibility(event.target.value as VisibilityMode);
+                    setIsSettingsDirty(true);
                   }}
                 >
                   <option value="public">Public</option>
@@ -966,7 +947,7 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-assignment">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Assignment
-                    <HelpTooltip text="Random assigns the next available item; Manual lets judges pick." />
+                    <HelpTooltip text={RULE_HELP_TEXT.assignmentMode} />
                   </span>
                 </label>
                 <select
@@ -975,6 +956,7 @@ export function ManageView({
                   value={assignmentMode}
                   onChange={(event) => {
                     setAssignmentMode(event.target.value as AssignmentMode);
+                    setIsSettingsDirty(true);
                   }}
                 >
                   <option value="random">Random</option>
@@ -985,7 +967,7 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-cutoff">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Cutoff
-                    <HelpTooltip text="Minimum final score required to mark a submission as Pass." />
+                    <HelpTooltip text={RULE_HELP_TEXT.passCutoff} />
                   </span>
                 </label>
                 <input
@@ -998,6 +980,7 @@ export function ManageView({
                   value={passCutoff}
                   onChange={(event) => {
                     setPassCutoff(event.target.value);
+                    setIsSettingsDirty(true);
                   }}
                   required
                 />
@@ -1010,7 +993,7 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-total-diff">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Total score spread
-                    <HelpTooltip text="Difference between the highest and lowest judge total scores. An item reaches this warning threshold at this value." />
+                    <HelpTooltip text={RULE_HELP_TEXT.totalDiffThreshold} />
                   </span>
                 </label>
                 <input
@@ -1022,6 +1005,7 @@ export function ManageView({
                   value={totalDiffThreshold}
                   onChange={(event) => {
                     setTotalDiffThreshold(event.target.value);
+                    setIsSettingsDirty(true);
                   }}
                   required
                 />
@@ -1034,7 +1018,7 @@ export function ManageView({
                 >
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Criterion spread
-                    <HelpTooltip text="Difference between the highest and lowest scores on one rubric criterion. An item reaches this warning threshold when any criterion does." />
+                    <HelpTooltip text={RULE_HELP_TEXT.criterionDiffThreshold} />
                   </span>
                 </label>
                 <input
@@ -1046,6 +1030,7 @@ export function ManageView({
                   value={criterionDiffThreshold}
                   onChange={(event) => {
                     setCriterionDiffThreshold(event.target.value);
+                    setIsSettingsDirty(true);
                   }}
                   required
                 />
@@ -1058,7 +1043,7 @@ export function ManageView({
                 >
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Flag items when
-                    <HelpTooltip text="Choose whether an item is flagged by its total score spread alone or by its total score or any criterion spread." />
+                    <HelpTooltip text={RULE_HELP_TEXT.diffWarningMode} />
                   </span>
                 </label>
                 <select
@@ -1067,6 +1052,7 @@ export function ManageView({
                   value={diffWarningMode}
                   onChange={(event) => {
                     setDiffWarningMode(event.target.value as DiffWarningMode);
+                    setIsSettingsDirty(true);
                   }}
                 >
                   <option value="total_and_criterion">
@@ -1083,7 +1069,9 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-lock">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Lock timeout (seconds)
-                    <HelpTooltip text="Seconds before an inactive grading lock expires automatically. This is set when the room is created." />
+                    <HelpTooltip
+                      text={`${RULE_HELP_TEXT.lockTimeoutSeconds}${LOCKED_RULE_SUFFIX}`}
+                    />
                   </span>
                 </label>
                 <input
@@ -1098,7 +1086,9 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-heartbeat">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Heartbeat interval (seconds)
-                    <HelpTooltip text="Interval for renewing an active grading lock. This is set when the room is created." />
+                    <HelpTooltip
+                      text={`${RULE_HELP_TEXT.heartbeatIntervalSeconds}${LOCKED_RULE_SUFFIX}`}
+                    />
                   </span>
                 </label>
                 <input
@@ -1113,7 +1103,7 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-regrading">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Regrading
-                    <HelpTooltip text="Allow judges to edit and resubmit their own grades." />
+                    <HelpTooltip text={RULE_HELP_TEXT.allowRegrading} />
                   </span>
                 </label>
                 <select
@@ -1122,6 +1112,7 @@ export function ManageView({
                   value={allowRegrading ? "allowed" : "disabled"}
                   onChange={(event) => {
                     setAllowRegrading(event.target.value === "allowed");
+                    setIsSettingsDirty(true);
                   }}
                 >
                   <option value="allowed">Allowed</option>
@@ -1133,7 +1124,7 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-negative">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Negative scores
-                    <HelpTooltip text="Allow negative criterion scores and negative total scores." />
+                    <HelpTooltip text={RULE_HELP_TEXT.allowNegativeScores} />
                   </span>
                 </label>
                 <select
@@ -1142,6 +1133,7 @@ export function ManageView({
                   value={allowNegativeScores ? "allowed" : "disabled"}
                   onChange={(event) => {
                     setAllowNegativeScores(event.target.value === "allowed");
+                    setIsSettingsDirty(true);
                   }}
                 >
                   <option value="allowed">Allowed</option>
@@ -1156,7 +1148,9 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-relays">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Relays
-                    <HelpTooltip text="WebRTC signaling relay URLs. This is set when the room is created." />
+                    <HelpTooltip
+                      text={`${RULE_HELP_TEXT.p2pRelays}${LOCKED_RULE_SUFFIX}`}
+                    />
                   </span>
                 </label>
                 <textarea
@@ -1171,7 +1165,9 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-ice">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     ICE Servers
-                    <HelpTooltip text="STUN and TURN servers used by P2P WebRTC connections. This is set when the room is created." />
+                    <HelpTooltip
+                      text={`${RULE_HELP_TEXT.iceServers}${LOCKED_RULE_SUFFIX}`}
+                    />
                   </span>
                 </label>
                 <textarea
@@ -1231,57 +1227,40 @@ export function ManageView({
               <table className="table table-sm w-full">
                 <thead className="bg-base-200 text-xs uppercase tracking-wider">
                   <tr>
-                    <th className="w-12">
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                        onClick={() => {
-                          handleSubmissionSortToggle("index");
-                        }}
-                      >
-                        <span>#</span>
-                        {renderSubmissionSortIcon("index")}
-                      </button>
+                    <SortableHeader
+                      label="#"
+                      columnKey="index"
+                      activeKey={submissionSortKey}
+                      direction={submissionSortDir}
+                      onToggle={handleSubmissionSortToggle}
+                      className="w-12"
+                    />
+                    <SortableHeader
+                      label="ID"
+                      columnKey="id"
+                      activeKey={submissionSortKey}
+                      direction={submissionSortDir}
+                      onToggle={handleSubmissionSortToggle}
+                    />
+                    <SortableHeader
+                      label="Name"
+                      columnKey="name"
+                      activeKey={submissionSortKey}
+                      direction={submissionSortDir}
+                      onToggle={handleSubmissionSortToggle}
+                    />
+                    <SortableHeader
+                      label="Tag"
+                      columnKey="tag"
+                      activeKey={submissionSortKey}
+                      direction={submissionSortDir}
+                      onToggle={handleSubmissionSortToggle}
+                    />
+                    <th scope="col">Media</th>
+                    <th scope="col">Lock</th>
+                    <th scope="col" className="text-right">
+                      Action
                     </th>
-                    <th>
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                        onClick={() => {
-                          handleSubmissionSortToggle("id");
-                        }}
-                      >
-                        <span>ID</span>
-                        {renderSubmissionSortIcon("id")}
-                      </button>
-                    </th>
-                    <th>
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                        onClick={() => {
-                          handleSubmissionSortToggle("name");
-                        }}
-                      >
-                        <span>Name</span>
-                        {renderSubmissionSortIcon("name")}
-                      </button>
-                    </th>
-                    <th>
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                        onClick={() => {
-                          handleSubmissionSortToggle("tag");
-                        }}
-                      >
-                        <span>Tag</span>
-                        {renderSubmissionSortIcon("tag")}
-                      </button>
-                    </th>
-                    <th>Media</th>
-                    <th>Lock</th>
-                    <th className="text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>

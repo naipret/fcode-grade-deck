@@ -531,7 +531,7 @@ export class LocalServer {
           roomId,
           itemId,
           body.judgeName,
-          body.judgeId ?? session.judgeId,
+          session.judgeId,
           session.isHost,
         );
         if (result.acquired) {
@@ -559,7 +559,7 @@ export class LocalServer {
           roomId,
           itemId,
           body.judgeName,
-          body.judgeId ?? session.judgeId,
+          session.judgeId,
           session.isHost,
         );
         return c.json({
@@ -585,12 +585,13 @@ export class LocalServer {
       if (body.forceHost === true && !session.isHost) {
         return c.json({ error: "Host authorization required." }, 403);
       }
+      const isHostForce = body.forceHost === true && session.isHost;
       const snapshot = this.repository.releaseLock(
         roomId,
         itemId,
         body.judgeName,
-        body.forceHost === true && session.isHost,
-        body.judgeId,
+        isHostForce,
+        isHostForce ? (body.judgeId ?? session.judgeId) : session.judgeId,
       );
       this.broadcastRoomUpdate(roomId, "locks_delta", {
         locks: snapshot.locks,
@@ -614,7 +615,7 @@ export class LocalServer {
           body.judgeName,
           body.scores,
           body.comment,
-          body.judgeId ?? session.judgeId,
+          session.judgeId,
           session.isHost,
         );
         this.broadcastSnapshotSync(roomId, snapshot);

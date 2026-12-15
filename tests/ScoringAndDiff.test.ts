@@ -35,7 +35,6 @@ const SYNTHETIC_RUBRIC: Rubric = {
       notes: "",
       maxScore: 60,
       minScore: 0,
-      quickScores: [0, 30, 60],
     },
     {
       id: "c2",
@@ -45,7 +44,6 @@ const SYNTHETIC_RUBRIC: Rubric = {
       notes: "",
       maxScore: 40,
       minScore: 0,
-      quickScores: [0, 20, 40],
     },
     {
       id: "c3",
@@ -55,7 +53,6 @@ const SYNTHETIC_RUBRIC: Rubric = {
       notes: "Negative adjustment when policy violated",
       maxScore: 0,
       minScore: null,
-      quickScores: [-30, -20, 0],
     },
   ],
 };

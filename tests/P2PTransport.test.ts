@@ -406,7 +406,7 @@ describe("P2PRoomTransport", () => {
         ?.totalScore,
     ).toBe(82);
 
-    await hostTransport.deleteGrade("SUB-1", "SUB-1:judgeone");
+    await hostTransport.deleteGrade("SUB-1", "SUB-1:judge-one-id");
     const afterDelete = await hostTransport.getSnapshot();
     expect(afterDelete.grades).toHaveLength(3);
 
@@ -462,5 +462,87 @@ describe("P2PRoomTransport", () => {
     await expect(
       hostTransport.restoreHostRoom("p2p-room-1", "host-secret-password"),
     ).rejects.toThrow();
+  });
+
+  it("registers hostId in presence and rejects spoofed peer judgeId on host actions", async () => {
+    const provider = new InMemoryP2PNetworkProvider();
+    const hostStore = new IndexedDBStore(null);
+    const hostTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: hostStore,
+    });
+
+    const created = await hostTransport.createRoom({
+      roomId: "p2p-spoof-room",
+      title: "P2P Spoof Protection",
+      hostName: "HostDisplay",
+      hostId: "host-uuid-999",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: createDefaultRoomRules(),
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "SUB-1",
+          name: "Synthetic Candidate",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+
+    expect(created.onlineJudges?.[0]?.judgeId).toBe("host-uuid-999");
+
+    const peerTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    await peerTransport.joinRoom({
+      roomId: "p2p-spoof-room",
+      judgeName: "PeerJudge",
+      judgeId: "peer-uuid-111",
+      password: "room-password",
+    });
+
+    await expect(
+      peerTransport.acquireLock("SUB-1", "PeerJudge", "spoofed-uuid-222"),
+    ).rejects.toThrow("Judge identity does not match authenticated peer.");
+    await expect(
+      peerTransport.heartbeatLock("SUB-1", "PeerJudge", "spoofed-uuid-222"),
+    ).rejects.toThrow("Judge identity does not match authenticated peer.");
+    await expect(
+      peerTransport.releaseLock(
+        "SUB-1",
+        "PeerJudge",
+        false,
+        "spoofed-uuid-222",
+      ),
+    ).rejects.toThrow("Judge identity does not match authenticated peer.");
+    await expect(
+      peerTransport.submitGrade({
+        itemId: "SUB-1",
+        judgeName: "PeerJudge",
+        judgeId: "spoofed-uuid-222",
+        scores: { "criterion-1": 8 },
+        comment: "Spoofed",
+      }),
+    ).rejects.toThrow("Judge identity does not match authenticated peer.");
+
+    await peerTransport.leaveRoom();
+    await hostTransport.leaveRoom();
+
+    const restored = await hostTransport.restoreHostRoom(
+      "p2p-spoof-room",
+      "host-password",
+      "host-uuid-999",
+    );
+    expect(restored.onlineJudges?.[0]?.judgeId).toBe("host-uuid-999");
+
+    await hostTransport.leaveRoom();
   });
 });

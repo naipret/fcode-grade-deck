@@ -39,7 +39,6 @@ export const CriterionSchema = z.object({
   notes: z.string().max(MAX_CRITERION_TEXT_LENGTH),
   maxScore: z.number(),
   minScore: z.number().nullable(),
-  quickScores: z.array(z.number()),
 });
 
 /**

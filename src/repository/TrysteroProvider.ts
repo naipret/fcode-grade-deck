@@ -1,10 +1,11 @@
 import { joinRoom as joinTrysteroNostrRoom } from "trystero";
-import type {
-  IP2PNetworkProvider,
-  IP2PRoomConnection,
-  P2PDataPayload,
-  P2PJoinOptions,
-  P2PJsonValue,
+import {
+  P2P_APP_ID,
+  type IP2PNetworkProvider,
+  type IP2PRoomConnection,
+  type P2PDataPayload,
+  type P2PJoinOptions,
+  type P2PJsonValue,
 } from "./P2PProtocol";
 
 /**
@@ -14,7 +15,7 @@ export class TrysteroNetworkProvider implements IP2PNetworkProvider {
   public connect(options: P2PJoinOptions): IP2PRoomConnection {
     const room = joinTrysteroNostrRoom(
       {
-        appId: "fcode-rubric-grader-v1",
+        appId: P2P_APP_ID,
         password: options.password,
         ...(options.relayUrls.length > 0
           ? { relayConfig: { urls: [...options.relayUrls] } }

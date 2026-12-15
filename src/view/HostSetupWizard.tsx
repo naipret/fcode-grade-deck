@@ -16,6 +16,7 @@ import {
   parseRoomRulesJson,
   serializeRoomRules,
 } from "../config/DefaultRules";
+import { RULE_HELP_TEXT } from "../config/RuleHelpText";
 import type { RoomController } from "../controller/RoomController";
 import { RoomBackupSchema } from "../model/DomainSchemas";
 import type {
@@ -90,7 +91,6 @@ function createEmptyRubricMapping(): RubricColumnMapping {
     notes: "",
     maxScore: "",
     minScore: "",
-    quickScores: "",
   };
 }
 
@@ -257,7 +257,6 @@ export function HostSetupWizard({
           notes: "",
           maxScore: 10,
           minScore: 0,
-          quickScores: [0, 10],
         },
       ],
     }));
@@ -772,7 +771,7 @@ export function HostSetupWizard({
     <div className="max-w-5xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold">Host</h2>
+          <h2 className="text-xl font-bold">Create Room</h2>
           <p className="text-xs opacity-70 mt-0.5">
             Configure your rubric, attach submissions, and launch the room.
           </p>
@@ -1362,8 +1361,8 @@ export function HostSetupWizard({
               <div className="form-control">
                 <label htmlFor="rule-judges" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Judges
-                    <HelpTooltip text="Number of independent reviews required for each submission." />
+                    Target Reviews
+                    <HelpTooltip text={RULE_HELP_TEXT.judgesPerItem} />
                   </span>
                 </label>
                 <input
@@ -1386,7 +1385,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-aggregation" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Aggregation
-                    <HelpTooltip text="How multiple judge scores combine into the final score." />
+                    <HelpTooltip text={RULE_HELP_TEXT.aggregation} />
                   </span>
                 </label>
                 <select
@@ -1410,7 +1409,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-visibility" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Visibility
-                    <HelpTooltip text="Blind mode hides other judges' scores until host review." />
+                    <HelpTooltip text={RULE_HELP_TEXT.visibility} />
                   </span>
                 </label>
                 <select
@@ -1433,7 +1432,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-assignment" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Assignment
-                    <HelpTooltip text="Random assigns the next available item; Manual lets judges pick." />
+                    <HelpTooltip text={RULE_HELP_TEXT.assignmentMode} />
                   </span>
                 </label>
                 <select
@@ -1456,7 +1455,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-cutoff" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Cutoff
-                    <HelpTooltip text="Minimum final score required to mark a submission as Pass." />
+                    <HelpTooltip text={RULE_HELP_TEXT.passCutoff} />
                   </span>
                 </label>
                 <input
@@ -1481,7 +1480,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-total-diff" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Total score spread
-                    <HelpTooltip text="Difference between the highest and lowest judge total scores. An item reaches this warning threshold at this value." />
+                    <HelpTooltip text={RULE_HELP_TEXT.totalDiffThreshold} />
                   </span>
                 </label>
                 <input
@@ -1507,7 +1506,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-criterion-diff" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Criterion spread
-                    <HelpTooltip text="Difference between the highest and lowest scores on one rubric criterion. An item reaches this warning threshold when any criterion does." />
+                    <HelpTooltip text={RULE_HELP_TEXT.criterionDiffThreshold} />
                   </span>
                 </label>
                 <input
@@ -1533,7 +1532,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-diff-warning" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Flag items when
-                    <HelpTooltip text="Choose whether an item is flagged by its total score spread alone or by its total score or any criterion spread." />
+                    <HelpTooltip text={RULE_HELP_TEXT.diffWarningMode} />
                   </span>
                 </label>
                 <select
@@ -1561,7 +1560,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-lock-timeout" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Lock timeout (seconds)
-                    <HelpTooltip text="Seconds before an inactive grading lock expires automatically." />
+                    <HelpTooltip text={RULE_HELP_TEXT.lockTimeoutSeconds} />
                   </span>
                 </label>
                 <input
@@ -1586,7 +1585,9 @@ export function HostSetupWizard({
                 <label htmlFor="rule-heartbeat" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Heartbeat interval (seconds)
-                    <HelpTooltip text="Interval in seconds for renewing an active grading lock." />
+                    <HelpTooltip
+                      text={RULE_HELP_TEXT.heartbeatIntervalSeconds}
+                    />
                   </span>
                 </label>
                 <input
@@ -1610,7 +1611,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-regrading" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Regrading
-                    <HelpTooltip text="Allow judges to edit and resubmit their own grades." />
+                    <HelpTooltip text={RULE_HELP_TEXT.allowRegrading} />
                   </span>
                 </label>
                 <select
@@ -1633,7 +1634,7 @@ export function HostSetupWizard({
                 <label htmlFor="rule-negative" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Negative scores
-                    <HelpTooltip text="Allow negative criterion scores and negative total scores." />
+                    <HelpTooltip text={RULE_HELP_TEXT.allowNegativeScores} />
                   </span>
                 </label>
                 <select
@@ -1662,7 +1663,7 @@ export function HostSetupWizard({
                   <label htmlFor="rule-relays" className="label py-1">
                     <span className="label-text text-xs inline-flex items-center gap-1">
                       Relays
-                      <HelpTooltip text="Optional comma-separated WebRTC signaling relay URLs for P2P mode." />
+                      <HelpTooltip text={RULE_HELP_TEXT.p2pRelays} />
                     </span>
                   </label>
                   <textarea
@@ -1681,7 +1682,7 @@ export function HostSetupWizard({
                   <label htmlFor="rule-ice" className="label py-1">
                     <span className="label-text text-xs inline-flex items-center gap-1">
                       ICE Servers
-                      <HelpTooltip text="JSON array of STUN or TURN servers used by P2P WebRTC connections." />
+                      <HelpTooltip text={RULE_HELP_TEXT.iceServers} />
                     </span>
                   </label>
                   <textarea
@@ -1721,7 +1722,7 @@ export function HostSetupWizard({
 
       <ModalDialog
         open={rubricMappingOpen}
-        title="Confirm Rubric Columns"
+        title="Map Rubric Columns"
         subtitle={`Review detected spreadsheet columns for ${String(pendingRubricRows.length)} imported rows.`}
         maxWidthClass="max-w-lg"
         onClose={() => {
@@ -1745,7 +1746,6 @@ export function HostSetupWizard({
                 ["notes", "Notes"],
                 ["maxScore", "Max Score"],
                 ["minScore", "Min Score"],
-                ["quickScores", "Quick Scores"],
               ] as const
             ).map(([fieldKey, label]) => (
               <div key={fieldKey} className="form-control">
@@ -1796,7 +1796,7 @@ export function HostSetupWizard({
 
       <ModalDialog
         open={submissionMappingOpen}
-        title="Confirm Columns"
+        title="Map Submission Columns"
         subtitle={`Review detected spreadsheet columns for ${String(pendingRows.length)} imported rows.`}
         maxWidthClass="max-w-lg"
         onClose={() => {

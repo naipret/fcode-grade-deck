@@ -10,7 +10,7 @@ Source modules are organized into six frontend layers under `src/` and a dedicat
 
 | Layer         | Directory        | Responsibility                                                                                                                        | Prohibited Dependencies                  |
 | ------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| Configuration | `src/config`     | Supplies default `RoomRules`, JSON import and export, and centralized `AppLimits`                                                     | Transport I/O or DOM rendering           |
+| Configuration | `src/config`     | Supplies default `RoomRules`, JSON import and export, centralized `AppLimits`, and `RuleHelpText`                                     | Transport I/O or DOM rendering           |
 | Domain Model  | `src/model`      | Declares domain entities (`RoomConfig`, `Rubric`, `SubmissionItem`, `GradeRecord`)                                                    | Network, IndexedDB, SQLite, or React DOM |
 | Repository    | `src/repository` | Defines `IRoomTransport`, `IndexedDBStore`, `P2PRoomTransport`, and `HttpRoomTransport`                                               | React components or workbook formatting  |
 | Controller    | `src/controller` | Enforces `ScoringEngine`, `DiffEngine`, `LockManager`, and `ExcelExporter`                                                            | Trystero, `fetch`, or SQLite internals   |
@@ -19,6 +19,10 @@ Source modules are organized into six frontend layers under `src/` and a dedicat
 | Server        | `server/`        | Serves Hono REST endpoints, session auth, SSE streams, Range media downloads, and static `dist/` assets                               | React or browser-only WebRTC globals     |
 
 `vite.server.config.ts` bundles `server/index.ts` and its shared dependencies into a standalone Node.js 24 entrypoint at `dist-server/index.js`. The automated `Latest Release` workflow packages `dist/`, `dist-server/`, `README.md`, `LICENSE`, and a minimal runtime `package.json` so deployments execute `node dist-server/index.js` without installing `node_modules/`.
+
+### Shared UI and Configuration Registry
+
+Reusable presentation primitives reside under `src/view/components/` (`SortableHeader`, `HelpTooltip`, `ConfirmDialog`, `ModalDialog`, `PasswordInput`, `SectionCard`, `StatCard`, `StatusBadge`), and shared rule tooltip strings reside in `src/config/RuleHelpText.ts`. Views consume these shared registries instead of duplicating table sort headers or help copy.
 
 ---
 

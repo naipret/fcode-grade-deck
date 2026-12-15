@@ -147,7 +147,7 @@ async function buildPptxStubBytes(): Promise<Uint8Array> {
  * @returns file paths and cleanup callback
  */
 export async function createMediaFixtures(): Promise<GeneratedMediaFixtures> {
-  const directory = mkdtempSync(join(tmpdir(), "fcode-e2e-media-"));
+  const directory = mkdtempSync(join(tmpdir(), "grade-deck-e2e-media-"));
   const pdfPath = join(directory, "01_sample.pdf");
   const docxPath = join(directory, "02_sample.docx");
   const xlsxPath = join(directory, "03_sample.xlsx");

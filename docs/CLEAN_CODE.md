@@ -1,6 +1,6 @@
 # Clean Code Standards
 
-This document defines comment discipline, TSDoc formatting, control-flow limits, and error handling across `fcode-rubric-grader`.
+This document defines comment discipline, TSDoc formatting, control-flow limits, and error handling across `grade-deck`.
 
 ---
 

@@ -119,7 +119,7 @@ export async function createRoomViaWizard(
 ): Promise<{ roomId: string }> {
   await page.goto("/#/host");
   await expect(
-    page.getByRole("main").getByRole("heading", { name: "Host" }),
+    page.getByRole("main").getByRole("heading", { name: "Create Room" }),
   ).toBeVisible();
 
   await page.locator("#host-room-title").fill(options.title);
@@ -159,7 +159,7 @@ export async function createRoomViaWizard(
     const datasetInput = page.locator('input[accept=".xlsx,.csv"]');
     await datasetInput.setInputFiles(options.rosterCsvPath);
     const mappingHeading = page.getByRole("heading", {
-      name: "Confirm Columns",
+      name: "Map Submission Columns",
     });
     await expect(mappingHeading).toBeVisible();
     await page.getByRole("button", { name: "Apply" }).click();

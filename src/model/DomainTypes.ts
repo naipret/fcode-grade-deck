@@ -48,7 +48,6 @@ export interface Criterion {
   notes: string;
   maxScore: number;
   minScore: number | null;
-  quickScores: number[];
 }
 
 /**
@@ -204,7 +203,6 @@ export interface RubricColumnMapping {
   notes: string;
   maxScore: string;
   minScore: string;
-  quickScores: string;
 }
 
 /**

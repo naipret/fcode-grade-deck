@@ -50,7 +50,7 @@ test.describe("Wizard and room lifecycle", () => {
     page,
   }) => {
     const errors = attachErrorCollectors(page);
-    const tempDir = mkdtempSync(join(tmpdir(), "fcode-e2e-wizard-"));
+    const tempDir = mkdtempSync(join(tmpdir(), "grade-deck-e2e-wizard-"));
     const csvPath = join(tempDir, "candidates.csv");
     writeFileSync(
       csvPath,
@@ -90,7 +90,7 @@ test.describe("Wizard and room lifecycle", () => {
 
       await page.locator('input[accept=".xlsx,.csv"]').setInputFiles(csvPath);
       await expect(
-        page.getByRole("heading", { name: "Confirm Columns" }),
+        page.getByRole("heading", { name: "Map Submission Columns" }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Apply" }).click();
       await expect(page.getByText("Imported 2 submissions.")).toBeVisible();
@@ -183,7 +183,7 @@ test.describe("Wizard and room lifecycle", () => {
     page,
   }) => {
     const errors = attachErrorCollectors(page);
-    const tempDir = mkdtempSync(join(tmpdir(), "fcode-e2e-io-"));
+    const tempDir = mkdtempSync(join(tmpdir(), "grade-deck-e2e-io-"));
     const rubricCsvPath = join(tempDir, "rubric.csv");
     const submissionsCsvPath = join(tempDir, "submissions.csv");
     const mediaFolder = join(tempDir, "pdfs");
@@ -192,16 +192,16 @@ test.describe("Wizard and room lifecycle", () => {
     mkdirSync(nestedFolder, { recursive: true });
     writeFileSync(
       rubricCsvPath,
-      "category,name,description,notes,maxScore,minScore,quickScores\nCore,Architecture,System clarity,,20,0,0;10;20\n",
+      "category,name,description,notes,maxScore,minScore\nCore,Architecture,System clarity,,20,0\n",
       "utf8",
     );
     writeFileSync(
       submissionsCsvPath,
       [
         "ID,Name,Email,Tag,File Reference",
-        "SE210574,Do Minh An,an@example.com,Web,pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
-        "SE210575,Le Bao,bao@example.com,Design,assets/poster.png",
-        "SE210576,Nested Item,nested@example.com,AI,pdfs/nested/ignored.pdf",
+        "SUB-001,Alice Nguyen,alice@example.com,Web,pdfs/sample-resume-01.pdf",
+        "SUB-002,Bob Tran,bob@example.com,Design,assets/poster.png",
+        "SUB-003,Nested Item,nested@example.com,AI,pdfs/nested/ignored.pdf",
       ].join("\n"),
       "utf8",
     );
@@ -210,10 +210,7 @@ test.describe("Wizard and room lifecycle", () => {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
       "base64",
     );
-    writeFileSync(
-      join(mediaFolder, "SE210574_CV_DoMinhAn_FCode.pdf"),
-      samplePdfBytes,
-    );
+    writeFileSync(join(mediaFolder, "sample-resume-01.pdf"), samplePdfBytes);
     writeFileSync(join(mediaFolder, "poster.png"), samplePngBytes);
     writeFileSync(join(nestedFolder, "ignored.pdf"), samplePdfBytes);
 
@@ -234,7 +231,7 @@ test.describe("Wizard and room lifecycle", () => {
         .setInputFiles(rubricCsvPath);
       const rubricDialog = page.locator("dialog[open]");
       await expect(
-        rubricDialog.getByRole("heading", { name: "Confirm Rubric Columns" }),
+        rubricDialog.getByRole("heading", { name: "Map Rubric Columns" }),
       ).toBeVisible();
       await rubricDialog.getByRole("button", { name: "Apply" }).click();
       await expect(page.getByLabel("Criterion 1", { exact: true })).toHaveValue(
@@ -268,7 +265,7 @@ test.describe("Wizard and room lifecycle", () => {
       await expect(
         page
           .locator("dialog[open]")
-          .getByRole("heading", { name: "Confirm Rubric Columns" }),
+          .getByRole("heading", { name: "Map Rubric Columns" }),
       ).toBeVisible();
       await page
         .locator("dialog[open]")
@@ -285,7 +282,7 @@ test.describe("Wizard and room lifecycle", () => {
 
       const mapDialog = page.locator("dialog[open]");
       await expect(
-        mapDialog.getByRole("heading", { name: "Confirm Columns" }),
+        mapDialog.getByRole("heading", { name: "Map Submission Columns" }),
       ).toBeVisible();
       await expect(mapDialog.getByText("Attachment Folder")).toBeVisible();
 
@@ -317,7 +314,7 @@ test.describe("Wizard and room lifecycle", () => {
         .setInputFiles(submissionsCsvPath);
       const reimportDialog = page.locator("dialog[open]");
       await expect(
-        reimportDialog.getByRole("heading", { name: "Confirm Columns" }),
+        reimportDialog.getByRole("heading", { name: "Map Submission Columns" }),
       ).toBeVisible();
       await reimportDialog.getByRole("button", { name: "Apply" }).click();
       await expect(page.getByText("Imported 3 submissions.")).toBeVisible();

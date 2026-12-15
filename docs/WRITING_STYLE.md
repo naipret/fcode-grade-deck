@@ -1,6 +1,6 @@
 # Engineering Writing Style Guide
 
-This style guide defines prose conventions across project documentation, architectural specifications, commit summaries, and user interface copy in `fcode-rubric-grader`.
+This style guide defines prose conventions across project documentation, architectural specifications, commit summaries, and user interface copy in `grade-deck`.
 
 ---
 

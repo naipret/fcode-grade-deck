@@ -19,7 +19,6 @@ export function createSimpleTestRubric(): Rubric {
         notes: "",
         maxScore: 100,
         minScore: 0,
-        quickScores: [0, 50, 75, 100],
       },
     ],
   };
@@ -44,7 +43,6 @@ export function createPenaltyTestRubric(): Rubric {
         notes: "",
         maxScore: 100,
         minScore: 0,
-        quickScores: [0, 50, 100],
       },
       {
         id: "crit-deduction",
@@ -54,7 +52,6 @@ export function createPenaltyTestRubric(): Rubric {
         notes: "",
         maxScore: 0,
         minScore: null,
-        quickScores: [-20, -10, 0],
       },
     ],
   };
@@ -79,7 +76,6 @@ export function createMultiCriteriaTestRubric(): Rubric {
         notes: "",
         maxScore: 25,
         minScore: 0,
-        quickScores: [0, 15, 25],
       },
       {
         id: "hack-tech",
@@ -89,7 +85,6 @@ export function createMultiCriteriaTestRubric(): Rubric {
         notes: "",
         maxScore: 30,
         minScore: 0,
-        quickScores: [0, 15, 30],
       },
       {
         id: "hack-innovation",
@@ -99,7 +94,6 @@ export function createMultiCriteriaTestRubric(): Rubric {
         notes: "",
         maxScore: 20,
         minScore: 0,
-        quickScores: [0, 10, 20],
       },
       {
         id: "hack-ux",
@@ -109,7 +103,6 @@ export function createMultiCriteriaTestRubric(): Rubric {
         notes: "",
         maxScore: 15,
         minScore: 0,
-        quickScores: [0, 8, 15],
       },
       {
         id: "hack-pitch",
@@ -119,7 +112,6 @@ export function createMultiCriteriaTestRubric(): Rubric {
         notes: "",
         maxScore: 10,
         minScore: 0,
-        quickScores: [0, 5, 10],
       },
     ],
   };

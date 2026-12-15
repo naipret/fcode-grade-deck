@@ -1,6 +1,6 @@
 # Software Design Patterns Specification
 
-This document identifies the recurring structural and behavioral patterns implemented across `fcode-rubric-grader`.
+This document identifies the recurring structural and behavioral patterns implemented across `grade-deck`.
 
 ---
 

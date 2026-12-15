@@ -91,8 +91,8 @@ describe("FilenameMatcher", () => {
   it("matches folder files strictly inside the selected root folder across all supported file types", () => {
     const folderFiles = [
       {
-        name: "SE210574_CV_DoMinhAn_FCode.pdf",
-        webkitRelativePath: "pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
+        name: "sample-resume-01.pdf",
+        webkitRelativePath: "pdfs/sample-resume-01.pdf",
       },
       {
         name: "poster_design.PNG",
@@ -111,30 +111,22 @@ describe("FilenameMatcher", () => {
     expect(extractSelectedFolderName(folderFiles)).toBe("pdfs");
     expect(
       filterDirectFolderFiles(folderFiles).map((file) => file.name),
-    ).toEqual([
-      "SE210574_CV_DoMinhAn_FCode.pdf",
-      "poster_design.PNG",
-      "report.docx",
-    ]);
+    ).toEqual(["sample-resume-01.pdf", "poster_design.PNG", "report.docx"]);
 
     const items: SubmissionItem[] = [
-      createItem(
-        "SE210574",
-        "Do Minh An",
-        "pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
-      ),
-      createItem("SE210575", "Le Bao", "assets/poster_design.png"),
-      createItem("SE210576", "Tran Chi", "report.docx"),
-      createItem("SE210577", "Nested Candidate", "pdfs/sub/nested_file.pdf"),
+      createItem("SUB-001", "Alice Nguyen", "pdfs/sample-resume-01.pdf"),
+      createItem("SUB-002", "Bob Tran", "assets/poster_design.png"),
+      createItem("SUB-003", "Carol Le", "report.docx"),
+      createItem("SUB-004", "Nested Candidate", "pdfs/sub/nested_file.pdf"),
     ];
 
     const matched = matchFolderFilesByReference(items, folderFiles);
     expect(matched.matched.map((pair) => pair.itemId)).toEqual([
-      "SE210574",
-      "SE210575",
-      "SE210576",
+      "SUB-001",
+      "SUB-002",
+      "SUB-003",
     ]);
-    expect(matched.unmatchedItemIds).toEqual(["SE210577"]);
+    expect(matched.unmatchedItemIds).toEqual(["SUB-004"]);
     expect(matched.unmatchedFiles).toHaveLength(0);
   });
 });

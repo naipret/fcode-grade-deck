@@ -53,7 +53,7 @@ afterEach(async () => {
 
 describe("LocalServer and HttpRoomTransport integration", () => {
   it("serves health, room creation, auth, Range media, SSE events, locks, late upsert, and delete", async () => {
-    const dataDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-srv-"));
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-srv-"));
     tempDirs.push(dataDir);
     let clockNow = 100000;
 
@@ -415,9 +415,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
   });
 
   it("keeps grades from same-name judges separate by judgeId", async () => {
-    const dataDir = mkdtempSync(
-      path.join(os.tmpdir(), "fcode-rubric-identity-"),
-    );
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-identity-"));
     tempDirs.push(dataDir);
     const server = new LocalServer({ port: 0, dataDir });
     activeServers.push(server);
@@ -495,7 +493,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
 
   it("migrates existing SQLite rooms, grades, and locks tables safely", async () => {
     const dataDir = mkdtempSync(
-      path.join(os.tmpdir(), "fcode-rubric-migration-"),
+      path.join(os.tmpdir(), "grade-deck-migration-"),
     );
     tempDirs.push(dataDir);
     const database = new DatabaseSync(path.join(dataDir, "rubric-grader.db"));
@@ -580,8 +578,8 @@ describe("LocalServer and HttpRoomTransport integration", () => {
   });
 
   it("serves .mjs static worker assets as JavaScript and normalizes generic media MIME types", async () => {
-    const dataDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-srv-"));
-    const distDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-dist-"));
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-srv-"));
+    const distDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-dist-"));
     tempDirs.push(dataDir, distDir);
 
     writeFileSync(
@@ -728,8 +726,8 @@ describe("LocalServer and HttpRoomTransport integration", () => {
   });
 
   it("injects server transport meta tag when serving index.html", async () => {
-    const dataDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-srv-"));
-    const distDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-dist-"));
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-srv-"));
+    const distDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-dist-"));
     tempDirs.push(dataDir, distDir);
 
     writeFileSync(
@@ -753,7 +751,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
   });
 
   it("preserves UTF-8 filenames and hostId identity across upload and stream", async () => {
-    const dataDir = mkdtempSync(path.join(os.tmpdir(), "fcode-rubric-srv-"));
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-srv-"));
     tempDirs.push(dataDir);
 
     const server = new LocalServer({ port: 0, dataDir });
@@ -761,11 +759,11 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     const { baseUrl } = await server.start();
 
     const transport = new HttpRoomTransport({ baseUrl });
-    const vietnameseFileName = "SE210438_Thông tin (1).pdf";
+    const utf8FileName = "SUB-001_Hồ sơ (1).pdf";
     const created = await transport.createRoom({
       roomId: "utf8-room",
       title: "UTF-8 Media Room",
-      hostName: "Nguyễn Văn Phú",
+      hostName: "Alice Nguyễn",
       hostId: "host-uuid-123",
       password: "room-password",
       hostPassword: "host-password",
@@ -773,30 +771,30 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       rubric: createSimpleTestRubric(),
       items: [
         {
-          id: "SE210438",
-          name: "Nguyễn Nguyễn Lê",
+          id: "SUB-001",
+          name: "Bob Trần",
           email: "",
           tag: "CN1",
           externalUrl: "",
-          fileReference: vietnameseFileName,
+          fileReference: utf8FileName,
           metadata: {},
           media: null,
         },
       ],
       mediaEntries: [
         {
-          itemId: "SE210438",
-          fileName: vietnameseFileName,
+          itemId: "SUB-001",
+          fileName: utf8FileName,
           mimeType: "application/pdf",
           bytes: new TextEncoder().encode("%PDF-1.4\nTest"),
         },
       ],
     });
 
-    expect(created.items[0]?.media?.fileName).toBe(vietnameseFileName);
+    expect(created.items[0]?.media?.fileName).toBe(utf8FileName);
 
-    const downloaded = await transport.fetchMedia("SE210438");
-    expect(downloaded.fileName).toBe(vietnameseFileName);
+    const downloaded = await transport.fetchMedia("SUB-001");
+    expect(downloaded.fileName).toBe(utf8FileName);
 
     const hostAuthResponse = await fetch(
       `${baseUrl}/api/rooms/utf8-room/restore`,
@@ -824,5 +822,196 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     }
 
     await transport.leaveRoom();
+  });
+
+  it("enforces authenticated session.judgeId on lock, unlock, and grade endpoints", async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-spoof-"));
+    tempDirs.push(dataDir);
+    const server = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+
+    const hostTransport = new HttpRoomTransport({ baseUrl });
+    await hostTransport.createRoom({
+      roomId: "http-spoof-room",
+      title: "Spoof Protection Room",
+      hostName: "HostUser",
+      hostId: "host-uuid-01",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: createDefaultRoomRules(),
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "ITEM-1",
+          name: "Synthetic Item",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+
+    const passwordHash = await hashRoomPassword(
+      "http-spoof-room",
+      "room-password",
+    );
+    const hostPasswordHash = await hashRoomPassword(
+      "http-spoof-room",
+      "host-password",
+    );
+
+    const joinJudgeA = await fetch(
+      `${baseUrl}/api/rooms/http-spoof-room/join`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          passwordHash,
+          judgeName: "JudgeA",
+          judgeId: "judge-a-id",
+        }),
+      },
+    );
+    expect(joinJudgeA.status).toBe(200);
+    const { token: tokenA } = (await joinJudgeA.json()) as { token: string };
+
+    const joinJudgeB = await fetch(
+      `${baseUrl}/api/rooms/http-spoof-room/join`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          passwordHash,
+          judgeName: "JudgeB",
+          judgeId: "judge-b-id",
+        }),
+      },
+    );
+    expect(joinJudgeB.status).toBe(200);
+    const { token: tokenB } = (await joinJudgeB.json()) as { token: string };
+
+    const spoofedLockResponse = await fetch(
+      `${baseUrl}/api/rooms/http-spoof-room/items/ITEM-1/lock`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({
+          judgeName: "JudgeA",
+          judgeId: "judge-b-id",
+        }),
+      },
+    );
+    expect(spoofedLockResponse.status).toBe(200);
+    const lockJson = (await spoofedLockResponse.json()) as {
+      acquired: boolean;
+      snapshot: { locks: { itemId: string; judgeId?: string }[] };
+    };
+    expect(lockJson.acquired).toBe(true);
+    expect(lockJson.snapshot.locks[0]?.judgeId).toBe("judge-a-id");
+
+    const nonHostForceUnlock = await fetch(
+      `${baseUrl}/api/rooms/http-spoof-room/items/ITEM-1/unlock`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenB}`,
+        },
+        body: JSON.stringify({
+          judgeName: "JudgeA",
+          judgeId: "judge-a-id",
+          forceHost: true,
+        }),
+      },
+    );
+    expect(nonHostForceUnlock.status).toBe(403);
+
+    const spoofedUnlockResponse = await fetch(
+      `${baseUrl}/api/rooms/http-spoof-room/items/ITEM-1/unlock`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenB}`,
+        },
+        body: JSON.stringify({
+          judgeName: "JudgeA",
+          judgeId: "judge-a-id",
+        }),
+      },
+    );
+    expect(spoofedUnlockResponse.status).toBe(200);
+    const afterSpoofedUnlock = (await spoofedUnlockResponse.json()) as {
+      snapshot: { locks: { itemId: string; judgeId?: string }[] };
+    };
+    expect(afterSpoofedUnlock.snapshot.locks).toHaveLength(1);
+    expect(afterSpoofedUnlock.snapshot.locks[0]?.judgeId).toBe("judge-a-id");
+
+    const spoofedGradeResponse = await fetch(
+      `${baseUrl}/api/rooms/http-spoof-room/items/ITEM-1/grades`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenB}`,
+        },
+        body: JSON.stringify({
+          judgeName: "JudgeB",
+          judgeId: "judge-a-id",
+          scores: { "criterion-1": 8 },
+          comment: "Spoofed judgeId",
+        }),
+      },
+    );
+    expect(spoofedGradeResponse.status).toBe(200);
+    const gradeJson = (await spoofedGradeResponse.json()) as {
+      snapshot: { grades: { judgeId?: string; judgeName: string }[] };
+    };
+    expect(gradeJson.snapshot.grades).toHaveLength(1);
+    expect(gradeJson.snapshot.grades[0]?.judgeId).toBe("judge-b-id");
+
+    const hostAuthResponse = await fetch(
+      `${baseUrl}/api/rooms/http-spoof-room/host-auth`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenB}`,
+        },
+        body: JSON.stringify({ hostPasswordHash }),
+      },
+    );
+    expect(hostAuthResponse.status).toBe(200);
+
+    const hostForceUnlock = await fetch(
+      `${baseUrl}/api/rooms/http-spoof-room/items/ITEM-1/unlock`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenB}`,
+        },
+        body: JSON.stringify({
+          judgeName: "JudgeA",
+          judgeId: "judge-a-id",
+          forceHost: true,
+        }),
+      },
+    );
+    expect(hostForceUnlock.status).toBe(200);
+    const afterHostUnlock = (await hostForceUnlock.json()) as {
+      snapshot: { locks: { itemId: string }[] };
+    };
+    expect(afterHostUnlock.snapshot.locks).toHaveLength(0);
+
+    await hostTransport.leaveRoom();
   });
 });

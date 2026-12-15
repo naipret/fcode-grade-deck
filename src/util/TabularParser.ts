@@ -470,12 +470,6 @@ export function inferRubricColumnMapping(
     notes: findMatchingHeader(headers, ["notes", "penalty", "guidance"]),
     maxScore: findMatchingHeader(headers, ["maxscore", "max score", "max"]),
     minScore: findMatchingHeader(headers, ["minscore", "min score", "min"]),
-    quickScores: findMatchingHeader(headers, [
-      "quickscores",
-      "quick scores",
-      "quick_scores",
-      "presets",
-    ]),
   };
 }
 
@@ -501,7 +495,6 @@ export function buildRubricFromRows(
       notesCol: mapping.notes,
       maxCol: mapping.maxScore,
       minCol: mapping.minScore,
-      quickCol: mapping.quickScores,
     }),
   );
 
@@ -518,7 +511,7 @@ export function buildRubricFromRows(
 }
 
 /**
- * Parses a rubric CSV file supporting category, name, description, notes, maxScore, minScore, and quickScores.
+ * Parses a rubric CSV file supporting category, name, description, notes, maxScore, and minScore.
  *
  * @param csvText raw CSV content
  * @param rubricName optional display title for the imported rubric
@@ -542,7 +535,6 @@ interface RubricColumnNames {
   notesCol: string;
   maxCol: string;
   minCol: string;
-  quickCol: string;
 }
 
 function buildCriterionFromRow(
@@ -559,11 +551,6 @@ function buildCriterionFromRow(
   const rawMin =
     columns.minCol.length > 0 ? (row[columns.minCol] ?? "").trim() : "0";
   const minScore = parseNullableMinScore(rawMin);
-  const quickScores = parseQuickScores(
-    columns.quickCol.length > 0 ? (row[columns.quickCol] ?? "") : "",
-    maxParsed,
-    minScore,
-  );
 
   return {
     id: `criterion-${String(index + 1)}`,
@@ -577,7 +564,6 @@ function buildCriterionFromRow(
     notes: columns.notesCol.length > 0 ? (row[columns.notesCol] ?? "") : "",
     maxScore: maxParsed,
     minScore,
-    quickScores,
   };
 }
 
@@ -601,29 +587,6 @@ function parseNullableMinScore(rawMin: string): number | null {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function parseQuickScores(
-  rawQuick: string,
-  maxScore: number,
-  minScore: number | null,
-): number[] {
-  const parts = rawQuick
-    .split(/[;|,\s]+/)
-    .map((token) => token.trim())
-    .filter((token) => token.length > 0)
-    .map((token) => Number(token))
-    .filter((value) => Number.isFinite(value));
-  if (parts.length > 0) {
-    return parts;
-  }
-  const values = new Set<number>();
-  if (minScore !== null) {
-    values.add(minScore);
-  }
-  values.add(0);
-  values.add(maxScore);
-  return Array.from(values).sort((left, right) => left - right);
-}
-
 /**
  * Exports a Rubric definition to portable CSV format.
  *
@@ -638,7 +601,6 @@ export function serializeRubricCsv(rubric: Rubric): string {
     "notes",
     "maxScore",
     "minScore",
-    "quickScores",
   ].join(",");
 
   const lines = rubric.criteria.map((criterion) =>
@@ -649,7 +611,6 @@ export function serializeRubricCsv(rubric: Rubric): string {
       escapeCsvCell(criterion.notes),
       String(criterion.maxScore),
       criterion.minScore === null ? "?" : String(criterion.minScore),
-      escapeCsvCell(criterion.quickScores.join(";")),
     ].join(","),
   );
 
@@ -674,7 +635,6 @@ export async function buildRubricWorkbookBytes(
     "notes",
     "maxScore",
     "minScore",
-    "quickScores",
   ]);
 
   for (const criterion of rubric.criteria) {
@@ -685,7 +645,6 @@ export async function buildRubricWorkbookBytes(
       criterion.notes,
       criterion.maxScore,
       criterion.minScore ?? "?",
-      criterion.quickScores.join(";"),
     ]);
   }
 

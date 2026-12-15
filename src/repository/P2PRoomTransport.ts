@@ -126,6 +126,7 @@ export class P2PRoomTransport implements IRoomTransport {
   private activeHostPasswordHash: string | null = null;
   private isHost = false;
   private hostPeerId: string | null = null;
+  private hostJudgeId: string | null = null;
   private lockPruneTimer: ReturnType<typeof setInterval> | null = null;
 
   public constructor(options: P2PRoomTransportOptions = {}) {
@@ -157,6 +158,9 @@ export class P2PRoomTransport implements IRoomTransport {
       rubric: request.rubric,
     };
 
+    const hostJudgeId = request.hostId ?? request.hostName;
+    this.hostJudgeId = hostJudgeId;
+
     const initialSnapshot: RoomSnapshot = {
       config,
       items: request.items,
@@ -166,7 +170,7 @@ export class P2PRoomTransport implements IRoomTransport {
       hostOnline: true,
       onlineJudges: [
         {
-          judgeId: request.hostName,
+          judgeId: hostJudgeId,
           judgeName: request.hostName,
           isHost: true,
           connectedAt: now,
@@ -203,7 +207,7 @@ export class P2PRoomTransport implements IRoomTransport {
   public async restoreHostRoom(
     roomId: string,
     password: string,
-    _judgeId?: string,
+    judgeId?: string,
   ): Promise<RoomSnapshot> {
     await this.leaveRoom();
     const stored = await this.store.loadRoomState(roomId);
@@ -225,7 +229,9 @@ export class P2PRoomTransport implements IRoomTransport {
       throw new Error("Stored room password is unavailable.");
     }
 
+    const hostJudgeId = judgeId ?? stored.config.hostName;
     this.isHost = true;
+    this.hostJudgeId = hostJudgeId;
     this.activePasswordHash = storedPasswordHash;
     this.activeHostPasswordHash = storedHostPasswordHash;
     this.snapshot = {
@@ -237,7 +243,7 @@ export class P2PRoomTransport implements IRoomTransport {
       hostOnline: true,
       onlineJudges: [
         {
-          judgeId: stored.config.hostName,
+          judgeId: hostJudgeId,
           judgeName: stored.config.hostName,
           isHost: true,
           connectedAt: this.nowProvider(),
@@ -325,6 +331,7 @@ export class P2PRoomTransport implements IRoomTransport {
     this.peerPresence.clear();
     this.mediaCache.clear();
     this.hostPeerId = null;
+    this.hostJudgeId = null;
     this.isHost = false;
     this.activePasswordHash = null;
     this.activeHostPasswordHash = null;
@@ -881,6 +888,31 @@ export class P2PRoomTransport implements IRoomTransport {
     this.emitSnapshot();
   }
 
+  private async resolveVerifiedPeerJudgeId(
+    peerId: string,
+    requestId: string,
+    claimedJudgeId?: string,
+  ): Promise<string | null> {
+    const presence = this.peerPresence.get(peerId);
+    if (presence === undefined) {
+      await this.sendControlToPeer(peerId, {
+        type: "action_err",
+        requestId,
+        message: "Peer presence is not registered.",
+      });
+      return null;
+    }
+    if (claimedJudgeId !== undefined && claimedJudgeId !== presence.judgeId) {
+      await this.sendControlToPeer(peerId, {
+        type: "action_err",
+        requestId,
+        message: "Judge identity does not match authenticated peer.",
+      });
+      return null;
+    }
+    return presence.judgeId;
+  }
+
   private async dispatchVerifiedHostAction(
     message: P2PControlMessage,
     peerId: string,
@@ -894,10 +926,18 @@ export class P2PRoomTransport implements IRoomTransport {
         });
         return;
       }
+      const verifiedJudgeId = await this.resolveVerifiedPeerJudgeId(
+        peerId,
+        message.requestId,
+        message.judgeId,
+      );
+      if (verifiedJudgeId === null) {
+        return;
+      }
       const result = this.applyHostAcquireLock(
         message.itemId,
         message.judgeName,
-        message.judgeId,
+        verifiedJudgeId,
       );
       await this.sendControlToPeer(peerId, {
         type: "lock_res",
@@ -916,10 +956,18 @@ export class P2PRoomTransport implements IRoomTransport {
         });
         return;
       }
+      const verifiedJudgeId = await this.resolveVerifiedPeerJudgeId(
+        peerId,
+        message.requestId,
+        message.judgeId,
+      );
+      if (verifiedJudgeId === null) {
+        return;
+      }
       const result = this.applyHostHeartbeatLock(
         message.itemId,
         message.judgeName,
-        message.judgeId,
+        verifiedJudgeId,
       );
       await this.sendControlToPeer(peerId, {
         type: "lock_res",
@@ -930,11 +978,19 @@ export class P2PRoomTransport implements IRoomTransport {
       return;
     }
     if (message.type === "unlock_req") {
+      const verifiedJudgeId = await this.resolveVerifiedPeerJudgeId(
+        peerId,
+        message.requestId,
+        message.judgeId,
+      );
+      if (verifiedJudgeId === null) {
+        return;
+      }
       const updated = await this.releaseLock(
         message.itemId,
         message.judgeName,
         false,
-        message.judgeId,
+        verifiedJudgeId,
       );
       await this.sendControlToPeer(peerId, {
         type: "action_ok",
@@ -944,12 +1000,20 @@ export class P2PRoomTransport implements IRoomTransport {
       return;
     }
     if (message.type === "grade_req") {
+      const verifiedJudgeId = await this.resolveVerifiedPeerJudgeId(
+        peerId,
+        message.requestId,
+        message.judgeId,
+      );
+      if (verifiedJudgeId === null) {
+        return;
+      }
       try {
         await this.applyHostSubmitGrade(
           {
             itemId: message.itemId,
             judgeName: message.judgeName,
-            judgeId: message.judgeId,
+            judgeId: verifiedJudgeId,
             scores: message.scores,
             comment: message.comment,
           },
@@ -1279,7 +1343,7 @@ export class P2PRoomTransport implements IRoomTransport {
   private buildOnlineJudges(current: RoomSnapshot): OnlineJudgePresence[] {
     const list: OnlineJudgePresence[] = [
       {
-        judgeId: current.config.hostName,
+        judgeId: this.hostJudgeId ?? current.config.hostName,
         judgeName: current.config.hostName,
         isHost: true,
         connectedAt: current.config.createdAt,

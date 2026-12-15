@@ -17,11 +17,7 @@ import type {
 } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
-import {
-  ArrowDownIcon,
-  ArrowUpDownIcon,
-  ArrowUpIcon,
-} from "./components/Icons";
+import { SortableHeader } from "./components/SortableHeader";
 import { MediaViewerPane } from "./MediaViewerPane";
 
 type DiffSortKey =
@@ -178,17 +174,6 @@ export function DiffView({
     setSortDir("asc");
   };
 
-  const renderSortIcon = (key: DiffSortKey): ReactElement => {
-    if (sortKey !== key) {
-      return <ArrowUpDownIcon className="w-3 h-3 opacity-40" />;
-    }
-    return sortDir === "asc" ? (
-      <ArrowUpIcon className="w-3 h-3 text-primary" />
-    ) : (
-      <ArrowDownIcon className="w-3 h-3 text-primary" />
-    );
-  };
-
   const openDeleteDialog = (grade: GradeRecord): void => {
     setDeleteTarget(grade);
   };
@@ -217,7 +202,7 @@ export function DiffView({
           <div>
             <h2 className="text-xl font-bold">Diff</h2>
             <p className="text-xs opacity-70 mt-0.5">
-              Items with two or more visible reviews sorted by score spread.
+              Items with two or more visible reviews.
             </p>
           </div>
           <button
@@ -237,94 +222,60 @@ export function DiffView({
         >
           <table className="table table-sm">
             <caption id="global-diff-caption" className="sr-only">
-              Multi-review items sorted by total score spread
+              Items with two or more visible reviews.
             </caption>
             <thead className="bg-base-200 text-xs uppercase tracking-wider">
               <tr>
-                <th scope="col" className="w-12">
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                    onClick={() => {
-                      handleSortToggle("index");
-                    }}
-                  >
-                    <span>#</span>
-                    {renderSortIcon("index")}
-                  </button>
-                </th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                    onClick={() => {
-                      handleSortToggle("id");
-                    }}
-                  >
-                    <span>ID</span>
-                    {renderSortIcon("id")}
-                  </button>
-                </th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                    onClick={() => {
-                      handleSortToggle("name");
-                    }}
-                  >
-                    <span>Name</span>
-                    {renderSortIcon("name")}
-                  </button>
-                </th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                    onClick={() => {
-                      handleSortToggle("reviews");
-                    }}
-                  >
-                    <span>Reviews</span>
-                    {renderSortIcon("reviews")}
-                  </button>
-                </th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                    onClick={() => {
-                      handleSortToggle("total");
-                    }}
-                  >
-                    <span>Total</span>
-                    {renderSortIcon("total")}
-                  </button>
-                </th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                    onClick={() => {
-                      handleSortToggle("criterion");
-                    }}
-                  >
-                    <span>Criterion</span>
-                    {renderSortIcon("criterion")}
-                  </button>
-                </th>
-                <th scope="col">
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                    onClick={() => {
-                      handleSortToggle("status");
-                    }}
-                  >
-                    <span>Status</span>
-                    {renderSortIcon("status")}
-                  </button>
-                </th>
+                <SortableHeader
+                  label="#"
+                  columnKey="index"
+                  activeKey={sortKey}
+                  direction={sortDir}
+                  onToggle={handleSortToggle}
+                  className="w-12"
+                />
+                <SortableHeader
+                  label="ID"
+                  columnKey="id"
+                  activeKey={sortKey}
+                  direction={sortDir}
+                  onToggle={handleSortToggle}
+                />
+                <SortableHeader
+                  label="Name"
+                  columnKey="name"
+                  activeKey={sortKey}
+                  direction={sortDir}
+                  onToggle={handleSortToggle}
+                />
+                <SortableHeader
+                  label="Reviews"
+                  columnKey="reviews"
+                  activeKey={sortKey}
+                  direction={sortDir}
+                  onToggle={handleSortToggle}
+                />
+                <SortableHeader
+                  label="Total"
+                  columnKey="total"
+                  activeKey={sortKey}
+                  direction={sortDir}
+                  onToggle={handleSortToggle}
+                />
+                <SortableHeader
+                  label="Criterion"
+                  columnKey="criterion"
+                  activeKey={sortKey}
+                  direction={sortDir}
+                  onToggle={handleSortToggle}
+                />
+                <SortableHeader
+                  label="Status"
+                  columnKey="status"
+                  activeKey={sortKey}
+                  direction={sortDir}
+                  onToggle={handleSortToggle}
+                />
                 <th scope="col" className="text-right">
                   Action
                 </th>

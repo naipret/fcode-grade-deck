@@ -99,9 +99,8 @@ export function GradingView({
   onFinished,
   onCancel,
 }: GradingViewProps): ReactElement {
-  const initial = useMemo(
-    () => buildInitialScores(controller, snapshot, item.id, judgeName, judgeId),
-    [controller, item.id, judgeId, judgeName, snapshot],
+  const [initial] = useState(() =>
+    buildInitialScores(controller, snapshot, item.id, judgeName, judgeId),
   );
 
   const [scores, setScores] = useState<Record<string, number>>(initial.scores);
@@ -116,6 +115,11 @@ export function GradingView({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+  const hasUnsavedChangesRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    hasUnsavedChangesRef.current = hasUnsavedChanges;
+  }, [hasUnsavedChanges]);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState<boolean>(false);
   const [leftWidthPercent, setLeftWidthPercent] = useState<number>(58);
 
@@ -186,7 +190,7 @@ export function GradingView({
     }, intervalMs);
 
     const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
-      if (hasUnsavedChanges) {
+      if (hasUnsavedChangesRef.current) {
         event.preventDefault();
       }
       controller.releaseLockBeacon(item.id, judgeName, judgeId);
@@ -205,7 +209,6 @@ export function GradingView({
     };
   }, [
     controller,
-    hasUnsavedChanges,
     item.id,
     judgeName,
     judgeId,

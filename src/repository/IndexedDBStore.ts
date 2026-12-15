@@ -7,7 +7,7 @@ import type {
 } from "../model/DomainTypes";
 import { readMediaUploadBytes } from "../util/MediaHelper";
 
-const DB_NAME = "fcode-rubric-grader-db";
+const DB_NAME = "grade-deck-db";
 const DB_VERSION = 1;
 const ROOMS_STORE = "rooms";
 const MEDIA_STORE = "media";

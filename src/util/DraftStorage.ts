@@ -1,9 +1,9 @@
 import { z } from "zod";
 import type { GradeDraft } from "../model/DomainTypes";
 
-const DRAFT_KEY_PREFIX = "fcode-rubric-grader:draft:";
-const JUDGE_NAME_KEY = "fcode-rubric-grader:judge-name";
-const JUDGE_ID_KEY = "fcode-rubric-grader:judge-id";
+const DRAFT_KEY_PREFIX = "grade-deck:draft:";
+const JUDGE_NAME_KEY = "grade-deck:judge-name";
+const JUDGE_ID_KEY = "grade-deck:judge-id";
 
 const GradeDraftSchema = z.object({
   roomId: z.string().min(1),

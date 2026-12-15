@@ -112,46 +112,38 @@ describe("TabularParser and Rules Config", () => {
     expect(rebuilt.criteria[0]?.name).toBe(original.criteria[0]?.name);
   });
 
-  it("defaults empty maxScore and quickScores cleanly and deduplicates duplicate headers", async () => {
+  it("defaults empty maxScore cleanly and deduplicates duplicate headers", async () => {
     const csv = [
-      "name,maxScore,quick_scores,Notes,Notes",
-      "Clarity,,0; 10; ,First note,Second note",
-      "Impact,,,Only first,",
+      "name,maxScore,Notes,Notes",
+      "Clarity,,First note,Second note",
+      "Impact,,Only first,",
     ].join("\n");
 
     const parsed = await parseTabularBytes(
       new TextEncoder().encode(csv),
       "rubric-edge.csv",
     );
-    expect(parsed.headers).toEqual([
-      "name",
-      "maxScore",
-      "quick_scores",
-      "Notes",
-      "Notes (2)",
-    ]);
+    expect(parsed.headers).toEqual(["name", "maxScore", "Notes", "Notes (2)"]);
     expect(parsed.rows[0]?.Notes).toBe("First note");
     expect(parsed.rows[0]?.["Notes (2)"]).toBe("Second note");
 
     const mapping = inferRubricColumnMapping(parsed.headers);
-    expect(mapping.quickScores).toBe("quick_scores");
+    expect(mapping.name).toBe("name");
 
     const rubric = buildRubricFromRows(parsed.rows, mapping, "Edge Rubric");
     expect(rubric.criteria[0]?.maxScore).toBe(10);
-    expect(rubric.criteria[0]?.quickScores).toEqual([0, 10]);
     expect(rubric.criteria[1]?.maxScore).toBe(10);
-    expect(rubric.criteria[1]?.quickScores).toEqual([0, 10]);
   });
 
   it("round-trips Submissions XLSX and CSV exports cleanly", async () => {
     const items: SubmissionItem[] = [
       {
         id: "SUB-10",
-        name: "Do Minh An",
-        email: "an@example.test",
+        name: "Alice Nguyen",
+        email: "alice@example.test",
         tag: "Design",
         externalUrl: "https://example.test/portfolio",
-        fileReference: "pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
+        fileReference: "pdfs/sample-resume-01.pdf",
         metadata: {},
         media: null,
       },
@@ -167,9 +159,7 @@ describe("TabularParser and Rules Config", () => {
       inferColumnMapping(parsedCsv.headers),
     );
     expect(csvItems[0]?.id).toBe("SUB-10");
-    expect(csvItems[0]?.fileReference).toBe(
-      "pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
-    );
+    expect(csvItems[0]?.fileReference).toBe("pdfs/sample-resume-01.pdf");
 
     const xlsxBytes = await buildSubmissionsWorkbookBytes(items);
     const parsedXlsx = await parseTabularBytes(xlsxBytes, "submissions.xlsx");
@@ -178,10 +168,8 @@ describe("TabularParser and Rules Config", () => {
       inferColumnMapping(parsedXlsx.headers),
     );
     expect(xlsxItems[0]?.id).toBe("SUB-10");
-    expect(xlsxItems[0]?.name).toBe("Do Minh An");
-    expect(xlsxItems[0]?.fileReference).toBe(
-      "pdfs/SE210574_CV_DoMinhAn_FCode.pdf",
-    );
+    expect(xlsxItems[0]?.name).toBe("Alice Nguyen");
+    expect(xlsxItems[0]?.fileReference).toBe("pdfs/sample-resume-01.pdf");
   });
 
   it("round-trips RoomRules JSON configuration", () => {

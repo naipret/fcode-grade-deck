@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ReactElement, SyntheticEvent } from "react";
 import type { RoomController } from "../controller/RoomController";
-import type { RoomSnapshot, SubmissionItem } from "../model/DomainTypes";
+import type { RoomSnapshot } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
@@ -23,8 +23,8 @@ import {
 
 type WorkspaceSubView =
   | { kind: "dashboard" }
-  | { kind: "grading"; item: SubmissionItem }
-  | { kind: "item_diff"; item: SubmissionItem }
+  | { kind: "grading"; itemId: string }
+  | { kind: "item_diff"; itemId: string }
   | { kind: "global_diff" }
   | { kind: "manage" };
 
@@ -87,6 +87,14 @@ export function RoomWorkspacePage({
             ? "manage"
             : "dashboard",
     });
+  }
+
+  if (
+    snapshot !== null &&
+    (subView.kind === "grading" || subView.kind === "item_diff") &&
+    !snapshot.items.some((entry) => entry.id === subView.itemId)
+  ) {
+    setSubView({ kind: "dashboard" });
   }
 
   useEffect(() => {
@@ -247,23 +255,28 @@ export function RoomWorkspacePage({
   }
 
   if (subView.kind === "grading") {
-    return (
-      <GradingView
-        key={subView.item.id}
-        controller={controller}
-        snapshot={snapshot}
-        item={subView.item}
-        judgeName={judgeName || snapshot.config.hostName}
-        judgeId={judgeId}
-        isHost={isHost}
-        onFinished={() => {
-          setSubView({ kind: "dashboard" });
-        }}
-        onCancel={() => {
-          setSubView({ kind: "dashboard" });
-        }}
-      />
+    const activeItem = snapshot.items.find(
+      (entry) => entry.id === subView.itemId,
     );
+    if (activeItem !== undefined) {
+      return (
+        <GradingView
+          key={activeItem.id}
+          controller={controller}
+          snapshot={snapshot}
+          item={activeItem}
+          judgeName={judgeName || snapshot.config.hostName}
+          judgeId={judgeId}
+          isHost={isHost}
+          onFinished={() => {
+            setSubView({ kind: "dashboard" });
+          }}
+          onCancel={() => {
+            setSubView({ kind: "dashboard" });
+          }}
+        />
+      );
+    }
   }
 
   if (subView.kind === "manage") {
@@ -285,26 +298,31 @@ export function RoomWorkspacePage({
   }
 
   if (subView.kind === "item_diff") {
-    return (
-      <DiffView
-        key={subView.item.id}
-        controller={controller}
-        snapshot={snapshot}
-        selectedItem={subView.item}
-        judgeName={judgeName || snapshot.config.hostName}
-        judgeId={judgeId}
-        isHost={isHost}
-        onSelectItem={(item) => {
-          setSubView({ kind: "item_diff", item });
-        }}
-        onRegradeItem={(item) => {
-          setSubView({ kind: "grading", item });
-        }}
-        onBackToDashboard={() => {
-          setSubView({ kind: "dashboard" });
-        }}
-      />
+    const activeItem = snapshot.items.find(
+      (entry) => entry.id === subView.itemId,
     );
+    if (activeItem !== undefined) {
+      return (
+        <DiffView
+          key={activeItem.id}
+          controller={controller}
+          snapshot={snapshot}
+          selectedItem={activeItem}
+          judgeName={judgeName || snapshot.config.hostName}
+          judgeId={judgeId}
+          isHost={isHost}
+          onSelectItem={(item) => {
+            setSubView({ kind: "item_diff", itemId: item.id });
+          }}
+          onRegradeItem={(item) => {
+            setSubView({ kind: "grading", itemId: item.id });
+          }}
+          onBackToDashboard={() => {
+            setSubView({ kind: "dashboard" });
+          }}
+        />
+      );
+    }
   }
 
   if (subView.kind === "global_diff") {
@@ -317,10 +335,10 @@ export function RoomWorkspacePage({
         judgeId={judgeId}
         isHost={isHost}
         onSelectItem={(item) => {
-          setSubView({ kind: "item_diff", item });
+          setSubView({ kind: "item_diff", itemId: item.id });
         }}
         onRegradeItem={(item) => {
-          setSubView({ kind: "grading", item });
+          setSubView({ kind: "grading", itemId: item.id });
         }}
         onBackToDashboard={() => {
           setSubView({ kind: "dashboard" });
@@ -338,10 +356,10 @@ export function RoomWorkspacePage({
         judgeId={judgeId}
         isHost={isHost}
         onStartGradingItem={(item) => {
-          setSubView({ kind: "grading", item });
+          setSubView({ kind: "grading", itemId: item.id });
         }}
         onOpenItemDiff={(item) => {
-          setSubView({ kind: "item_diff", item });
+          setSubView({ kind: "item_diff", itemId: item.id });
         }}
         onOpenGlobalDiff={() => {
           setSubView({ kind: "global_diff" });

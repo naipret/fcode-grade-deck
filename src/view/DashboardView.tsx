@@ -12,11 +12,7 @@ import {
 import type { RoomSnapshot, SubmissionItem } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
-import {
-  ArrowDownIcon,
-  ArrowUpDownIcon,
-  ArrowUpIcon,
-} from "./components/Icons";
+import { SortableHeader } from "./components/SortableHeader";
 import { StatCard } from "./components/StatCard";
 import { buildShareableRoomUrl } from "./RouterHelper";
 
@@ -275,17 +271,6 @@ export function DashboardView({
     setSortDir("asc");
   };
 
-  const renderSortIcon = (key: SortKey): ReactElement => {
-    if (sortKey !== key) {
-      return <ArrowUpDownIcon className="w-3 h-3 opacity-40" />;
-    }
-    return sortDir === "asc" ? (
-      <ArrowUpIcon className="w-3 h-3 text-primary" />
-    ) : (
-      <ArrowDownIcon className="w-3 h-3 text-primary" />
-    );
-  };
-
   const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize));
   const visibleRows = sortedRows.slice(
     (currentPage - 1) * pageSize,
@@ -501,79 +486,50 @@ export function DashboardView({
           </caption>
           <thead className="bg-base-200 text-xs uppercase tracking-wider">
             <tr>
-              <th scope="col" className="w-12">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                  onClick={() => {
-                    handleSortToggle("index");
-                  }}
-                >
-                  <span>#</span>
-                  {renderSortIcon("index")}
-                </button>
-              </th>
-              <th scope="col">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                  onClick={() => {
-                    handleSortToggle("submission");
-                  }}
-                >
-                  <span>Submission</span>
-                  {renderSortIcon("submission")}
-                </button>
-              </th>
-              <th scope="col">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                  onClick={() => {
-                    handleSortToggle("status");
-                  }}
-                >
-                  <span>Status</span>
-                  {renderSortIcon("status")}
-                </button>
-              </th>
+              <SortableHeader
+                label="#"
+                columnKey="index"
+                activeKey={sortKey}
+                direction={sortDir}
+                onToggle={handleSortToggle}
+                className="w-12"
+              />
+              <SortableHeader
+                label="Submission"
+                columnKey="submission"
+                activeKey={sortKey}
+                direction={sortDir}
+                onToggle={handleSortToggle}
+              />
+              <SortableHeader
+                label="Status"
+                columnKey="status"
+                activeKey={sortKey}
+                direction={sortDir}
+                onToggle={handleSortToggle}
+              />
               <th scope="col">Reviews</th>
-              <th scope="col">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                  onClick={() => {
-                    handleSortToggle("final");
-                  }}
-                >
-                  <span>Final</span>
-                  {renderSortIcon("final")}
-                </button>
-              </th>
-              <th scope="col">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                  onClick={() => {
-                    handleSortToggle("diff");
-                  }}
-                >
-                  <span>Diff</span>
-                  {renderSortIcon("diff")}
-                </button>
-              </th>
-              <th scope="col">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 uppercase hover:text-primary"
-                  onClick={() => {
-                    handleSortToggle("result");
-                  }}
-                >
-                  <span>Result</span>
-                  {renderSortIcon("result")}
-                </button>
-              </th>
+              <SortableHeader
+                label="Final"
+                columnKey="final"
+                activeKey={sortKey}
+                direction={sortDir}
+                onToggle={handleSortToggle}
+              />
+              <SortableHeader
+                label="Diff"
+                columnKey="diff"
+                activeKey={sortKey}
+                direction={sortDir}
+                onToggle={handleSortToggle}
+              />
+              <SortableHeader
+                label="Result"
+                columnKey="result"
+                activeKey={sortKey}
+                direction={sortDir}
+                onToggle={handleSortToggle}
+              />
               <th scope="col" className="text-right">
                 Action
               </th>

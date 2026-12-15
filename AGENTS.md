@@ -39,14 +39,15 @@ Run `npm run format` to apply Prettier formatting fixes, `npm run serve` to laun
 
 ## Reference Index
 
-| Area                        | Reference                    |
-| --------------------------- | ---------------------------- |
-| Scripts and runtime engines | `package.json`               |
-| Git workflow and commits    | `CONTRIBUTING.md`            |
-| Layered architecture        | `docs/ARCHITECTURE_MODEL.md` |
-| Transport and SSE contracts | `docs/TRANSPORT_PROTOCOL.md` |
-| Comment and TSDoc rules     | `docs/CLEAN_CODE.md`         |
-| Naming standards            | `docs/NAMING_CONVENTIONS.md` |
-| Design principles           | `docs/DESIGN_PRINCIPLES.md`  |
-| Design patterns             | `docs/DESIGN_PATTERNS.md`    |
-| Prose and markdown style    | `docs/WRITING_STYLE.md`      |
+| Area                        | Reference                                                         |
+| --------------------------- | ----------------------------------------------------------------- |
+| Scripts and runtime engines | `package.json`                                                    |
+| Git workflow and commits    | `CONTRIBUTING.md`                                                 |
+| Layered architecture        | `docs/ARCHITECTURE_MODEL.md`                                      |
+| Shared UI and config        | `docs/ARCHITECTURE_MODEL.md#shared-ui-and-configuration-registry` |
+| Transport and SSE contracts | `docs/TRANSPORT_PROTOCOL.md`                                      |
+| Comment and TSDoc rules     | `docs/CLEAN_CODE.md`                                              |
+| Naming standards            | `docs/NAMING_CONVENTIONS.md`                                      |
+| Design principles           | `docs/DESIGN_PRINCIPLES.md`                                       |
+| Design patterns             | `docs/DESIGN_PATTERNS.md`                                         |
+| Prose and markdown style    | `docs/WRITING_STYLE.md`                                           |
