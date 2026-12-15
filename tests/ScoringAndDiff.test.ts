@@ -6,9 +6,12 @@ import {
 } from "../src/controller/DiffEngine";
 import {
   aggregateScores,
+  areAllCriteriaCovered,
   buildDisambiguatedJudgeLabels,
   clampCriterionScore,
+  computeAggregatedItemScore,
   computeGradeTotal,
+  countCoveredCriteria,
   filterSnapshotForViewer,
   filterVisibleGrades,
   hasRequiredComment,
@@ -121,12 +124,99 @@ describe("ScoringEngine", () => {
     expect(flooredTotal).toBe(0);
   });
 
-  it("computes average, trimmed_mean, and sum aggregations accurately", () => {
+  it("computes average and sum aggregations accurately", () => {
     expect(aggregateScores([40, 80, 90, 100], "average")).toBe(77.5);
-    expect(aggregateScores([40, 80, 90, 100], "trimmed_mean")).toBe(85);
-    expect(aggregateScores([40, 80], "trimmed_mean")).toBe(60);
     expect(aggregateScores([40, 80, 90], "sum")).toBe(210);
     expect(aggregateScores([], "average")).toBeNull();
+  });
+
+  it("supports blank scores validation, 5-judge split aggregation, and blind coverage guard", () => {
+    expect(() => {
+      validateGradeScores({}, SYNTHETIC_RUBRIC, true, true);
+    }).toThrow(/Score at least one criterion before saving/i);
+    expect(() => {
+      validateGradeScores({ unknown: 10 }, SYNTHETIC_RUBRIC, true, true);
+    }).toThrow(/Unknown criterion score key/i);
+    expect(() => {
+      validateGradeScores({ c1: 0 }, SYNTHETIC_RUBRIC, false, true);
+    }).not.toThrow();
+
+    const makePartialGrade = (
+      judgeName: string,
+      scores: Record<string, number>,
+      allowNegative = true,
+    ): GradeRecord => ({
+      id: `ITEM-SPLIT:${judgeName.toLowerCase()}`,
+      itemId: "ITEM-SPLIT",
+      judgeName,
+      scores,
+      totalScore: computeGradeTotal(scores, SYNTHETIC_RUBRIC, allowNegative),
+      comment: "",
+      submittedAt: 1000,
+      updatedAt: 1000,
+    });
+
+    const partialGrades: GradeRecord[] = [
+      makePartialGrade("J1", { c1: 40 }),
+      makePartialGrade("J2", { c1: 50 }),
+      makePartialGrade("J3", { c2: 30 }),
+      makePartialGrade("J4", { c2: 20, c3: -5 }),
+      makePartialGrade("J5", { c2: 25 }),
+    ];
+
+    expect(countCoveredCriteria(partialGrades, SYNTHETIC_RUBRIC)).toBe(3);
+    expect(areAllCriteriaCovered(partialGrades, SYNTHETIC_RUBRIC)).toBe(true);
+    expect(
+      areAllCriteriaCovered(partialGrades.slice(0, 3), SYNTHETIC_RUBRIC),
+    ).toBe(false);
+
+    const rules = {
+      ...createDefaultRoomRules(),
+      allowBlankScores: true,
+      aggregation: "average" as const,
+      allowNegativeScores: true,
+    };
+    expect(
+      computeAggregatedItemScore(partialGrades, SYNTHETIC_RUBRIC, rules),
+    ).toBe(65);
+    expect(computeAggregatedItemScore([], SYNTHETIC_RUBRIC, rules)).toBeNull();
+
+    const negativeFloorResult = computeAggregatedItemScore(
+      [makePartialGrade("J1", { c1: 5 }), makePartialGrade("J2", { c3: -20 })],
+      SYNTHETIC_RUBRIC,
+      { ...rules, allowNegativeScores: false },
+    );
+    expect(negativeFloorResult).toBe(0);
+
+    const blindRules = {
+      ...rules,
+      judgesPerItem: 2,
+      visibility: "blind" as const,
+    };
+    const uncoveredTwoGrades = [
+      makePartialGrade("Alice", { c1: 40 }),
+      makePartialGrade("Bob", { c1: 50 }),
+    ];
+    expect(
+      filterVisibleGrades(
+        uncoveredTwoGrades,
+        blindRules,
+        "Charlie",
+        false,
+        undefined,
+        SYNTHETIC_RUBRIC,
+      ),
+    ).toHaveLength(0);
+    expect(
+      filterVisibleGrades(
+        partialGrades,
+        blindRules,
+        "Charlie",
+        false,
+        undefined,
+        SYNTHETIC_RUBRIC,
+      ),
+    ).toHaveLength(5);
   });
 
   it("enforces blind visibility until target review count is reached", () => {
@@ -299,6 +389,79 @@ describe("DiffEngine", () => {
         diffWarningMode: "total_only",
       }),
     ).toBe(false);
+
+    const disjointA: GradeRecord = {
+      id: "ITEM-A:j1",
+      itemId: "ITEM-A",
+      judgeName: "J1",
+      scores: { c1: 50 },
+      totalScore: 50,
+      comment: "",
+      submittedAt: 1000,
+      updatedAt: 1000,
+    };
+    const disjointB: GradeRecord = {
+      id: "ITEM-A:j2",
+      itemId: "ITEM-A",
+      judgeName: "J2",
+      scores: { c2: 30 },
+      totalScore: 30,
+      comment: "",
+      submittedAt: 1000,
+      updatedAt: 1000,
+    };
+    const disjointDiff = computeItemDiff(
+      itemA,
+      [disjointA, disjointB],
+      SYNTHETIC_RUBRIC,
+      rules,
+    );
+    expect(disjointDiff.totalDiff).toBeNull();
+    expect(disjointDiff.hasTotalDiffWarning).toBe(false);
+    expect(disjointDiff.criterionEntries[0]?.averageScore).toBe(50);
+    expect(disjointDiff.criterionEntries[0]?.scoredCount).toBe(1);
+    expect(disjointDiff.criterionEntries[2]?.averageScore).toBeNull();
+    expect(disjointDiff.criterionEntries[2]?.scoredCount).toBe(0);
+
+    const overlapB: GradeRecord = {
+      id: "ITEM-B:j2",
+      itemId: "ITEM-B",
+      judgeName: "J2",
+      scores: { c1: 30, c2: 25 },
+      totalScore: 55,
+      comment: "",
+      submittedAt: 1000,
+      updatedAt: 1000,
+    };
+    const overlapA: GradeRecord = {
+      id: "ITEM-B:j1",
+      itemId: "ITEM-B",
+      judgeName: "J1",
+      scores: { c1: 50 },
+      totalScore: 50,
+      comment: "",
+      submittedAt: 1000,
+      updatedAt: 1000,
+    };
+    const overlapDiff = computeItemDiff(
+      itemB,
+      [overlapA, overlapB],
+      SYNTHETIC_RUBRIC,
+      rules,
+    );
+    expect(overlapDiff.totalDiff).toBe(20);
+    expect(overlapDiff.hasTotalDiffWarning).toBe(true);
+
+    const sortedWithNull = computeGlobalDiff(
+      [itemA, itemB],
+      [disjointA, disjointB, overlapA, overlapB],
+      SYNTHETIC_RUBRIC,
+      rules,
+    );
+    expect(sortedWithNull.map((entry) => entry.item.id)).toEqual([
+      "ITEM-B",
+      "ITEM-A",
+    ]);
   });
 
   it("filters Blind Mode snapshots at the transport boundary while preserving item grade counts", async () => {

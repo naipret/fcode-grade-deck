@@ -1,4 +1,5 @@
 import type { ReactElement } from "react";
+import { HelpTooltip } from "./HelpTooltip";
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from "./Icons";
 
 /**
@@ -16,6 +17,7 @@ export interface SortableHeaderProps<K extends string> {
   direction: SortDirection;
   onToggle: (key: K) => void;
   className?: string;
+  helpText?: string;
 }
 
 /**
@@ -31,6 +33,7 @@ export function SortableHeader<K extends string>({
   direction,
   onToggle,
   className,
+  helpText,
 }: SortableHeaderProps<K>): ReactElement {
   const isActive = activeKey === columnKey;
   const ariaSort = isActive
@@ -41,22 +44,25 @@ export function SortableHeader<K extends string>({
 
   return (
     <th scope="col" aria-sort={ariaSort} className={className}>
-      <button
-        type="button"
-        className="inline-flex items-center gap-1 uppercase hover:text-primary"
-        onClick={() => {
-          onToggle(columnKey);
-        }}
-      >
-        <span>{label}</span>
-        {!isActive ? (
-          <ArrowUpDownIcon className="w-3 h-3 opacity-40" />
-        ) : direction === "asc" ? (
-          <ArrowUpIcon className="w-3 h-3 text-primary" />
-        ) : (
-          <ArrowDownIcon className="w-3 h-3 text-primary" />
-        )}
-      </button>
+      <span className="inline-flex items-center gap-1">
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 uppercase hover:text-primary"
+          onClick={() => {
+            onToggle(columnKey);
+          }}
+        >
+          <span>{label}</span>
+          {!isActive ? (
+            <ArrowUpDownIcon className="w-3 h-3 opacity-40" />
+          ) : direction === "asc" ? (
+            <ArrowUpIcon className="w-3 h-3 text-primary" />
+          ) : (
+            <ArrowDownIcon className="w-3 h-3 text-primary" />
+          )}
+        </button>
+        {helpText !== undefined && <HelpTooltip text={helpText} />}
+      </span>
     </th>
   );
 }

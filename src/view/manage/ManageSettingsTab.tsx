@@ -78,6 +78,9 @@ export function ManageSettingsTab({
   const [allowNegativeScores, setAllowNegativeScores] = useState(
     snapshot.config.rules.allowNegativeScores,
   );
+  const [allowBlankScores, setAllowBlankScores] = useState(
+    snapshot.config.rules.allowBlankScores ?? false,
+  );
   const [isSettingsDirty, setIsSettingsDirty] = useState(false);
   const [syncedRules, setSyncedRules] = useState(snapshot.config.rules);
 
@@ -97,6 +100,7 @@ export function ManageSettingsTab({
       setDiffWarningMode(rules.diffWarningMode ?? "total_and_criterion");
       setAllowRegrading(rules.allowRegrading);
       setAllowNegativeScores(rules.allowNegativeScores);
+      setAllowBlankScores(rules.allowBlankScores ?? false);
     }
   }
 
@@ -151,12 +155,13 @@ export function ManageSettingsTab({
         requireComment,
         passCutoff: parsedCutoff,
         visibility,
-        aggregation,
+        aggregation: allowBlankScores ? "average" : aggregation,
         totalDiffThreshold: parsedTotalDiff,
         criterionDiffThreshold: parsedCriterionDiff,
         diffWarningMode,
         allowRegrading,
         allowNegativeScores,
+        allowBlankScores,
       };
       await controller.updateRules(nextRules);
       setIsSettingsDirty(false);
@@ -211,14 +216,14 @@ export function ManageSettingsTab({
           <select
             id="manage-rule-aggregation"
             className="select select-bordered select-sm w-full"
-            value={aggregation}
+            value={allowBlankScores ? "average" : aggregation}
+            disabled={allowBlankScores}
             onChange={(event) => {
               setAggregation(event.target.value as AggregationMode);
               setIsSettingsDirty(true);
             }}
           >
             <option value="average">Average</option>
-            <option value="trimmed_mean">Trimmed Mean</option>
             <option value="sum">Sum</option>
           </select>
         </div>
@@ -431,6 +436,31 @@ export function ManageSettingsTab({
           >
             <option value="allowed">Allowed</option>
             <option value="disabled">Disabled</option>
+          </select>
+        </div>
+
+        <div className="form-control">
+          <label className="label py-1" htmlFor="manage-rule-blank-scores">
+            <span className="label-text text-xs inline-flex items-center gap-1">
+              Blank Scores
+              <HelpTooltip text={RULE_HELP_TEXT.allowBlankScores} />
+            </span>
+          </label>
+          <select
+            id="manage-rule-blank-scores"
+            className="select select-bordered select-sm w-full"
+            value={allowBlankScores ? "allowed" : "disabled"}
+            onChange={(event) => {
+              const allowed = event.target.value === "allowed";
+              setAllowBlankScores(allowed);
+              if (allowed) {
+                setAggregation("average");
+              }
+              setIsSettingsDirty(true);
+            }}
+          >
+            <option value="disabled">Disallowed</option>
+            <option value="allowed">Allowed</option>
           </select>
         </div>
 

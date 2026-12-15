@@ -39,6 +39,7 @@ export function createDefaultRoomRules(): RoomRules {
     diffWarningMode: "total_and_criterion",
     passCutoff: 50,
     allowNegativeScores: true,
+    allowBlankScores: false,
     lockTimeoutSeconds: 180,
     heartbeatIntervalSeconds: 60,
     gradingLocked: false,

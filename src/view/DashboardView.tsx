@@ -3,8 +3,9 @@ import type { ReactElement } from "react";
 import { computeItemDiff, isItemDiffFlagged } from "../controller/DiffEngine";
 import type { RoomController } from "../controller/RoomController";
 import {
-  aggregateScores,
   buildDisambiguatedJudgeLabels,
+  computeAggregatedItemScore,
+  countCoveredCriteria,
   filterVisibleGrades,
   isPassScore,
   resolveJudgeKey,
@@ -115,21 +116,34 @@ export function DashboardView({
         judgeName,
         isHost,
         judgeId,
+        snapshot.config.rubric,
       );
       const activeLock = (locksByItemId.get(item.id) ?? []).find(
         (lock) => lock.itemId === item.id && lock.expiresAt > Date.now(),
       );
-      const finalScore = aggregateScores(
-        visibleGrades.map((grade) => grade.totalScore),
-        snapshot.config.rules.aggregation,
+      const finalScore = computeAggregatedItemScore(
+        visibleGrades,
+        snapshot.config.rubric,
+        snapshot.config.rules,
       );
+      const coveredCriteria = countCoveredCriteria(
+        visibleGrades,
+        snapshot.config.rubric,
+      );
+      const totalCriteria = snapshot.config.rubric.criteria.length;
+      const isCoverageIncomplete =
+        snapshot.config.rules.allowBlankScores === true &&
+        visibleGrades.length > 0 &&
+        coveredCriteria < totalCriteria;
       const diff = computeItemDiff(
         item,
         visibleGrades,
         snapshot.config.rubric,
         snapshot.config.rules,
       );
-      const passStatus = isPassScore(finalScore, passCutoff);
+      const passStatus = isCoverageIncomplete
+        ? null
+        : isPassScore(finalScore, passCutoff);
       return {
         originalIndex: index + 1,
         item,
@@ -138,6 +152,9 @@ export function DashboardView({
         visibleGrades,
         activeLock,
         finalScore,
+        coveredCriteria,
+        totalCriteria,
+        isCoverageIncomplete,
         diff,
         passStatus,
       };
@@ -156,7 +173,7 @@ export function DashboardView({
   const completedCount = itemRows.filter(
     (row) => row.rawCount >= snapshot.config.rules.judgesPerItem,
   ).length;
-  const scoredRows = itemRows.filter((row) => row.finalScore !== null);
+  const scoredRows = itemRows.filter((row) => row.passStatus !== null);
   const passingCount = scoredRows.filter(
     (row) => row.passStatus === true,
   ).length;
@@ -588,6 +605,19 @@ export function DashboardView({
                       {row.visibleGrades.map((grade) => {
                         const label =
                           judgeLabels.get(grade.id) ?? grade.judgeName;
+                        const scoredCount =
+                          snapshot.config.rubric.criteria.filter(
+                            (criterion) => {
+                              const score = grade.scores[criterion.id];
+                              return (
+                                score !== undefined && Number.isFinite(score)
+                              );
+                            },
+                          ).length;
+                        const reviewLabel =
+                          scoredCount < row.totalCriteria
+                            ? `${label}: ${String(grade.totalScore)} (${String(scoredCount)}/${String(row.totalCriteria)})`
+                            : `${label}: ${String(grade.totalScore)}`;
                         return (
                           <div
                             key={grade.id}
@@ -595,9 +625,9 @@ export function DashboardView({
                           >
                             <span
                               className="badge badge-neutral badge-sm font-mono whitespace-nowrap max-w-48 truncate"
-                              title={`${label}: ${String(grade.totalScore)}`}
+                              title={reviewLabel}
                             >
-                              {label}: {grade.totalScore}
+                              {reviewLabel}
                             </span>
                           </div>
                         );
@@ -638,22 +668,33 @@ export function DashboardView({
                   </td>
                   <td className="font-mono tabular-nums">
                     {row.visibleGrades.length >= 2 ? (
-                      <span
-                        className={
-                          hasDiffWarning ? "text-warning font-bold" : ""
-                        }
-                      >
-                        {row.diff.totalDiff}
-                      </span>
+                      row.diff.totalDiff !== null ? (
+                        <span
+                          className={
+                            hasDiffWarning ? "text-warning font-bold" : ""
+                          }
+                        >
+                          {row.diff.totalDiff}
+                        </span>
+                      ) : (
+                        <span className="opacity-50">—</span>
+                      )
                     ) : (
                       <span className="opacity-50">-</span>
                     )}
                   </td>
                   <td>
                     {row.passStatus === null && (
-                      <span className="badge badge-ghost badge-sm w-16 justify-center">
-                        Pending
-                      </span>
+                      <div className="flex flex-col items-start">
+                        <span className="badge badge-ghost badge-sm w-16 justify-center">
+                          Pending
+                        </span>
+                        {row.isCoverageIncomplete && (
+                          <span className="text-[10px] opacity-65 mt-0.5 tabular-nums">
+                            {row.coveredCriteria}/{row.totalCriteria} criteria
+                          </span>
+                        )}
+                      </div>
                     )}
                     {row.passStatus === true && (
                       <span className="badge badge-primary badge-sm w-16 justify-center">

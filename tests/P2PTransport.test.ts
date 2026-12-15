@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
-import { createSimpleTestRubric } from "./helpers/TestRubrics";
+import {
+  createMultiCriteriaTestRubric,
+  createSimpleTestRubric,
+} from "./helpers/TestRubrics";
 import { IndexedDBStore } from "../src/repository/IndexedDBStore";
 import {
   P2P_MEDIA_CHUNK_BYTES,
@@ -788,5 +791,80 @@ describe("P2PRoomTransport", () => {
 
     unsubscribeStatus();
     await peerTransport.leaveRoom();
+  });
+
+  it("persists sparse scores and forces average aggregation when allowBlankScores is enabled over P2P", async () => {
+    const provider = new InMemoryP2PNetworkProvider();
+    const hostTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+
+    const created = await hostTransport.createRoom({
+      roomId: "p2p-blank-room",
+      title: "P2P Blank Scores Room",
+      hostName: "Host",
+      hostId: "host-blank-id",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: {
+        ...createDefaultRoomRules(),
+        allowBlankScores: true,
+        aggregation: "sum",
+      },
+      rubric: createMultiCriteriaTestRubric(),
+      items: [
+        {
+          id: "P2P-BLANK-1",
+          name: "Sparse Candidate",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+    expect(created.config.rules.allowBlankScores).toBe(true);
+    expect(created.config.rules.aggregation).toBe("average");
+
+    const peerTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    await peerTransport.joinRoom({
+      roomId: "p2p-blank-room",
+      judgeName: "PeerPartial",
+      judgeId: "peer-partial-id",
+      password: "room-password",
+    });
+
+    await expect(
+      peerTransport.submitGrade({
+        itemId: "P2P-BLANK-1",
+        judgeName: "PeerPartial",
+        judgeId: "peer-partial-id",
+        scores: {},
+        comment: "",
+      }),
+    ).rejects.toThrow(/Score at least one criterion/i);
+
+    const submitted = await peerTransport.submitGrade({
+      itemId: "P2P-BLANK-1",
+      judgeName: "PeerPartial",
+      judgeId: "peer-partial-id",
+      scores: { "hack-problem": 20, "hack-pitch": 0 },
+      comment: "Partial P2P review",
+    });
+    expect(submitted.grades[0]?.scores).toEqual({
+      "hack-problem": 20,
+      "hack-pitch": 0,
+    });
+    expect(submitted.grades[0]?.totalScore).toBe(20);
+
+    await peerTransport.leaveRoom();
+    await hostTransport.leaveRoom();
   });
 });

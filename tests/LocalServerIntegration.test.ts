@@ -5,7 +5,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalServer } from "../server/LocalServer";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
-import { createSimpleTestRubric } from "./helpers/TestRubrics";
+import {
+  createMultiCriteriaTestRubric,
+  createSimpleTestRubric,
+} from "./helpers/TestRubrics";
 import {
   RoomBackupSchema,
   RoomSnapshotSchema,
@@ -1284,5 +1287,109 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     await hostTransport.leaveRoom();
     await judgeTransport.leaveRoom();
     await expiredClient.leaveRoom();
+  });
+
+  it("persists sparse scores and forces average aggregation when allowBlankScores is enabled", async () => {
+    const dataDir = mkdtempSync(
+      path.join(os.tmpdir(), "grade-deck-blank-srv-"),
+    );
+    tempDirs.push(dataDir);
+
+    const server = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+
+    const hostTransport = new HttpRoomTransport({ baseUrl });
+    await expect(
+      hostTransport.createRoom({
+        roomId: "http-blank-invalid",
+        title: "Invalid Blank Room",
+        hostName: "Host",
+        password: "room-password",
+        hostPassword: "host-password",
+        rules: {
+          ...createDefaultRoomRules(),
+          allowBlankScores: true,
+          aggregation: "sum",
+        },
+        rubric: createMultiCriteriaTestRubric(),
+        items: [
+          {
+            id: "BLANK-1",
+            name: "Sparse Submission",
+            email: "",
+            tag: "",
+            externalUrl: "",
+            fileReference: "",
+            metadata: {},
+            media: null,
+          },
+        ],
+        mediaEntries: [],
+      }),
+    ).rejects.toThrow(/average/i);
+
+    const created = await hostTransport.createRoom({
+      roomId: "http-blank-room",
+      title: "HTTP Blank Scores Room",
+      hostName: "Host",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: {
+        ...createDefaultRoomRules(),
+        allowBlankScores: true,
+        aggregation: "average",
+      },
+      rubric: createMultiCriteriaTestRubric(),
+      items: [
+        {
+          id: "BLANK-1",
+          name: "Sparse Submission",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+    expect(created.config.rules.allowBlankScores).toBe(true);
+    expect(created.config.rules.aggregation).toBe("average");
+
+    const judgeTransport = new HttpRoomTransport({ baseUrl });
+    await judgeTransport.joinRoom({
+      roomId: "http-blank-room",
+      judgeName: "JudgePartial",
+      judgeId: "judge-partial-http",
+      password: "room-password",
+    });
+
+    await expect(
+      judgeTransport.submitGrade({
+        itemId: "BLANK-1",
+        judgeName: "JudgePartial",
+        judgeId: "judge-partial-http",
+        scores: {},
+        comment: "",
+      }),
+    ).rejects.toThrow(/Score at least one criterion/i);
+
+    const submitted = await judgeTransport.submitGrade({
+      itemId: "BLANK-1",
+      judgeName: "JudgePartial",
+      judgeId: "judge-partial-http",
+      scores: { "hack-problem": 18, "hack-tech": 0 },
+      comment: "Scored two criteria",
+    });
+    expect(submitted.grades[0]?.scores).toEqual({
+      "hack-problem": 18,
+      "hack-tech": 0,
+    });
+    expect(submitted.grades[0]?.totalScore).toBe(18);
+
+    await judgeTransport.leaveRoom();
+    await hostTransport.leaveRoom();
   });
 });

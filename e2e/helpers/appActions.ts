@@ -29,8 +29,10 @@ export interface CreateRoomWizardOptions {
   criterionDiffThreshold?: number;
   diffWarningMode?: "total_and_criterion" | "total_only";
   passCutoff?: number;
+  visibility?: "public" | "blind";
   assignmentMode?: "random" | "manual";
   allowNegativeScores?: boolean;
+  allowBlankScores?: boolean;
 }
 
 /**
@@ -228,6 +230,9 @@ export async function createRoomViaWizard(
   if (options.passCutoff !== undefined) {
     await page.locator("#rule-cutoff").fill(String(options.passCutoff));
   }
+  if (options.visibility !== undefined) {
+    await page.locator("#rule-visibility").selectOption(options.visibility);
+  }
   if (options.assignmentMode !== undefined) {
     await page.locator("#rule-assignment").selectOption(options.assignmentMode);
   }
@@ -235,6 +240,11 @@ export async function createRoomViaWizard(
     await page
       .locator("#rule-negative")
       .selectOption(options.allowNegativeScores ? "allowed" : "disabled");
+  }
+  if (options.allowBlankScores !== undefined) {
+    await page
+      .locator("#rule-blank-scores")
+      .selectOption(options.allowBlankScores ? "allowed" : "disabled");
   }
 
   await page.getByRole("button", { name: "Launch" }).click();

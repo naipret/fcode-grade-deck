@@ -23,31 +23,37 @@ export function computeItemDiff(
   rubric: Rubric,
   rules: RoomRules,
 ): ItemDiffSummary {
-  const totals = itemGrades.map((grade) => grade.totalScore);
-  const totalDiff = computeNumericSpread(totals);
   const judgeLabels = buildDisambiguatedJudgeLabels(itemGrades);
 
   const criterionEntries: CriterionDiffEntry[] = rubric.criteria.map(
     (criterion) => {
       const scoresByJudge: Record<string, number | null> = {};
       const values: number[] = [];
+      let sum = 0;
       for (const grade of itemGrades) {
         const rawScore = grade.scores[criterion.id];
         if (rawScore !== undefined && Number.isFinite(rawScore)) {
           scoresByJudge[judgeLabels.get(grade.id) ?? grade.judgeName] =
             rawScore;
           values.push(rawScore);
+          sum += rawScore;
         } else {
           scoresByJudge[judgeLabels.get(grade.id) ?? grade.judgeName] = null;
         }
       }
+      const averageScore =
+        values.length > 0
+          ? Math.round((sum / values.length) * 100) / 100
+          : null;
       const diff = computeNumericSpread(values);
       return {
         criterion,
         scoresByJudge,
+        averageScore,
+        scoredCount: values.length,
         diff,
         exceedsThreshold:
-          itemGrades.length >= 2 && diff >= rules.criterionDiffThreshold,
+          values.length >= 2 && diff >= rules.criterionDiffThreshold,
       };
     },
   );
@@ -57,18 +63,102 @@ export function computeItemDiff(
     0,
   );
 
+  const { totalDiff, hasTotalDiffWarning } = computeTotalDiffMetric(
+    itemGrades,
+    rubric,
+    rules.totalDiffThreshold,
+  );
+
   return {
     item,
     grades: [...itemGrades],
     totalDiff,
     maxCriterionDiff,
-    hasTotalDiffWarning:
-      itemGrades.length >= 2 && totalDiff >= rules.totalDiffThreshold,
+    hasTotalDiffWarning,
     hasCriterionDiffWarning: criterionEntries.some(
       (entry) => entry.exceedsThreshold,
     ),
     criterionEntries,
   };
+}
+
+function computeTotalDiffMetric(
+  itemGrades: readonly GradeRecord[],
+  rubric: Rubric,
+  totalDiffThreshold: number,
+): { totalDiff: number | null; hasTotalDiffWarning: boolean } {
+  if (itemGrades.length < 2) {
+    return { totalDiff: 0, hasTotalDiffWarning: false };
+  }
+  const everyGradeFull = itemGrades.every((grade) =>
+    rubric.criteria.every((criterion) => {
+      const score = grade.scores[criterion.id];
+      return score !== undefined && Number.isFinite(score);
+    }),
+  );
+  if (everyGradeFull) {
+    const totals = itemGrades.map((grade) => grade.totalScore);
+    const totalDiff = computeNumericSpread(totals);
+    return {
+      totalDiff,
+      hasTotalDiffWarning: totalDiff >= totalDiffThreshold,
+    };
+  }
+  let maxOverlapDiff: number | null = null;
+  for (let i = 0; i < itemGrades.length; i += 1) {
+    const left = itemGrades[i];
+    if (left === undefined) {
+      continue;
+    }
+    for (let j = i + 1; j < itemGrades.length; j += 1) {
+      const right = itemGrades[j];
+      if (right === undefined) {
+        continue;
+      }
+      const pairDiff = computePairwiseOverlapDiff(left, right, rubric);
+      if (
+        pairDiff !== null &&
+        (maxOverlapDiff === null || pairDiff > maxOverlapDiff)
+      ) {
+        maxOverlapDiff = pairDiff;
+      }
+    }
+  }
+  if (maxOverlapDiff === null) {
+    return { totalDiff: null, hasTotalDiffWarning: false };
+  }
+  return {
+    totalDiff: maxOverlapDiff,
+    hasTotalDiffWarning: maxOverlapDiff >= totalDiffThreshold,
+  };
+}
+
+function computePairwiseOverlapDiff(
+  left: GradeRecord,
+  right: GradeRecord,
+  rubric: Rubric,
+): number | null {
+  let leftOverlapSum = 0;
+  let rightOverlapSum = 0;
+  let overlapCount = 0;
+  for (const criterion of rubric.criteria) {
+    const leftScore = left.scores[criterion.id];
+    const rightScore = right.scores[criterion.id];
+    if (
+      leftScore !== undefined &&
+      Number.isFinite(leftScore) &&
+      rightScore !== undefined &&
+      Number.isFinite(rightScore)
+    ) {
+      leftOverlapSum += leftScore;
+      rightOverlapSum += rightScore;
+      overlapCount += 1;
+    }
+  }
+  if (overlapCount === 0) {
+    return null;
+  }
+  return Math.round(Math.abs(leftOverlapSum - rightOverlapSum) * 100) / 100;
 }
 
 /**
@@ -106,6 +196,15 @@ export function computeGlobalDiff(
   }
 
   return summaries.sort((left, right) => {
+    if (left.totalDiff === null && right.totalDiff === null) {
+      return right.maxCriterionDiff - left.maxCriterionDiff;
+    }
+    if (left.totalDiff === null) {
+      return 1;
+    }
+    if (right.totalDiff === null) {
+      return -1;
+    }
     if (right.totalDiff !== left.totalDiff) {
       return right.totalDiff - left.totalDiff;
     }

@@ -1636,7 +1636,12 @@ export function HostSetupWizard({
                 <select
                   id="rule-aggregation"
                   className="select select-bordered select-sm w-full"
-                  value={rules.aggregation}
+                  value={
+                    rules.allowBlankScores === true
+                      ? "average"
+                      : rules.aggregation
+                  }
+                  disabled={rules.allowBlankScores === true}
                   onChange={(event) => {
                     setRules((prev) => ({
                       ...prev,
@@ -1645,7 +1650,6 @@ export function HostSetupWizard({
                   }}
                 >
                   <option value="average">Average</option>
-                  <option value="trimmed_mean">Trimmed Mean</option>
                   <option value="sum">Sum</option>
                 </select>
               </div>
@@ -1895,6 +1899,33 @@ export function HostSetupWizard({
                 >
                   <option value="allowed">Allowed</option>
                   <option value="disabled">Disabled</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-blank-scores" className="label py-1">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Blank Scores
+                    <HelpTooltip text={RULE_HELP_TEXT.allowBlankScores} />
+                  </span>
+                </label>
+                <select
+                  id="rule-blank-scores"
+                  className="select select-bordered select-sm w-full"
+                  value={
+                    rules.allowBlankScores === true ? "allowed" : "disabled"
+                  }
+                  onChange={(event) => {
+                    const allowed = event.target.value === "allowed";
+                    setRules((prev) => ({
+                      ...prev,
+                      allowBlankScores: allowed,
+                      ...(allowed ? { aggregation: "average" } : {}),
+                    }));
+                  }}
+                >
+                  <option value="disabled">Disallowed</option>
+                  <option value="allowed">Allowed</option>
                 </select>
               </div>
 

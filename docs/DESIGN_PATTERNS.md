@@ -18,7 +18,7 @@ Host persistence is encapsulated behind dedicated storage repositories. `Indexed
 
 ## 3. Scoring Strategy (`ScoringEngine`)
 
-`ScoringEngine.aggregateScores` applies the configured `AggregationMode` (`average`, `trimmed_mean`, or `sum`) over visible judge totals. `ScoringEngine.filterVisibleGrades` enforces `public` versus `blind` visibility rules consistently across dashboard rows, diff tables, and workbook exports.
+`ScoringEngine.aggregateScores` applies the configured `AggregationMode` (`average` or `sum`) over visible judge totals. `ScoringEngine.filterVisibleGrades` enforces `public` versus `blind` visibility rules consistently across dashboard rows, diff tables, and workbook exports.
 
 ---
 

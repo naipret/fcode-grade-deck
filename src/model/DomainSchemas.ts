@@ -63,37 +63,47 @@ export const DiffWarningModeSchema = z.enum([
 /**
  * Validates configurable operational room rules.
  */
-export const RoomRulesSchema = z.object({
-  judgesPerItem: z
-    .number()
-    .int()
-    .min(MIN_JUDGES_PER_ITEM)
-    .max(MAX_JUDGES_PER_ITEM),
-  aggregation: z.enum(["average", "trimmed_mean", "sum"]),
-  visibility: z.enum(["public", "blind"]),
-  allowRegrading: z.boolean(),
-  totalDiffThreshold: z.number().min(0),
-  criterionDiffThreshold: z.number().min(0),
-  diffWarningMode: DiffWarningModeSchema.optional(),
-  passCutoff: z.number(),
-  allowNegativeScores: z.boolean(),
-  lockTimeoutSeconds: z
-    .number()
-    .int()
-    .min(MIN_LOCK_TIMEOUT_SECONDS)
-    .max(MAX_LOCK_TIMEOUT_SECONDS),
-  heartbeatIntervalSeconds: z
-    .number()
-    .int()
-    .min(MIN_HEARTBEAT_INTERVAL_SECONDS)
-    .max(MAX_HEARTBEAT_INTERVAL_SECONDS),
-  gradingLocked: z.boolean().default(false),
-  assignmentMode: z.enum(["random", "manual"]).default("random"),
-  itemLockMode: z.enum(["single", "concurrent"]).default("single"),
-  requireComment: z.boolean().default(false),
-  p2pRelays: z.array(z.string().min(1)),
-  iceServers: z.array(IceServerConfigSchema),
-});
+export const RoomRulesSchema = z
+  .object({
+    judgesPerItem: z
+      .number()
+      .int()
+      .min(MIN_JUDGES_PER_ITEM)
+      .max(MAX_JUDGES_PER_ITEM),
+    aggregation: z.enum(["average", "sum"]),
+    visibility: z.enum(["public", "blind"]),
+    allowRegrading: z.boolean(),
+    totalDiffThreshold: z.number().min(0),
+    criterionDiffThreshold: z.number().min(0),
+    diffWarningMode: DiffWarningModeSchema.optional(),
+    passCutoff: z.number(),
+    allowNegativeScores: z.boolean(),
+    allowBlankScores: z.boolean().optional(),
+    lockTimeoutSeconds: z
+      .number()
+      .int()
+      .min(MIN_LOCK_TIMEOUT_SECONDS)
+      .max(MAX_LOCK_TIMEOUT_SECONDS),
+    heartbeatIntervalSeconds: z
+      .number()
+      .int()
+      .min(MIN_HEARTBEAT_INTERVAL_SECONDS)
+      .max(MAX_HEARTBEAT_INTERVAL_SECONDS),
+    gradingLocked: z.boolean().default(false),
+    assignmentMode: z.enum(["random", "manual"]).default("random"),
+    itemLockMode: z.enum(["single", "concurrent"]).default("single"),
+    requireComment: z.boolean().default(false),
+    p2pRelays: z.array(z.string().min(1)),
+    iceServers: z.array(IceServerConfigSchema),
+  })
+  .refine(
+    (rules) =>
+      rules.allowBlankScores !== true || rules.aggregation === "average",
+    {
+      error: "Blank scores require average aggregation.",
+      path: ["aggregation"],
+    },
+  );
 
 /**
  * Validates item media metadata records.

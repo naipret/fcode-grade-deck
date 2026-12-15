@@ -26,6 +26,8 @@ export const RULE_HELP_TEXT = {
   allowRegrading: "Allow judges to edit and resubmit their own grades.",
   allowNegativeScores:
     "Allow negative criterion scores and negative total scores.",
+  allowBlankScores:
+    "Allow judges to leave criteria blank when they only evaluate part of a submission. Requires Average aggregation.",
   p2pRelays:
     "Optional comma-separated WebRTC signaling relay URLs for P2P mode.",
   iceServers:

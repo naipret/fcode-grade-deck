@@ -45,8 +45,10 @@ export function computeGradeTotal(
 ): number {
   let rawSum = 0;
   for (const criterion of rubric.criteria) {
-    const score = scores[criterion.id] ?? 0;
-    rawSum += Number.isFinite(score) ? score : 0;
+    const score = scores[criterion.id];
+    if (score !== undefined && Number.isFinite(score)) {
+      rawSum += score;
+    }
   }
   const bounded = allowNegativeScores ? rawSum : Math.max(0, rawSum);
   return roundTwoDecimals(bounded);
@@ -70,14 +72,98 @@ export function aggregateScores(
     const total = totals.reduce((acc, value) => acc + value, 0);
     return roundTwoDecimals(total);
   }
-  if (mode === "trimmed_mean" && totals.length >= 3) {
-    const sorted = [...totals].sort((left, right) => left - right);
-    const trimmed = sorted.slice(1, sorted.length - 1);
-    const sum = trimmed.reduce((acc, value) => acc + value, 0);
-    return roundTwoDecimals(sum / trimmed.length);
-  }
   const sum = totals.reduce((acc, value) => acc + value, 0);
   return roundTwoDecimals(sum / totals.length);
+}
+
+/**
+ * Counts how many rubric criteria have been scored by at least one judge on an item.
+ *
+ * @param itemGrades grades submitted for a single item
+ * @param rubric active room rubric
+ * @returns count of distinct rubric criteria with at least one finite score
+ */
+export function countCoveredCriteria(
+  itemGrades: readonly GradeRecord[],
+  rubric: Rubric,
+): number {
+  let covered = 0;
+  for (const criterion of rubric.criteria) {
+    const isScored = itemGrades.some((grade) => {
+      const score = grade.scores[criterion.id];
+      return score !== undefined && Number.isFinite(score);
+    });
+    if (isScored) {
+      covered += 1;
+    }
+  }
+  return covered;
+}
+
+/**
+ * Checks whether every rubric criterion has been scored by at least one judge.
+ *
+ * @param itemGrades grades submitted for a single item
+ * @param rubric active room rubric
+ * @returns true when all rubric criteria are covered
+ */
+export function areAllCriteriaCovered(
+  itemGrades: readonly GradeRecord[],
+  rubric: Rubric,
+): boolean {
+  return countCoveredCriteria(itemGrades, rubric) === rubric.criteria.length;
+}
+
+/**
+ * Computes the aggregated item score, using per-criterion means when any judge left criteria blank.
+ *
+ * @param itemGrades grades submitted for a single item
+ * @param rubric active room rubric
+ * @param rules active room rules
+ * @returns aggregated score rounded to two decimals, or null when no grades exist
+ */
+export function computeAggregatedItemScore(
+  itemGrades: readonly GradeRecord[],
+  rubric: Rubric,
+  rules: RoomRules,
+): number | null {
+  if (itemGrades.length === 0) {
+    return null;
+  }
+  const everyGradeFull = itemGrades.every((grade) =>
+    rubric.criteria.every((criterion) => {
+      const score = grade.scores[criterion.id];
+      return score !== undefined && Number.isFinite(score);
+    }),
+  );
+  if (everyGradeFull) {
+    return aggregateScores(
+      itemGrades.map((grade) => grade.totalScore),
+      rules.aggregation,
+    );
+  }
+  let rawSum = 0;
+  let hasAnyScoredCriterion = false;
+  for (const criterion of rubric.criteria) {
+    let criterionSum = 0;
+    let criterionCount = 0;
+    for (const grade of itemGrades) {
+      const score = grade.scores[criterion.id];
+      if (score !== undefined && Number.isFinite(score)) {
+        criterionSum += score;
+        criterionCount += 1;
+      }
+    }
+    if (criterionCount > 0) {
+      hasAnyScoredCriterion = true;
+      rawSum += criterionSum / criterionCount;
+    }
+  }
+  if (!hasAnyScoredCriterion) {
+    return null;
+  }
+  const bounded = rules.allowNegativeScores ? rawSum : Math.max(0, rawSum);
+  return roundTwoDecimals(bounded);
 }
 
 /**
@@ -95,11 +181,17 @@ export function filterVisibleGrades(
   viewerJudgeName: string,
   isHost: boolean,
   viewerJudgeId?: string,
+  rubric?: Rubric,
 ): GradeRecord[] {
   if (isHost || rules.visibility === "public") {
     return [...itemGrades];
   }
-  if (itemGrades.length >= rules.judgesPerItem) {
+  const canRevealBlind =
+    itemGrades.length >= rules.judgesPerItem &&
+    (rules.allowBlankScores !== true ||
+      rubric === undefined ||
+      areAllCriteriaCovered(itemGrades, rubric));
+  if (canRevealBlind) {
     return [...itemGrades];
   }
   const normalizedViewer = resolveJudgeKey({
@@ -158,6 +250,7 @@ export function filterSnapshotForViewer(
         viewerJudgeName,
         false,
         viewerJudgeId,
+        snapshot.config.rubric,
       ),
     );
   }
@@ -288,7 +381,39 @@ export function validateGradeScores(
   scores: Record<string, number>,
   rubric: Rubric,
   allowNegativeScores: boolean,
+  allowBlankScores = false,
 ): void {
+  const criteriaById = new Map(
+    rubric.criteria.map((criterion) => [criterion.id, criterion]),
+  );
+  for (const [key, value] of Object.entries(scores)) {
+    const criterion = criteriaById.get(key);
+    if (criterion === undefined) {
+      throw new Error(`Unknown criterion score key: ${key}.`);
+    }
+    if (!Number.isFinite(value)) {
+      throw new Error(`Invalid score for ${criterion.name}.`);
+    }
+    const effectiveMin = allowNegativeScores
+      ? criterion.minScore
+      : Math.max(0, criterion.minScore ?? 0);
+    if (effectiveMin !== null && value < effectiveMin) {
+      throw new Error(
+        `Score for ${criterion.name} must be at least ${String(effectiveMin)}.`,
+      );
+    }
+    if (value > criterion.maxScore) {
+      throw new Error(
+        `Score for ${criterion.name} must be at most ${String(criterion.maxScore)}.`,
+      );
+    }
+  }
+  if (allowBlankScores) {
+    if (Object.keys(scores).length === 0) {
+      throw new Error("Score at least one criterion before saving.");
+    }
+    return;
+  }
   for (const criterion of rubric.criteria) {
     const score = scores[criterion.id] ?? 0;
     if (!Number.isFinite(score)) {
@@ -306,13 +431,6 @@ export function validateGradeScores(
       throw new Error(
         `Score for ${criterion.name} must be at most ${String(criterion.maxScore)}.`,
       );
-    }
-  }
-  if (!allowNegativeScores) {
-    for (const [key, value] of Object.entries(scores)) {
-      if (!Number.isFinite(value) || value < 0) {
-        throw new Error(`Negative score is not allowed for criterion ${key}.`);
-      }
     }
   }
 }

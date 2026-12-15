@@ -158,12 +158,16 @@ export class P2PRoomTransport implements IRoomTransport {
       request.roomId,
       request.hostPassword,
     );
+    const normalizedRules: RoomRules =
+      request.rules.allowBlankScores === true
+        ? { ...request.rules, aggregation: "average" }
+        : request.rules;
     const config: RoomConfig = {
       roomId: request.roomId,
       title: request.title,
       hostName: request.hostName,
       createdAt: now,
-      rules: request.rules,
+      rules: normalizedRules,
       rubric: request.rubric,
     };
 
@@ -393,9 +397,13 @@ export class P2PRoomTransport implements IRoomTransport {
 
   public async updateRules(rules: RoomRules): Promise<RoomSnapshot> {
     const current = this.requireHostSnapshot();
+    const normalizedRules: RoomRules =
+      rules.allowBlankScores === true
+        ? { ...rules, aggregation: "average" }
+        : rules;
     const previousMode = current.config.rules.itemLockMode ?? "single";
-    const nextMode = rules.itemLockMode ?? "single";
-    current.config = { ...current.config, rules };
+    const nextMode = normalizedRules.itemLockMode ?? "single";
+    current.config = { ...current.config, rules: normalizedRules };
     const clearedLocks =
       previousMode !== "concurrent" &&
       nextMode === "concurrent" &&
@@ -404,7 +412,7 @@ export class P2PRoomTransport implements IRoomTransport {
       current.locks = [];
     }
     await this.persistHostSnapshot();
-    this.broadcastDelta({ type: "rules_update", rules });
+    this.broadcastDelta({ type: "rules_update", rules: normalizedRules });
     if (clearedLocks) {
       this.broadcastDelta({ type: "locks_delta", locks: [] });
     }
@@ -1391,6 +1399,7 @@ export class P2PRoomTransport implements IRoomTransport {
       request.scores,
       current.config.rubric,
       current.config.rules.allowNegativeScores,
+      current.config.rules.allowBlankScores ?? false,
     );
     const sanitizedComments = sanitizeCriterionComments(
       request.criterionComments,

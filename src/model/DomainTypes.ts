@@ -1,7 +1,7 @@
 /**
  * Defines aggregation strategies for combining multiple judge scores on an item.
  */
-export type AggregationMode = "average" | "trimmed_mean" | "sum";
+export type AggregationMode = "average" | "sum";
 
 /**
  * Defines score visibility rules while items are actively under review.
@@ -83,6 +83,7 @@ export interface RoomRules {
   diffWarningMode?: DiffWarningMode;
   passCutoff: number;
   allowNegativeScores: boolean;
+  allowBlankScores?: boolean;
   lockTimeoutSeconds: number;
   heartbeatIntervalSeconds: number;
   gradingLocked?: boolean;
@@ -238,6 +239,8 @@ export interface GradeDraft {
 export interface CriterionDiffEntry {
   criterion: Criterion;
   scoresByJudge: Record<string, number | null>;
+  averageScore: number | null;
+  scoredCount: number;
   diff: number;
   exceedsThreshold: boolean;
 }
@@ -248,7 +251,7 @@ export interface CriterionDiffEntry {
 export interface ItemDiffSummary {
   item: SubmissionItem;
   grades: GradeRecord[];
-  totalDiff: number;
+  totalDiff: number | null;
   maxCriterionDiff: number;
   hasTotalDiffWarning: boolean;
   hasCriterionDiffWarning: boolean;

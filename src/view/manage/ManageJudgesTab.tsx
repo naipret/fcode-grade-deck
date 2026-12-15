@@ -157,6 +157,12 @@ export function ManageJudgesTab({
               activeKey={judgeSortKey}
               direction={judgeSortDir}
               onToggle={handleJudgeSortToggle}
+              {...(snapshot.config.rules.allowBlankScores === true
+                ? {
+                    helpText:
+                      "Mean of each judge's submitted partial or full total scores.",
+                  }
+                : {})}
             />
             {!isConcurrentMode && (
               <>

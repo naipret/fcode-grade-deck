@@ -70,8 +70,10 @@ function buildInitialScores(
     };
   }
   const defaults: Record<string, number> = {};
-  for (const criterion of snapshot.config.rubric.criteria) {
-    defaults[criterion.id] = 0;
+  if (snapshot.config.rules.allowBlankScores !== true) {
+    for (const criterion of snapshot.config.rubric.criteria) {
+      defaults[criterion.id] = 0;
+    }
   }
   return {
     scores: defaults,
@@ -84,8 +86,9 @@ function buildInitialScores(
 function getCriterionScoreError(
   criterion: Criterion,
   draftValue: string | undefined,
-  currentScore: number,
+  currentScore: number | undefined,
   allowNegativeScores: boolean,
+  allowBlankScores: boolean,
 ): string | null {
   const effectiveMin = allowNegativeScores
     ? criterion.minScore
@@ -95,16 +98,26 @@ function getCriterionScoreError(
       return "Enter a valid number.";
     }
     if (draftValue === "") {
+      if (allowBlankScores) {
+        return null;
+      }
       if (effectiveMin !== null && 0 < effectiveMin) {
         return `Must be between ${String(effectiveMin)} and ${String(criterion.maxScore)}.`;
       }
       return null;
     }
   }
+  if (
+    allowBlankScores &&
+    currentScore === undefined &&
+    draftValue === undefined
+  ) {
+    return null;
+  }
   const numericValue =
     draftValue !== undefined && draftValue !== ""
       ? Number(draftValue)
-      : currentScore;
+      : (currentScore ?? 0);
   if (!Number.isFinite(numericValue)) {
     return "Enter a valid number.";
   }
@@ -316,6 +329,14 @@ export function GradingView({
     persistDraft(nextScores, comment, criterionComments);
   };
 
+  const handleCriterionScoreClear = (criterion: Criterion): void => {
+    const nextScores = Object.fromEntries(
+      Object.entries(scores).filter(([key]) => key !== criterion.id),
+    );
+    setScores(nextScores);
+    persistDraft(nextScores, comment, criterionComments);
+  };
+
   const handleCommentChange = (
     event: ChangeEvent<HTMLTextAreaElement>,
   ): void => {
@@ -336,14 +357,16 @@ export function GradingView({
     persistDraft(scores, comment, nextCriterionComments);
   };
 
+  const allowBlankScores = snapshot.config.rules.allowBlankScores === true;
   const scoreErrorsByCriterionId = useMemo(() => {
     const errors: Record<string, string> = {};
     for (const criterion of snapshot.config.rubric.criteria) {
       const error = getCriterionScoreError(
         criterion,
         scoreDrafts[criterion.id],
-        scores[criterion.id] ?? 0,
+        scores[criterion.id],
         snapshot.config.rules.allowNegativeScores,
+        allowBlankScores,
       );
       if (error !== null) {
         errors[criterion.id] = error;
@@ -351,12 +374,22 @@ export function GradingView({
     }
     return errors;
   }, [
+    allowBlankScores,
     scoreDrafts,
     scores,
     snapshot.config.rubric.criteria,
     snapshot.config.rules.allowNegativeScores,
   ]);
 
+  const scoredCount = useMemo(
+    () =>
+      snapshot.config.rubric.criteria.filter((criterion) => {
+        const value = scores[criterion.id];
+        return value !== undefined && Number.isFinite(value);
+      }).length,
+    [scores, snapshot.config.rubric.criteria],
+  );
+  const hasNoScoredCriteria = allowBlankScores && scoredCount === 0;
   const hasScoreErrors = Object.keys(scoreErrorsByCriterionId).length > 0;
   const requireComment = snapshot.config.rules.requireComment === true;
   const missingRequiredComment =
@@ -366,11 +399,16 @@ export function GradingView({
     (isConcurrentMode || lockState.status !== "conflict") &&
     !isSessionLockedForJudge &&
     !hasScoreErrors &&
-    !missingRequiredComment;
+    !missingRequiredComment &&
+    !hasNoScoredCriteria;
 
   const submitEvaluation = async (): Promise<void> => {
     if (isSessionLockedForJudge) {
       setSaveError("Grading is locked by the host.");
+      return;
+    }
+    if (hasNoScoredCriteria) {
+      setSaveError("Score at least one criterion before saving.");
       return;
     }
     if (hasScoreErrors) {
@@ -628,8 +666,16 @@ export function GradingView({
                 </p>
               )}
             </div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-primary shrink-0">
-              {liveTotal}
+            <div className="flex items-center gap-2.5 shrink-0">
+              {allowBlankScores && (
+                <span className="badge badge-ghost badge-sm font-mono tabular-nums">
+                  Scored {scoredCount} /{" "}
+                  {snapshot.config.rubric.criteria.length}
+                </span>
+              )}
+              <div className="text-2xl font-bold font-mono tabular-nums text-primary">
+                {liveTotal}
+              </div>
             </div>
           </div>
 
@@ -645,7 +691,7 @@ export function GradingView({
                 {criteria.map((criterion) => {
                   const inputId = `score-${criterion.id}`;
                   const notesId = `notes-${criterion.id}`;
-                  const currentScore = scores[criterion.id] ?? 0;
+                  const currentScore = scores[criterion.id];
                   const draftValue = scoreDrafts[criterion.id];
                   const effectiveMin = snapshot.config.rules.allowNegativeScores
                     ? criterion.minScore
@@ -703,7 +749,13 @@ export function GradingView({
                           className={`input input-bordered input-sm w-20 text-right font-mono font-semibold tabular-nums shrink-0 ${
                             scoreError !== undefined ? "input-error" : ""
                           }`}
-                          value={draftValue ?? String(currentScore)}
+                          placeholder="—"
+                          value={
+                            draftValue ??
+                            (currentScore !== undefined
+                              ? String(currentScore)
+                              : "")
+                          }
                           onFocus={(event) => {
                             event.currentTarget.select();
                           }}
@@ -732,7 +784,11 @@ export function GradingView({
                                 [criterion.id]: "",
                               }));
                               setHasUnsavedChanges(true);
-                              handleCriterionScoreChange(criterion, 0);
+                              if (allowBlankScores) {
+                                handleCriterionScoreClear(criterion);
+                              } else {
+                                handleCriterionScoreChange(criterion, 0);
+                              }
                               return;
                             }
                             if (raw === "-" || raw === "." || raw === "-.") {
@@ -838,6 +894,11 @@ export function GradingView({
               {hasUnsavedChanges ? "Unsaved" : "Saved"}
             </span>
             <div className="flex items-center gap-2">
+              {hasNoScoredCriteria && (
+                <span className="text-xs text-warning">
+                  Score at least one criterion before saving.
+                </span>
+              )}
               <button
                 type="submit"
                 className="btn btn-sm btn-primary"

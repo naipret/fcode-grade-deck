@@ -8,6 +8,7 @@ import {
 import type { RoomController } from "../controller/RoomController";
 import {
   buildDisambiguatedJudgeLabels,
+  computeAggregatedItemScore,
   filterVisibleGrades,
 } from "../controller/ScoringEngine";
 import type {
@@ -79,6 +80,7 @@ export function DiffView({
           judgeName,
           isHost,
           judgeId,
+          snapshot.config.rubric,
         ),
       );
     }
@@ -88,6 +90,7 @@ export function DiffView({
     isHost,
     judgeId,
     judgeName,
+    snapshot.config.rubric,
     snapshot.config.rules,
     snapshot.items,
   ]);
@@ -141,7 +144,18 @@ export function DiffView({
         );
       }
       if (sortKey === "total") {
-        return (left.summary.totalDiff - right.summary.totalDiff) * factor;
+        const leftVal = left.summary.totalDiff;
+        const rightVal = right.summary.totalDiff;
+        if (leftVal === null && rightVal === null) {
+          return left.originalIndex - right.originalIndex;
+        }
+        if (leftVal === null) {
+          return 1;
+        }
+        if (rightVal === null) {
+          return -1;
+        }
+        return (leftVal - rightVal) * factor;
       }
       if (sortKey === "criterion") {
         return (
@@ -321,7 +335,9 @@ export function DiffView({
                           : ""
                       }`}
                     >
-                      {summary.totalDiff}
+                      {summary.totalDiff ?? (
+                        <span className="opacity-50">—</span>
+                      )}
                     </td>
                     <td
                       className={`font-mono tabular-nums ${
@@ -370,6 +386,7 @@ export function DiffView({
     judgeName,
     isHost,
     judgeId,
+    snapshot.config.rubric,
   );
   const judgeLabels = buildDisambiguatedJudgeLabels(snapshot.grades);
   const itemDiff = computeItemDiff(
@@ -378,6 +395,12 @@ export function DiffView({
     snapshot.config.rubric,
     snapshot.config.rules,
   );
+  const aggregatedItemScore = computeAggregatedItemScore(
+    itemGrades,
+    snapshot.config.rubric,
+    snapshot.config.rules,
+  );
+  const totalCriteria = snapshot.config.rubric.criteria.length;
 
   return (
     <div className="space-y-4">
@@ -395,7 +418,7 @@ export function DiffView({
                 itemDiff.hasTotalDiffWarning ? "badge-secondary" : "badge-ghost"
               }`}
             >
-              Total Diff: {itemDiff.totalDiff}
+              Total Diff: {itemDiff.totalDiff ?? "—"}
             </span>
             <span className="badge badge-ghost badge-xs font-mono">
               Max Criterion: {itemDiff.maxCriterionDiff}
@@ -464,6 +487,9 @@ export function DiffView({
                 </th>
               ))}
               <th scope="col" className="text-right">
+                Avg
+              </th>
+              <th scope="col" className="text-right">
                 Spread
               </th>
             </tr>
@@ -479,11 +505,22 @@ export function DiffView({
                 }
               >
                 <td className="font-medium">{entry.criterion.name}</td>
-                {itemGrades.map((grade) => (
-                  <td key={grade.id} className="font-mono tabular-nums">
-                    {grade.scores[entry.criterion.id] ?? 0}
-                  </td>
-                ))}
+                {itemGrades.map((grade) => {
+                  const score = grade.scores[entry.criterion.id];
+                  const hasScore =
+                    score !== undefined && Number.isFinite(score);
+                  return (
+                    <td
+                      key={grade.id}
+                      className={`font-mono tabular-nums ${hasScore ? "" : "opacity-40"}`}
+                    >
+                      {hasScore ? score : "—"}
+                    </td>
+                  );
+                })}
+                <td className="text-right font-mono tabular-nums">
+                  {entry.averageScore ?? "—"}
+                </td>
                 <td
                   className={`text-right font-mono tabular-nums ${
                     entry.exceedsThreshold
@@ -497,13 +534,26 @@ export function DiffView({
             ))}
             <tr className="font-bold border-t-2 border-base-300">
               <td>Total</td>
-              {itemGrades.map((grade) => (
-                <td key={grade.id} className="font-mono tabular-nums">
-                  {grade.totalScore}
-                </td>
-              ))}
+              {itemGrades.map((grade) => {
+                const scoredCount = snapshot.config.rubric.criteria.filter(
+                  (criterion) => {
+                    const score = grade.scores[criterion.id];
+                    return score !== undefined && Number.isFinite(score);
+                  },
+                ).length;
+                return (
+                  <td key={grade.id} className="font-mono tabular-nums">
+                    {scoredCount < totalCriteria
+                      ? `${String(grade.totalScore)} (${String(scoredCount)}/${String(totalCriteria)})`
+                      : grade.totalScore}
+                  </td>
+                );
+              })}
               <td className="text-right font-mono tabular-nums">
-                {itemDiff.totalDiff}
+                {aggregatedItemScore ?? "—"}
+              </td>
+              <td className="text-right font-mono tabular-nums">
+                {itemDiff.totalDiff ?? "—"}
               </td>
             </tr>
           </tbody>

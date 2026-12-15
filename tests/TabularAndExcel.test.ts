@@ -13,6 +13,7 @@ import {
   buildResultsCsvZipBytes,
   buildResultsWorkbookBytes,
 } from "../src/controller/ExcelExporter";
+import { RoomRulesSchema } from "../src/model/DomainSchemas";
 import type { RoomSnapshot, SubmissionItem } from "../src/model/DomainTypes";
 import { createExcelWorkbook } from "../src/util/ExcelJsHelper";
 import {
@@ -175,16 +176,32 @@ describe("TabularParser and Rules Config", () => {
     expect(xlsxItems[0]?.fileReference).toBe("pdfs/sample-resume-01.pdf");
   });
 
-  it("round-trips RoomRules JSON configuration", () => {
+  it("round-trips RoomRules JSON configuration and enforces blank scores aggregation constraint", () => {
     const defaults = createDefaultRoomRules();
     defaults.judgesPerItem = 3;
-    defaults.aggregation = "trimmed_mean";
+    defaults.aggregation = "sum";
     defaults.visibility = "blind";
     const serialized = serializeRoomRules(defaults);
     const parsed = parseRoomRulesJson(serialized);
     expect(parsed.judgesPerItem).toBe(3);
-    expect(parsed.aggregation).toBe("trimmed_mean");
+    expect(parsed.aggregation).toBe("sum");
     expect(parsed.visibility).toBe("blind");
+
+    const blankRules = {
+      ...createDefaultRoomRules(),
+      allowBlankScores: true,
+      aggregation: "average" as const,
+    };
+    expect(
+      parseRoomRulesJson(serializeRoomRules(blankRules)).allowBlankScores,
+    ).toBe(true);
+    expect(() =>
+      RoomRulesSchema.parse({
+        ...createDefaultRoomRules(),
+        allowBlankScores: true,
+        aggregation: "sum",
+      }),
+    ).toThrow(/average/i);
   });
 
   it("supports multi-sheet selection and cached workbook parsing without reloading bytes", async () => {
@@ -494,5 +511,84 @@ describe("ExcelExporter", () => {
     expect(detailSheetRow2).toContain(
       "[Problem Fit]: Clear problem statement\n[Technical Execution]: Clean architecture",
     );
+  });
+
+  it("exports Pending result, blank TotalDiff, and blank omitted cells in allowBlankScores mode", async () => {
+    const rubric = createMultiCriteriaTestRubric();
+    const rules = {
+      ...createDefaultRoomRules(),
+      allowBlankScores: true,
+      aggregation: "average" as const,
+    };
+    const snapshot: RoomSnapshot = {
+      config: {
+        roomId: "room-blank-xlsx",
+        title: "Blank Export",
+        hostName: "HostUser",
+        createdAt: 1000,
+        rules,
+        rubric,
+      },
+      items: [
+        {
+          id: "TEAM-2",
+          name: "Split Team",
+          email: "split@example.test",
+          tag: "AI",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      grades: [
+        {
+          id: "TEAM-2:j1",
+          itemId: "TEAM-2",
+          judgeName: "Judge1",
+          scores: { "hack-problem": 0 },
+          totalScore: 0,
+          comment: "",
+          submittedAt: 2000,
+          updatedAt: 2000,
+        },
+        {
+          id: "TEAM-2:j2",
+          itemId: "TEAM-2",
+          judgeName: "Judge2",
+          scores: { "hack-tech": 25 },
+          totalScore: 25,
+          comment: "",
+          submittedAt: 3000,
+          updatedAt: 3000,
+        },
+      ],
+      locks: [],
+      connectedPeers: 2,
+      hostOnline: true,
+    };
+
+    const zipBytes = await buildResultsCsvZipBytes(snapshot);
+    const zip = await JSZip.loadAsync(zipBytes);
+    const summaryCsv = await zip.file("summary.csv")?.async("string");
+    const detailCsv = await zip.file("criteria-detail.csv")?.async("string");
+    const summaryMatrix = parseCsvText(summaryCsv ?? "");
+    const detailMatrix = parseCsvText(detailCsv ?? "");
+
+    expect(summaryMatrix[1]).toContain("Pending");
+    expect(summaryMatrix[1]).toContain("25");
+    const maxDiffIndex = summaryMatrix[0]?.indexOf("MaxDiff") ?? -1;
+    expect(maxDiffIndex).toBeGreaterThan(-1);
+    expect(summaryMatrix[1]?.[maxDiffIndex]).toBe("");
+
+    const problemCol =
+      detailMatrix[0]?.findIndex((h) => h.startsWith("Problem Fit")) ?? -1;
+    const techCol =
+      detailMatrix[0]?.findIndex((h) => h.startsWith("Technical Execution")) ??
+      -1;
+    expect(detailMatrix[1]?.[problemCol]).toBe("0");
+    expect(detailMatrix[1]?.[techCol]).toBe("");
+    expect(detailMatrix[2]?.[problemCol]).toBe("");
+    expect(detailMatrix[2]?.[techCol]).toBe("25");
   });
 });

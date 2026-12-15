@@ -7,8 +7,9 @@ import { createExcelWorkbook } from "../util/ExcelJsHelper";
 import { escapeCsvCell } from "../util/TabularParser";
 import { computeItemDiff, isItemDiffFlagged } from "./DiffEngine";
 import {
-  aggregateScores,
+  areAllCriteriaCovered,
   buildDisambiguatedJudgeLabels,
+  computeAggregatedItemScore,
   isPassScore,
 } from "./ScoringEngine";
 
@@ -184,9 +185,10 @@ function buildSummaryRow(
     }
   }
 
-  const finalScore = aggregateScores(
-    itemGrades.map((grade) => grade.totalScore),
-    snapshot.config.rules.aggregation,
+  const finalScore = computeAggregatedItemScore(
+    itemGrades,
+    snapshot.config.rubric,
+    snapshot.config.rules,
   );
   const diff = computeItemDiff(
     item,
@@ -194,14 +196,19 @@ function buildSummaryRow(
     snapshot.config.rubric,
     snapshot.config.rules,
   );
-  const passStatus = isPassScore(finalScore, snapshot.config.rules.passCutoff);
+  const isCoverageIncomplete =
+    snapshot.config.rules.allowBlankScores === true &&
+    !areAllCriteriaCovered(itemGrades, snapshot.config.rubric);
+  const passStatus = isCoverageIncomplete
+    ? null
+    : isPassScore(finalScore, snapshot.config.rules.passCutoff);
   const warningLabel = isItemDiffFlagged(diff, snapshot.config.rules)
     ? "Yes"
     : "No";
 
   row.push(
     finalScore ?? "",
-    itemGrades.length >= 2 ? diff.totalDiff : "",
+    itemGrades.length >= 2 && diff.totalDiff !== null ? diff.totalDiff : "",
     warningLabel,
     formatResultLabel(passStatus),
   );
@@ -240,9 +247,10 @@ function buildCriteriaDetailTable(
   for (const item of snapshot.items) {
     const itemGrades = gradesByItem.get(item.id) ?? [];
     for (const grade of itemGrades) {
-      const criterionValues = criteria.map(
-        (criterion) => grade.scores[criterion.id] ?? 0,
-      );
+      const criterionValues = criteria.map((criterion) => {
+        const score = grade.scores[criterion.id];
+        return score !== undefined && Number.isFinite(score) ? score : "";
+      });
       const criterionNotes = criteria
         .flatMap((criterion) => {
           const note = grade.criterionComments?.[criterion.id]?.trim() ?? "";

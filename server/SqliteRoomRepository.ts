@@ -149,7 +149,8 @@ export class SqliteRoomRepository {
 
   public createOrReplaceRoom(input: CreateSqliteRoomInput): RoomSnapshot {
     const now = this.nowProvider();
-    const rulesJson = JSON.stringify(input.rules);
+    const normalizedRules = normalizeRoomRules(input.rules);
+    const rulesJson = JSON.stringify(normalizedRules);
     const rubricJson = JSON.stringify(input.rubric);
 
     this.runInTransaction(() => {
@@ -275,7 +276,7 @@ export class SqliteRoomRepository {
   }
 
   public updateRules(roomId: string, rules: RoomRules): RoomSnapshot {
-    const validated = RoomRulesSchema.parse(rules);
+    const validated = RoomRulesSchema.parse(normalizeRoomRules(rules));
     const previous = this.requireSnapshot(roomId);
     const previousMode = previous.config.rules.itemLockMode ?? "single";
     const nextMode = validated.itemLockMode;
@@ -494,6 +495,7 @@ export class SqliteRoomRepository {
       scores,
       snapshot.config.rubric,
       snapshot.config.rules.allowNegativeScores,
+      snapshot.config.rules.allowBlankScores ?? false,
     );
     const sanitizedComments = sanitizeCriterionComments(
       criterionComments,
@@ -958,6 +960,16 @@ export class SqliteRoomRepository {
     }
     return resolved;
   }
+}
+
+function normalizeRoomRules(rules: RoomRules): RoomRules {
+  if (rules.allowBlankScores === true) {
+    return {
+      ...rules,
+      aggregation: "average",
+    };
+  }
+  return rules;
 }
 
 function sanitizePathSegment(segment: string): string {
