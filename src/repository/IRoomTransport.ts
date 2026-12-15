@@ -55,6 +55,7 @@ export interface SubmitGradeRequest {
   judgeId?: string;
   scores: Record<string, number>;
   comment: string;
+  criterionComments?: Record<string, string>;
 }
 
 /**

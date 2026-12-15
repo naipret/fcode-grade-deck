@@ -405,6 +405,9 @@ export class HttpRoomTransport implements IRoomTransport {
           judgeId: request.judgeId,
           scores: request.scores,
           comment: request.comment,
+          ...(request.criterionComments !== undefined
+            ? { criterionComments: request.criterionComments }
+            : {}),
         }),
       },
     );

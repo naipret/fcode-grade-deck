@@ -149,6 +149,7 @@ export type P2PControlMessage =
       judgeId?: string;
       scores: Record<string, number>;
       comment: string;
+      criterionComments?: Record<string, string>;
     }
   | { type: "action_ok"; requestId: string; snapshot?: RoomSnapshot }
   | { type: "action_err"; requestId: string; message: string }
@@ -254,6 +255,7 @@ export const P2PControlMessageSchema = z.discriminatedUnion("type", [
     judgeId: z.string().min(1).optional(),
     scores: z.record(z.string(), z.number()),
     comment: z.string(),
+    criterionComments: z.record(z.string(), z.string()).optional(),
   }),
   z.object({
     type: z.literal("action_ok"),

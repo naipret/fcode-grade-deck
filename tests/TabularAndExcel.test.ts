@@ -225,6 +225,10 @@ describe("ExcelExporter", () => {
           },
           totalScore: 80,
           comment: "Strong execution",
+          criterionComments: {
+            "hack-problem": "Clear problem statement",
+            "hack-tech": "Clean architecture",
+          },
           submittedAt: 2000,
           updatedAt: 2000,
         },
@@ -292,6 +296,14 @@ describe("ExcelExporter", () => {
     expect(summaryMatrix[1]).toContain("Minh · a4f2");
     expect(detailMatrix).toHaveLength(3);
     expect(detailMatrix[0]).toContain("ItemID");
+    expect(detailMatrix[0]).toContain("CriterionNotes");
     expect(detailMatrix[1]).toContain("Strong execution");
+    expect(detailMatrix[1]).toContain(
+      "[Problem Fit]: Clear problem statement\n[Technical Execution]: Clean architecture",
+    );
+    const detailSheetRow2 = detailSheet?.getRow(2).values as unknown[];
+    expect(detailSheetRow2).toContain(
+      "[Problem Fit]: Clear problem statement\n[Technical Execution]: Clean architecture",
+    );
   });
 });

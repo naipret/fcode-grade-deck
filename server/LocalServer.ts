@@ -7,6 +7,7 @@ import { Hono, type Context, type MiddlewareHandler, type Next } from "hono";
 import { z } from "zod";
 import {
   MAX_COMMENT_LENGTH,
+  MAX_CRITERION_COMMENT_LENGTH,
   MAX_JSON_BODY_BYTES,
   MAX_JUDGE_NAME_LENGTH,
   MAX_MEDIA_BODY_BYTES,
@@ -106,6 +107,9 @@ const SubmitGradeBodySchema = z.object({
   judgeId: z.string().min(1).optional(),
   scores: z.record(z.string(), z.number()),
   comment: z.string().max(MAX_COMMENT_LENGTH),
+  criterionComments: z
+    .record(z.string(), z.string().max(MAX_CRITERION_COMMENT_LENGTH))
+    .optional(),
 });
 
 interface SseSubscriber {
@@ -477,6 +481,9 @@ export class LocalServer {
         this.broadcastRoomUpdate(roomId, "rules_update", {
           rules: snapshot.config.rules,
         });
+        this.broadcastRoomUpdate(roomId, "locks_delta", {
+          locks: snapshot.locks,
+        });
         this.broadcastSnapshotSync(roomId, snapshot);
         return c.json({
           snapshot: this.decorateSnapshot(roomId, snapshot, session),
@@ -617,6 +624,7 @@ export class LocalServer {
           body.comment,
           session.judgeId,
           session.isHost,
+          body.criterionComments,
         );
         this.broadcastSnapshotSync(roomId, snapshot);
         return c.json({

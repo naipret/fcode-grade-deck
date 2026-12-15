@@ -14,6 +14,11 @@ export type VisibilityMode = "public" | "blind";
 export type AssignmentMode = "random" | "manual";
 
 /**
+ * Defines whether submissions allow one judge at a time or concurrent grading.
+ */
+export type ItemLockMode = "single" | "concurrent";
+
+/**
  * Defines which score discrepancies trigger a warning flag on submissions.
  */
 export type DiffWarningMode = "total_and_criterion" | "total_only";
@@ -77,6 +82,8 @@ export interface RoomRules {
   heartbeatIntervalSeconds: number;
   gradingLocked?: boolean;
   assignmentMode?: AssignmentMode;
+  itemLockMode?: ItemLockMode;
+  requireComment?: boolean;
   p2pRelays: string[];
   iceServers: IceServerConfig[];
 }
@@ -117,6 +124,7 @@ export interface GradeRecord {
   scores: Record<string, number>;
   totalScore: number;
   comment: string;
+  criterionComments?: Record<string, string>;
   submittedAt: number;
   updatedAt: number;
 }
@@ -215,6 +223,7 @@ export interface GradeDraft {
   judgeId?: string;
   scores: Record<string, number>;
   comment: string;
+  criterionComments?: Record<string, string>;
   updatedAt: number;
 }
 

@@ -545,4 +545,102 @@ describe("P2PRoomTransport", () => {
 
     await hostTransport.leaveRoom();
   });
+
+  it("enforces Wave 2 criterionComments, allowNegativeScores, requireComment, and concurrent mode over P2P", async () => {
+    const provider = new InMemoryP2PNetworkProvider();
+    const hostTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+
+    await hostTransport.createRoom({
+      roomId: "p2p-wave2-room",
+      title: "P2P Wave 2 Room",
+      hostName: "Host",
+      hostId: "host-wave2-id",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: {
+        ...createDefaultRoomRules(),
+        allowNegativeScores: false,
+        requireComment: true,
+        itemLockMode: "single",
+      },
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "SUB-1",
+          name: "Candidate One",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+
+    const peerTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    await peerTransport.joinRoom({
+      roomId: "p2p-wave2-room",
+      judgeName: "PeerJudge",
+      judgeId: "peer-wave2-id",
+      password: "room-password",
+    });
+
+    await expect(
+      peerTransport.submitGrade({
+        itemId: "SUB-1",
+        judgeName: "PeerJudge",
+        judgeId: "peer-wave2-id",
+        scores: { "criterion-1": -1 },
+        comment: "Negative",
+      }),
+    ).rejects.toThrow(/at least 0/i);
+
+    await expect(
+      peerTransport.submitGrade({
+        itemId: "SUB-1",
+        judgeName: "PeerJudge",
+        judgeId: "peer-wave2-id",
+        scores: { "criterion-1": 8 },
+        comment: "",
+      }),
+    ).rejects.toThrow(/comment or criterion note is required/i);
+
+    const submitted = await peerTransport.submitGrade({
+      itemId: "SUB-1",
+      judgeName: "PeerJudge",
+      judgeId: "peer-wave2-id",
+      scores: { "criterion-1": 9 },
+      comment: "",
+      criterionComments: { "criterion-1": "  Great clarity  " },
+    });
+    expect(submitted.grades[0]?.criterionComments).toEqual({
+      "criterion-1": "Great clarity",
+    });
+
+    await peerTransport.acquireLock("SUB-1", "PeerJudge", "peer-wave2-id");
+    const updatedRulesSnapshot = await hostTransport.updateRules({
+      ...submitted.config.rules,
+      itemLockMode: "concurrent",
+    });
+    expect(updatedRulesSnapshot.locks).toHaveLength(0);
+
+    const concurrentLock = await peerTransport.acquireLock(
+      "SUB-1",
+      "PeerJudge",
+      "peer-wave2-id",
+    );
+    expect(concurrentLock.acquired).toBe(true);
+    expect(concurrentLock.snapshot?.locks).toHaveLength(0);
+
+    await peerTransport.leaveRoom();
+    await hostTransport.leaveRoom();
+  });
 });

@@ -25,6 +25,7 @@ import type {
   ColumnMapping,
   Criterion,
   DiffWarningMode,
+  ItemLockMode,
   MediaUploadEntry,
   RoomRules,
   Rubric,
@@ -1650,6 +1651,54 @@ export function HostSetupWizard({
                 >
                   <option value="allowed">Allowed</option>
                   <option value="disabled">Disabled</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-item-lock" className="label py-1">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Item lock
+                    <HelpTooltip text={RULE_HELP_TEXT.itemLockMode} />
+                  </span>
+                </label>
+                <select
+                  id="rule-item-lock"
+                  className="select select-bordered select-sm w-full"
+                  value={rules.itemLockMode ?? "single"}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      itemLockMode: event.target.value as ItemLockMode,
+                    }));
+                  }}
+                >
+                  <option value="single">Single Judge</option>
+                  <option value="concurrent">Concurrent</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label htmlFor="rule-require-comment" className="label py-1">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Comment requirement
+                    <HelpTooltip text={RULE_HELP_TEXT.requireComment} />
+                  </span>
+                </label>
+                <select
+                  id="rule-require-comment"
+                  className="select select-bordered select-sm w-full"
+                  value={
+                    rules.requireComment === true ? "required" : "optional"
+                  }
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      requireComment: event.target.value === "required",
+                    }));
+                  }}
+                >
+                  <option value="optional">Optional</option>
+                  <option value="required">Required</option>
                 </select>
               </div>
             </div>

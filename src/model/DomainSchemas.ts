@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   MAX_COMMENT_LENGTH,
+  MAX_CRITERION_COMMENT_LENGTH,
   MAX_CRITERION_NAME_LENGTH,
   MAX_CRITERION_TEXT_LENGTH,
   MAX_EXTERNAL_URL_LENGTH,
@@ -88,6 +89,8 @@ export const RoomRulesSchema = z.object({
     .max(MAX_HEARTBEAT_INTERVAL_SECONDS),
   gradingLocked: z.boolean().default(false),
   assignmentMode: z.enum(["random", "manual"]).default("random"),
+  itemLockMode: z.enum(["single", "concurrent"]).default("single"),
+  requireComment: z.boolean().default(false),
   p2pRelays: z.array(z.string().min(1)),
   iceServers: z.array(IceServerConfigSchema),
 });
@@ -128,6 +131,9 @@ export const GradeRecordSchema = z.object({
   scores: z.record(z.string(), z.number()),
   totalScore: z.number(),
   comment: z.string().max(MAX_COMMENT_LENGTH),
+  criterionComments: z
+    .record(z.string(), z.string().max(MAX_CRITERION_COMMENT_LENGTH))
+    .optional(),
   submittedAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
 });

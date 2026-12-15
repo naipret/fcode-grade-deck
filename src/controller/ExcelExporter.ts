@@ -233,6 +233,7 @@ function buildCriteriaDetailTable(
       (criterion) => `${criterion.name} (${String(criterion.maxScore)})`,
     ),
     "Comment",
+    "CriterionNotes",
   ];
 
   const rows: (string | number)[][] = [];
@@ -242,6 +243,12 @@ function buildCriteriaDetailTable(
       const criterionValues = criteria.map(
         (criterion) => grade.scores[criterion.id] ?? 0,
       );
+      const criterionNotes = criteria
+        .flatMap((criterion) => {
+          const note = grade.criterionComments?.[criterion.id]?.trim() ?? "";
+          return note.length > 0 ? [`[${criterion.name}]: ${note}`] : [];
+        })
+        .join("\n");
       rows.push([
         item.id,
         item.name,
@@ -251,6 +258,7 @@ function buildCriteriaDetailTable(
         grade.totalScore,
         ...criterionValues,
         grade.comment,
+        criterionNotes,
       ]);
     }
   }

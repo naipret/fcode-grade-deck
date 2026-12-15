@@ -1014,4 +1014,116 @@ describe("LocalServer and HttpRoomTransport integration", () => {
 
     await hostTransport.leaveRoom();
   });
+
+  it("enforces Wave 2 criterionComments, allowNegativeScores, requireComment, and concurrent mode", async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-wave2-"));
+    tempDirs.push(dataDir);
+
+    const server = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+
+    const hostTransport = new HttpRoomTransport({ baseUrl });
+    await hostTransport.createRoom({
+      roomId: "http-wave2-room",
+      title: "Wave 2 Room",
+      hostName: "Host",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: {
+        ...createDefaultRoomRules(),
+        allowNegativeScores: false,
+        requireComment: true,
+        itemLockMode: "single",
+      },
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "ITEM-1",
+          name: "Synthetic Item",
+          email: "item1@example.test",
+          tag: "Track A",
+          externalUrl: "",
+          fileReference: "",
+          metadata: { School: "FPT" },
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+
+    const judgeA = new HttpRoomTransport({ baseUrl });
+    const judgeB = new HttpRoomTransport({ baseUrl });
+    await judgeA.joinRoom({
+      roomId: "http-wave2-room",
+      judgeName: "JudgeA",
+      judgeId: "judge-a-wave2",
+      password: "room-password",
+    });
+    await judgeB.joinRoom({
+      roomId: "http-wave2-room",
+      judgeName: "JudgeB",
+      judgeId: "judge-b-wave2",
+      password: "room-password",
+    });
+
+    await expect(
+      judgeA.submitGrade({
+        itemId: "ITEM-1",
+        judgeName: "JudgeA",
+        judgeId: "judge-a-wave2",
+        scores: { "criterion-1": -2 },
+        comment: "Negative score test",
+      }),
+    ).rejects.toThrow(/at least 0/i);
+
+    await expect(
+      judgeA.submitGrade({
+        itemId: "ITEM-1",
+        judgeName: "JudgeA",
+        judgeId: "judge-a-wave2",
+        scores: { "criterion-1": 8 },
+        comment: "   ",
+        criterionComments: { "criterion-1": "   " },
+      }),
+    ).rejects.toThrow(/comment or criterion note is required/i);
+
+    const savedSnapshot = await judgeA.submitGrade({
+      itemId: "ITEM-1",
+      judgeName: "JudgeA",
+      judgeId: "judge-a-wave2",
+      scores: { "criterion-1": 8 },
+      comment: "",
+      criterionComments: { "criterion-1": "  Strong structure  " },
+    });
+    expect(savedSnapshot.grades[0]?.criterionComments).toEqual({
+      "criterion-1": "Strong structure",
+    });
+
+    const backup = await hostTransport.exportBackup();
+    expect(backup.grades[0]?.criterionComments).toEqual({
+      "criterion-1": "Strong structure",
+    });
+
+    const lockA = await judgeA.acquireLock("ITEM-1", "JudgeA", "judge-a-wave2");
+    expect(lockA.acquired).toBe(true);
+
+    const concurrentSnapshot = await hostTransport.updateRules({
+      ...savedSnapshot.config.rules,
+      itemLockMode: "concurrent",
+    });
+    expect(concurrentSnapshot.locks).toHaveLength(0);
+
+    const concurrentLockB = await judgeB.acquireLock(
+      "ITEM-1",
+      "JudgeB",
+      "judge-b-wave2",
+    );
+    expect(concurrentLockB.acquired).toBe(true);
+    expect(concurrentLockB.snapshot?.locks).toHaveLength(0);
+
+    await judgeA.leaveRoom();
+    await judgeB.leaveRoom();
+    await hostTransport.leaveRoom();
+  });
 });

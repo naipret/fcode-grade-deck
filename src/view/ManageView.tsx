@@ -10,7 +10,9 @@ import {
   MAX_ITEM_ID_LENGTH,
   MAX_ITEM_NAME_LENGTH,
   MAX_ITEM_TAG_LENGTH,
+  MAX_JUDGES_PER_ITEM,
   MAX_PASSWORD_LENGTH,
+  MIN_JUDGES_PER_ITEM,
   MIN_PASSWORD_LENGTH,
 } from "../config/AppLimits";
 import { LOCKED_RULE_SUFFIX, RULE_HELP_TEXT } from "../config/RuleHelpText";
@@ -18,6 +20,7 @@ import type {
   AggregationMode,
   AssignmentMode,
   DiffWarningMode,
+  ItemLockMode,
   MediaUploadEntry,
   RoomRules,
   RoomSnapshot,
@@ -98,8 +101,17 @@ export function ManageView({
   const addFileInputRef = useRef<HTMLInputElement | null>(null);
   const editFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [judgesPerItem, setJudgesPerItem] = useState(
+    String(snapshot.config.rules.judgesPerItem),
+  );
   const [assignmentMode, setAssignmentMode] = useState<AssignmentMode>(
     snapshot.config.rules.assignmentMode ?? "random",
+  );
+  const [itemLockMode, setItemLockMode] = useState<ItemLockMode>(
+    snapshot.config.rules.itemLockMode ?? "single",
+  );
+  const [requireComment, setRequireComment] = useState(
+    snapshot.config.rules.requireComment ?? false,
   );
   const [passCutoff, setPassCutoff] = useState(
     String(snapshot.config.rules.passCutoff),
@@ -132,7 +144,10 @@ export function ManageView({
     setSyncedRules(snapshot.config.rules);
     if (!isSettingsDirty) {
       const rules = snapshot.config.rules;
+      setJudgesPerItem(String(rules.judgesPerItem));
       setAssignmentMode(rules.assignmentMode ?? "random");
+      setItemLockMode(rules.itemLockMode ?? "single");
+      setRequireComment(rules.requireComment ?? false);
       setPassCutoff(String(rules.passCutoff));
       setVisibility(rules.visibility);
       setAggregation(rules.aggregation);
@@ -160,6 +175,8 @@ export function ManageView({
 
   const isP2PMode = controller.getMode() === "p2p";
   const isGradingLocked = snapshot.config.rules.gradingLocked === true;
+  const isConcurrentMode =
+    (snapshot.config.rules.itemLockMode ?? "single") === "concurrent";
   const maxPossibleScore = computeRubricMaxTotal(snapshot.config.rubric);
 
   const handleHostUnlock = async (
@@ -408,10 +425,21 @@ export function ManageView({
   ): Promise<void> => {
     event.preventDefault();
     clearFeedback();
+    const parsedJudgesPerItem = Number(judgesPerItem);
     const parsedCutoff = Number(passCutoff);
     const parsedTotalDiff = Number(totalDiffThreshold);
     const parsedCriterionDiff = Number(criterionDiffThreshold);
 
+    if (
+      !Number.isInteger(parsedJudgesPerItem) ||
+      parsedJudgesPerItem < MIN_JUDGES_PER_ITEM ||
+      parsedJudgesPerItem > MAX_JUDGES_PER_ITEM
+    ) {
+      setActionError(
+        `Target Reviews must be a whole number between ${String(MIN_JUDGES_PER_ITEM)} and ${String(MAX_JUDGES_PER_ITEM)}.`,
+      );
+      return;
+    }
     if (
       Number.isNaN(parsedCutoff) ||
       parsedCutoff < 0 ||
@@ -435,7 +463,10 @@ export function ManageView({
     try {
       const nextRules: RoomRules = {
         ...snapshot.config.rules,
+        judgesPerItem: parsedJudgesPerItem,
         assignmentMode,
+        itemLockMode,
+        requireComment,
         passCutoff: parsedCutoff,
         visibility,
         aggregation,
@@ -722,16 +753,18 @@ export function ManageView({
             >
               {isGradingLocked ? "Unlock Grading" : "Lock Grading"}
             </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              disabled={isBusy || snapshot.locks.length === 0}
-              onClick={() => {
-                setUnlockAllOpen(true);
-              }}
-            >
-              Unlock All ({snapshot.locks.length})
-            </button>
+            {!isConcurrentMode && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                disabled={isBusy || snapshot.locks.length === 0}
+                onClick={() => {
+                  setUnlockAllOpen(true);
+                }}
+              >
+                Unlock All ({snapshot.locks.length})
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-sm btn-outline"
@@ -814,17 +847,21 @@ export function ManageView({
                     direction={judgeSortDir}
                     onToggle={handleJudgeSortToggle}
                   />
-                  <th scope="col">Active Lock</th>
-                  <th scope="col" className="text-right">
-                    Action
-                  </th>
+                  {!isConcurrentMode && (
+                    <>
+                      <th scope="col">Active Lock</th>
+                      <th scope="col" className="text-right">
+                        Action
+                      </th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody>
                 {sortedJudgeRows.length === 0 && (
                   <tr>
                     <td
-                      colSpan={7}
+                      colSpan={isConcurrentMode ? 5 : 7}
                       className="text-center text-xs opacity-60 py-6"
                     >
                       No judges recorded yet.
@@ -854,21 +891,25 @@ export function ManageView({
                         ? row.averageScore.toFixed(2)
                         : "-"}
                     </td>
-                    <td className="font-mono text-xs">
-                      {row.activeLockItemId ?? "-"}
-                    </td>
-                    <td className="text-right">
-                      {row.activeLockItemId !== undefined && (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-outline"
-                          disabled={isBusy}
-                          onClick={() => void handleUnlockJudgeLock(row)}
-                        >
-                          Unlock
-                        </button>
-                      )}
-                    </td>
+                    {!isConcurrentMode && (
+                      <>
+                        <td className="font-mono text-xs">
+                          {row.activeLockItemId ?? "-"}
+                        </td>
+                        <td className="text-right">
+                          {row.activeLockItemId !== undefined && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-outline"
+                              disabled={isBusy}
+                              onClick={() => void handleUnlockJudgeLock(row)}
+                            >
+                              Unlock
+                            </button>
+                          )}
+                        </td>
+                      </>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -889,17 +930,22 @@ export function ManageView({
                 <label className="label py-1" htmlFor="manage-rule-judges">
                   <span className="label-text text-xs inline-flex items-center gap-1">
                     Target Reviews
-                    <HelpTooltip
-                      text={`${RULE_HELP_TEXT.judgesPerItem}${LOCKED_RULE_SUFFIX}`}
-                    />
+                    <HelpTooltip text={RULE_HELP_TEXT.judgesPerItem} />
                   </span>
                 </label>
                 <input
                   id="manage-rule-judges"
                   type="number"
+                  min={MIN_JUDGES_PER_ITEM}
+                  max={MAX_JUDGES_PER_ITEM}
+                  step={1}
                   className="input input-bordered input-sm w-full"
-                  value={snapshot.config.rules.judgesPerItem}
-                  disabled
+                  value={judgesPerItem}
+                  onChange={(event) => {
+                    setJudgesPerItem(event.target.value);
+                    setIsSettingsDirty(true);
+                  }}
+                  required
                 />
               </div>
               <div className="form-control">
@@ -1138,6 +1184,51 @@ export function ManageView({
                 >
                   <option value="allowed">Allowed</option>
                   <option value="disabled">Disabled</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label className="label py-1" htmlFor="manage-rule-item-lock">
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Item lock
+                    <HelpTooltip text={RULE_HELP_TEXT.itemLockMode} />
+                  </span>
+                </label>
+                <select
+                  id="manage-rule-item-lock"
+                  className="select select-bordered select-sm w-full"
+                  value={itemLockMode}
+                  onChange={(event) => {
+                    setItemLockMode(event.target.value as ItemLockMode);
+                    setIsSettingsDirty(true);
+                  }}
+                >
+                  <option value="single">Single Judge</option>
+                  <option value="concurrent">Concurrent</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label
+                  className="label py-1"
+                  htmlFor="manage-rule-require-comment"
+                >
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Comment requirement
+                    <HelpTooltip text={RULE_HELP_TEXT.requireComment} />
+                  </span>
+                </label>
+                <select
+                  id="manage-rule-require-comment"
+                  className="select select-bordered select-sm w-full"
+                  value={requireComment ? "required" : "optional"}
+                  onChange={(event) => {
+                    setRequireComment(event.target.value === "required");
+                    setIsSettingsDirty(true);
+                  }}
+                >
+                  <option value="optional">Optional</option>
+                  <option value="required">Required</option>
                 </select>
               </div>
 

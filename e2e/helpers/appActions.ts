@@ -19,16 +19,18 @@ export interface CreateRoomWizardOptions {
   hostPassword: string;
   criterionName: string;
   criterionMaxScore?: number;
+  criterionMinScore?: number;
   additionalCriteria?: { name: string; maxScore?: number }[];
   rosterCsvPath?: string;
   filePaths?: string[];
-  manualItems?: { id: string; name: string }[];
+  manualItems?: { id: string; name: string; email?: string; tag?: string }[];
   judgesPerItem?: number;
   totalDiffThreshold?: number;
   criterionDiffThreshold?: number;
   diffWarningMode?: "total_and_criterion" | "total_only";
   passCutoff?: number;
   assignmentMode?: "random" | "manual";
+  allowNegativeScores?: boolean;
 }
 
 /**
@@ -135,6 +137,11 @@ export async function createRoomViaWizard(
       .getByLabel("Maximum score for criterion 1")
       .fill(String(options.criterionMaxScore));
   }
+  if (options.criterionMinScore !== undefined) {
+    await page
+      .getByLabel("Minimum score for criterion 1")
+      .fill(String(options.criterionMinScore));
+  }
   for (const [index, criterion] of (
     options.additionalCriteria ?? []
   ).entries()) {
@@ -182,6 +189,16 @@ export async function createRoomViaWizard(
       await page
         .getByLabel(`Name for row ${String(rowIndex)}`)
         .fill(entry.name);
+      if (entry.email !== undefined) {
+        await page
+          .getByLabel(`Email for row ${String(rowIndex)}`)
+          .fill(entry.email);
+      }
+      if (entry.tag !== undefined) {
+        await page
+          .getByLabel(`Tag for row ${String(rowIndex)}`)
+          .fill(entry.tag);
+      }
     }
   }
 
@@ -213,6 +230,11 @@ export async function createRoomViaWizard(
   }
   if (options.assignmentMode !== undefined) {
     await page.locator("#rule-assignment").selectOption(options.assignmentMode);
+  }
+  if (options.allowNegativeScores !== undefined) {
+    await page
+      .locator("#rule-negative")
+      .selectOption(options.allowNegativeScores ? "allowed" : "disabled");
   }
 
   await page.getByRole("button", { name: "Launch" }).click();

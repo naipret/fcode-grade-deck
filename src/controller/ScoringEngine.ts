@@ -1,3 +1,4 @@
+import { MAX_CRITERION_COMMENT_LENGTH } from "../config/AppLimits";
 import type {
   AggregationMode,
   Criterion,
@@ -272,4 +273,103 @@ export function computeRubricMaxTotal(rubric: Rubric): number {
 
 function roundTwoDecimals(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+/**
+ * Validates that every criterion score is finite, within rubric bounds, and non-negative when negative scores are disabled.
+ *
+ * @param scores map of criterion identifiers to numeric scores
+ * @param rubric room rubric definition
+ * @param allowNegativeScores whether negative criterion scores are allowed
+ * @throws Error when any score is invalid, negative while disallowed, or out of range
+ */
+export function validateGradeScores(
+  scores: Record<string, number>,
+  rubric: Rubric,
+  allowNegativeScores: boolean,
+): void {
+  for (const criterion of rubric.criteria) {
+    const score = scores[criterion.id] ?? 0;
+    if (!Number.isFinite(score)) {
+      throw new Error(`Invalid score for ${criterion.name}.`);
+    }
+    const effectiveMin = allowNegativeScores
+      ? criterion.minScore
+      : Math.max(0, criterion.minScore ?? 0);
+    if (effectiveMin !== null && score < effectiveMin) {
+      throw new Error(
+        `Score for ${criterion.name} must be at least ${String(effectiveMin)}.`,
+      );
+    }
+    if (score > criterion.maxScore) {
+      throw new Error(
+        `Score for ${criterion.name} must be at most ${String(criterion.maxScore)}.`,
+      );
+    }
+  }
+  if (!allowNegativeScores) {
+    for (const [key, value] of Object.entries(scores)) {
+      if (!Number.isFinite(value) || value < 0) {
+        throw new Error(`Negative score is not allowed for criterion ${key}.`);
+      }
+    }
+  }
+}
+
+/**
+ * Validates, trims, and normalizes per-criterion comment entries against the room rubric.
+ *
+ * @param criterionComments raw per-criterion notes map
+ * @param rubric room rubric definition
+ * @returns sanitized map with empty entries removed
+ * @throws Error when a key does not match a rubric criterion or exceeds the length limit
+ */
+export function sanitizeCriterionComments(
+  criterionComments: Record<string, string> | undefined,
+  rubric: Rubric,
+): Record<string, string> {
+  if (criterionComments === undefined) {
+    return {};
+  }
+  const validCriterionIds = new Set(
+    rubric.criteria.map((criterion) => criterion.id),
+  );
+  const sanitized: Record<string, string> = {};
+  for (const [criterionId, note] of Object.entries(criterionComments)) {
+    if (!validCriterionIds.has(criterionId)) {
+      throw new Error(`Unknown criterion note key: ${criterionId}.`);
+    }
+    const trimmed = note.trim();
+    if (trimmed.length > MAX_CRITERION_COMMENT_LENGTH) {
+      throw new Error(
+        `Criterion note exceeds ${String(MAX_CRITERION_COMMENT_LENGTH)} characters.`,
+      );
+    }
+    if (trimmed.length > 0) {
+      sanitized[criterionId] = trimmed;
+    }
+  }
+  return sanitized;
+}
+
+/**
+ * Checks whether a submission satisfies the required comment rule via either the overall comment or any criterion note.
+ *
+ * @param comment overall judge comment
+ * @param criterionComments optional per-criterion notes map
+ * @returns true when at least one non-empty trimmed comment exists
+ */
+export function hasRequiredComment(
+  comment: string,
+  criterionComments?: Record<string, string>,
+): boolean {
+  if (comment.trim().length > 0) {
+    return true;
+  }
+  if (criterionComments === undefined) {
+    return false;
+  }
+  return Object.values(criterionComments).some(
+    (note) => note.trim().length > 0,
+  );
 }

@@ -6,13 +6,16 @@ import {
 } from "../src/controller/DiffEngine";
 import {
   aggregateScores,
+  buildDisambiguatedJudgeLabels,
   clampCriterionScore,
   computeGradeTotal,
-  buildDisambiguatedJudgeLabels,
   filterSnapshotForViewer,
   filterVisibleGrades,
+  hasRequiredComment,
   isPassScore,
   resolveJudgeKey,
+  sanitizeCriterionComments,
+  validateGradeScores,
 } from "../src/controller/ScoringEngine";
 import { hashRoomPassword } from "../src/util/CryptoHelper";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
@@ -205,6 +208,33 @@ describe("ScoringEngine", () => {
     const labels = buildDisambiguatedJudgeLabels([first, second]);
     expect(labels.get(first.id)).toBe("Minh · a1234");
     expect(labels.get(second.id)).toBe("Minh · b1234");
+  });
+
+  it("validates score bounds, allowNegativeScores, criterionComments, and requireComment", () => {
+    expect(() => {
+      validateGradeScores({ c1: 50, c2: 30, c3: -5 }, SYNTHETIC_RUBRIC, false);
+    }).toThrow(/at least 0/i);
+    expect(() => {
+      validateGradeScores({ c1: 65, c2: 30, c3: 0 }, SYNTHETIC_RUBRIC, true);
+    }).toThrow(/at most 60/i);
+    expect(() => {
+      validateGradeScores({ c1: 50, c2: 30, c3: -10 }, SYNTHETIC_RUBRIC, true);
+    }).not.toThrow();
+
+    expect(
+      sanitizeCriterionComments(
+        { c1: "  Clear layout  ", c2: "   " },
+        SYNTHETIC_RUBRIC,
+      ),
+    ).toEqual({ c1: "Clear layout" });
+    expect(() =>
+      sanitizeCriterionComments({ unknown: "note" }, SYNTHETIC_RUBRIC),
+    ).toThrow(/Unknown criterion note key/i);
+
+    expect(hasRequiredComment("  ", undefined)).toBe(false);
+    expect(hasRequiredComment("", { c1: "  " })).toBe(false);
+    expect(hasRequiredComment("", { c1: "Solid" })).toBe(true);
+    expect(hasRequiredComment("Good", {})).toBe(true);
   });
 });
 

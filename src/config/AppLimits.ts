@@ -54,6 +54,11 @@ export const MAX_CRITERION_TEXT_LENGTH = 1000;
 export const MAX_COMMENT_LENGTH = 2000;
 
 /**
+ * Maximum character length for per-criterion judge notes.
+ */
+export const MAX_CRITERION_COMMENT_LENGTH = 1000;
+
+/**
  * Minimum character length for room and host passwords.
  */
 export const MIN_PASSWORD_LENGTH = 4;

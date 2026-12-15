@@ -43,6 +43,8 @@ export function createDefaultRoomRules(): RoomRules {
     heartbeatIntervalSeconds: 60,
     gradingLocked: false,
     assignmentMode: "random",
+    itemLockMode: "single",
+    requireComment: false,
     p2pRelays: [...DEFAULT_P2P_RELAYS],
     iceServers: DEFAULT_ICE_SERVERS.map((entry) => ({
       urls: Array.isArray(entry.urls) ? [...entry.urls] : entry.urls,

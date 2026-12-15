@@ -16,7 +16,10 @@ import {
 } from "../src/controller/LockManager";
 import {
   computeGradeTotal,
+  hasRequiredComment,
   resolveJudgeKey,
+  sanitizeCriterionComments,
+  validateGradeScores,
 } from "../src/controller/ScoringEngine";
 import {
   RoomConfigSchema,
@@ -84,6 +87,7 @@ interface GradeRow {
   scores_json: string;
   total_score: number;
   comment: string;
+  criterion_comments_json: string;
   submitted_at: number;
   updated_at: number;
 }
@@ -266,9 +270,17 @@ export class SqliteRoomRepository {
 
   public updateRules(roomId: string, rules: RoomRules): RoomSnapshot {
     const validated = RoomRulesSchema.parse(rules);
-    this.db
-      .prepare("UPDATE rooms SET rules_json = ? WHERE room_id = ?")
-      .run(JSON.stringify(validated), roomId);
+    const previous = this.requireSnapshot(roomId);
+    const previousMode = previous.config.rules.itemLockMode ?? "single";
+    const nextMode = validated.itemLockMode;
+    this.runInTransaction(() => {
+      this.db
+        .prepare("UPDATE rooms SET rules_json = ? WHERE room_id = ?")
+        .run(JSON.stringify(validated), roomId);
+      if (previousMode !== "concurrent" && nextMode === "concurrent") {
+        this.db.prepare("DELETE FROM locks WHERE room_id = ?").run(roomId);
+      }
+    });
     const snapshot = this.getSnapshot(roomId);
     if (snapshot === null) {
       throw new Error(`Room ${roomId} not found.`);
@@ -305,6 +317,12 @@ export class SqliteRoomRepository {
     if (!isHost && snapshot.config.rules.gradingLocked === true) {
       throw new Error("Grading is locked by the host.");
     }
+    if ((snapshot.config.rules.itemLockMode ?? "single") === "concurrent") {
+      return {
+        acquired: true,
+        snapshot,
+      };
+    }
     const result = acquireItemLock(
       snapshot.locks,
       itemId,
@@ -332,6 +350,12 @@ export class SqliteRoomRepository {
     const snapshot = this.requireSnapshot(roomId);
     if (!isHost && snapshot.config.rules.gradingLocked === true) {
       throw new Error("Grading is locked by the host.");
+    }
+    if ((snapshot.config.rules.itemLockMode ?? "single") === "concurrent") {
+      return {
+        acquired: true,
+        snapshot,
+      };
     }
     const result = heartbeatItemLock(
       snapshot.locks,
@@ -385,6 +409,7 @@ export class SqliteRoomRepository {
     comment: string,
     judgeId?: string,
     isHost = false,
+    criterionComments?: Record<string, string>,
   ): RoomSnapshot {
     const snapshot = this.requireSnapshot(roomId);
     if (!isHost && snapshot.config.rules.gradingLocked === true) {
@@ -402,6 +427,21 @@ export class SqliteRoomRepository {
         throw new Error("Regrading is disabled for this room.");
       }
     }
+    validateGradeScores(
+      scores,
+      snapshot.config.rubric,
+      snapshot.config.rules.allowNegativeScores,
+    );
+    const sanitizedComments = sanitizeCriterionComments(
+      criterionComments,
+      snapshot.config.rubric,
+    );
+    if (
+      snapshot.config.rules.requireComment === true &&
+      !hasRequiredComment(comment, sanitizedComments)
+    ) {
+      throw new Error("A comment or criterion note is required.");
+    }
     const gradeId = `${itemId}:${judgeKey}`;
     const totalScore = computeGradeTotal(
       scores,
@@ -412,14 +452,15 @@ export class SqliteRoomRepository {
     this.runInTransaction(() => {
       this.db
         .prepare(
-          `INSERT INTO grades (grade_id, room_id, item_id, judge_key, judge_name, judge_id, scores_json, total_score, comment, submitted_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO grades (grade_id, room_id, item_id, judge_key, judge_name, judge_id, scores_json, total_score, comment, criterion_comments_json, submitted_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(room_id, item_id, judge_key) DO UPDATE SET
              judge_name = excluded.judge_name,
              judge_id = excluded.judge_id,
              scores_json = excluded.scores_json,
              total_score = excluded.total_score,
              comment = excluded.comment,
+             criterion_comments_json = excluded.criterion_comments_json,
              updated_at = excluded.updated_at`,
         )
         .run(
@@ -432,6 +473,7 @@ export class SqliteRoomRepository {
           JSON.stringify(scores),
           totalScore,
           comment,
+          JSON.stringify(sanitizedComments),
           now,
           now,
         );
@@ -633,6 +675,7 @@ export class SqliteRoomRepository {
         scores_json TEXT NOT NULL,
         total_score REAL NOT NULL,
         comment TEXT NOT NULL,
+        criterion_comments_json TEXT NOT NULL DEFAULT '{}',
         submitted_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (room_id, item_id, judge_key),
@@ -668,6 +711,11 @@ export class SqliteRoomRepository {
       "TEXT NOT NULL DEFAULT ''",
     );
     this.ensureColumn("grades", "judge_id", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn(
+      "grades",
+      "criterion_comments_json",
+      "TEXT NOT NULL DEFAULT '{}'",
+    );
     this.ensureColumn("locks", "judge_id", "TEXT NOT NULL DEFAULT ''");
   }
 
@@ -774,20 +822,28 @@ export class SqliteRoomRepository {
   private loadGrades(roomId: string): GradeRecord[] {
     const rows = this.db
       .prepare(
-        "SELECT grade_id, item_id, judge_name, judge_id, scores_json, total_score, comment, submitted_at, updated_at FROM grades WHERE room_id = ? ORDER BY submitted_at ASC",
+        "SELECT grade_id, item_id, judge_name, judge_id, scores_json, total_score, comment, criterion_comments_json, submitted_at, updated_at FROM grades WHERE room_id = ? ORDER BY submitted_at ASC",
       )
       .all(roomId) as unknown as GradeRow[];
-    return rows.map((row) => ({
-      id: row.grade_id,
-      itemId: row.item_id,
-      judgeName: row.judge_name,
-      ...(row.judge_id.length > 0 ? { judgeId: row.judge_id } : {}),
-      scores: JSON.parse(row.scores_json) as Record<string, number>,
-      totalScore: row.total_score,
-      comment: row.comment,
-      submittedAt: row.submitted_at,
-      updatedAt: row.updated_at,
-    }));
+    return rows.map((row) => {
+      const parsedCriterionComments = JSON.parse(
+        row.criterion_comments_json,
+      ) as Record<string, string>;
+      return {
+        id: row.grade_id,
+        itemId: row.item_id,
+        judgeName: row.judge_name,
+        ...(row.judge_id.length > 0 ? { judgeId: row.judge_id } : {}),
+        scores: JSON.parse(row.scores_json) as Record<string, number>,
+        totalScore: row.total_score,
+        comment: row.comment,
+        ...(Object.keys(parsedCriterionComments).length > 0
+          ? { criterionComments: parsedCriterionComments }
+          : {}),
+        submittedAt: row.submitted_at,
+        updatedAt: row.updated_at,
+      };
+    });
   }
 
   private pruneAndLoadLocks(roomId: string): ItemLock[] {

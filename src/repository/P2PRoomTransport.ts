@@ -11,7 +11,10 @@ import {
 import {
   computeGradeTotal,
   filterSnapshotForViewer,
+  hasRequiredComment,
   resolveJudgeKey,
+  sanitizeCriterionComments,
+  validateGradeScores,
 } from "../controller/ScoringEngine";
 import type {
   GradeRecord,
@@ -380,9 +383,21 @@ export class P2PRoomTransport implements IRoomTransport {
 
   public async updateRules(rules: RoomRules): Promise<RoomSnapshot> {
     const current = this.requireHostSnapshot();
+    const previousMode = current.config.rules.itemLockMode ?? "single";
+    const nextMode = rules.itemLockMode ?? "single";
     current.config = { ...current.config, rules };
+    const clearedLocks =
+      previousMode !== "concurrent" &&
+      nextMode === "concurrent" &&
+      current.locks.length > 0;
+    if (clearedLocks) {
+      current.locks = [];
+    }
     await this.persistHostSnapshot();
     this.broadcastDelta({ type: "rules_update", rules });
+    if (clearedLocks) {
+      this.broadcastDelta({ type: "locks_delta", locks: [] });
+    }
     this.broadcastFilteredSnapshots(current);
     this.emitSnapshot();
     return this.getSnapshot();
@@ -573,6 +588,9 @@ export class P2PRoomTransport implements IRoomTransport {
       ...(request.judgeId !== undefined ? { judgeId: request.judgeId } : {}),
       scores: request.scores,
       comment: request.comment,
+      ...(request.criterionComments !== undefined
+        ? { criterionComments: request.criterionComments }
+        : {}),
     });
     if (response.type === "action_err") {
       throw new Error(response.message);
@@ -1016,6 +1034,9 @@ export class P2PRoomTransport implements IRoomTransport {
             judgeId: verifiedJudgeId,
             scores: message.scores,
             comment: message.comment,
+            ...(message.criterionComments !== undefined
+              ? { criterionComments: message.criterionComments }
+              : {}),
           },
           true,
         );
@@ -1216,6 +1237,12 @@ export class P2PRoomTransport implements IRoomTransport {
     judgeId?: string,
   ): LockActionResponse {
     const current = this.requireHostSnapshot();
+    if ((current.config.rules.itemLockMode ?? "single") === "concurrent") {
+      return {
+        acquired: true,
+        snapshot: structuredClone(current),
+      };
+    }
     const result = acquireItemLock(
       current.locks,
       itemId,
@@ -1240,6 +1267,12 @@ export class P2PRoomTransport implements IRoomTransport {
     judgeId?: string,
   ): LockActionResponse {
     const current = this.requireHostSnapshot();
+    if ((current.config.rules.itemLockMode ?? "single") === "concurrent") {
+      return {
+        acquired: true,
+        snapshot: structuredClone(current),
+      };
+    }
     const result = heartbeatItemLock(
       current.locks,
       itemId,
@@ -1267,6 +1300,21 @@ export class P2PRoomTransport implements IRoomTransport {
     }
     const now = this.nowProvider();
     const judgeKey = resolveJudgeKey(request);
+    validateGradeScores(
+      request.scores,
+      current.config.rubric,
+      current.config.rules.allowNegativeScores,
+    );
+    const sanitizedComments = sanitizeCriterionComments(
+      request.criterionComments,
+      current.config.rubric,
+    );
+    if (
+      current.config.rules.requireComment === true &&
+      !hasRequiredComment(request.comment, sanitizedComments)
+    ) {
+      throw new Error("A comment or criterion note is required.");
+    }
     const totalScore = computeGradeTotal(
       request.scores,
       current.config.rubric,
@@ -1285,18 +1333,27 @@ export class P2PRoomTransport implements IRoomTransport {
       throw new Error("Regrading is disabled for this room.");
     }
 
+    const hasCriterionComments = Object.keys(sanitizedComments).length > 0;
     if (existingIndex >= 0) {
       const existing = current.grades[existingIndex];
       if (existing !== undefined) {
-        current.grades[existingIndex] = {
-          ...existing,
+        const updatedGrade: GradeRecord = {
+          id: existing.id,
+          itemId: existing.itemId,
           judgeName: request.judgeName.trim(),
-          judgeId: request.judgeId,
+          ...(request.judgeId !== undefined
+            ? { judgeId: request.judgeId }
+            : {}),
           scores: { ...request.scores },
           totalScore,
           comment: request.comment,
+          ...(hasCriterionComments
+            ? { criterionComments: sanitizedComments }
+            : {}),
+          submittedAt: existing.submittedAt,
           updatedAt: now,
         };
+        current.grades[existingIndex] = updatedGrade;
       }
     } else {
       const newGrade: GradeRecord = {
@@ -1307,6 +1364,9 @@ export class P2PRoomTransport implements IRoomTransport {
         scores: { ...request.scores },
         totalScore,
         comment: request.comment,
+        ...(hasCriterionComments
+          ? { criterionComments: sanitizedComments }
+          : {}),
         submittedAt: now,
         updatedAt: now,
       };

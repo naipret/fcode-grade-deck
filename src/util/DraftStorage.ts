@@ -12,6 +12,7 @@ const GradeDraftSchema = z.object({
   judgeId: z.string().min(1).optional(),
   scores: z.record(z.string(), z.number()),
   comment: z.string(),
+  criterionComments: z.record(z.string(), z.string()).optional(),
   updatedAt: z.number().int().nonnegative(),
 });
 

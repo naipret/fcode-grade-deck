@@ -2,11 +2,16 @@
  * Centralized help tooltip copy for room configuration rules.
  */
 export const RULE_HELP_TEXT = {
-  judgesPerItem: "Number of independent reviews required for each submission.",
+  judgesPerItem:
+    "Number of independent reviews required for each submission. Lowering this in Blind Mode immediately reveals items meeting the new threshold.",
   aggregation: "How multiple judge scores combine into the final score.",
   visibility: "Blind mode hides other judges' scores until host review.",
   assignmentMode:
     "Random assigns the next available item; Manual lets judges pick.",
+  itemLockMode:
+    "Single Judge locks an item while one judge grades it. Concurrent lets multiple judges grade the same item at the same time.",
+  requireComment:
+    "When required, judges must enter an overall comment or at least one criterion note before saving.",
   passCutoff: "Minimum final score required to mark a submission as Pass.",
   totalDiffThreshold:
     "Difference between the highest and lowest judge total scores. An item reaches this warning threshold at this value.",

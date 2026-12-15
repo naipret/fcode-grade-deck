@@ -511,37 +511,63 @@ export function DiffView({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {itemGrades.map((grade) => (
-          <div
-            key={grade.id}
-            className="card bg-base-100 border border-base-300"
-          >
-            <div className="card-body p-4 gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-sm truncate">
-                  {judgeLabels.get(grade.id) ?? grade.judgeName} (
-                  {grade.totalScore})
-                </span>
-                {isHost && (
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-error btn-outline shrink-0"
-                    onClick={() => {
-                      openDeleteDialog(grade);
-                    }}
-                  >
-                    Delete
-                  </button>
+        {itemGrades.map((grade) => {
+          const criterionNotes = snapshot.config.rubric.criteria.flatMap(
+            (criterion) => {
+              const note =
+                grade.criterionComments?.[criterion.id]?.trim() ?? "";
+              return note.length > 0 ? [{ criterion, note }] : [];
+            },
+          );
+          const hasOverallComment = grade.comment.trim().length > 0;
+          return (
+            <div
+              key={grade.id}
+              className="card bg-base-100 border border-base-300"
+            >
+              <div className="card-body p-4 gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-sm truncate">
+                    {judgeLabels.get(grade.id) ?? grade.judgeName} (
+                    {grade.totalScore})
+                  </span>
+                  {isHost && (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-error btn-outline shrink-0"
+                      onClick={() => {
+                        openDeleteDialog(grade);
+                      }}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs opacity-80 whitespace-pre-wrap">
+                  {hasOverallComment
+                    ? grade.comment
+                    : criterionNotes.length === 0
+                      ? "No comment."
+                      : ""}
+                </p>
+                {criterionNotes.length > 0 && (
+                  <div className="space-y-1 border-t border-base-300 pt-2">
+                    {criterionNotes.map(({ criterion, note }) => (
+                      <div key={criterion.id} className="text-xs">
+                        <span className="font-semibold">
+                          {criterion.name}:{" "}
+                        </span>
+                        <span className="opacity-80 whitespace-pre-wrap">
+                          {note}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
-              <p className="text-xs opacity-80 whitespace-pre-wrap">
-                {grade.comment.trim().length > 0
-                  ? grade.comment
-                  : "No comment."}
-              </p>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <ConfirmDialog

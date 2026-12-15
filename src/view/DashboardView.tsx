@@ -65,6 +65,8 @@ export function DashboardView({
   } | null>(null);
 
   const gradingLocked = snapshot.config.rules.gradingLocked === true;
+  const isConcurrentMode =
+    (snapshot.config.rules.itemLockMode ?? "single") === "concurrent";
   const assignmentMode = snapshot.config.rules.assignmentMode ?? "random";
   const allowRegrading = snapshot.config.rules.allowRegrading;
   const passCutoff = snapshot.config.rules.passCutoff;
@@ -586,7 +588,6 @@ export function DashboardView({
                       {row.visibleGrades.map((grade) => {
                         const label =
                           judgeLabels.get(grade.id) ?? grade.judgeName;
-                        const trimmedComment = grade.comment.trim();
                         return (
                           <div
                             key={grade.id}
@@ -598,25 +599,13 @@ export function DashboardView({
                             >
                               {label}: {grade.totalScore}
                             </span>
-                            {trimmedComment.length > 0 && (
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-outline"
-                                title={trimmedComment}
-                                onClick={() => {
-                                  onOpenItemDiff(row.item);
-                                }}
-                              >
-                                Note
-                              </button>
-                            )}
                           </div>
                         );
                       })}
                       {row.visibleGrades.length === 0 && row.rawCount > 0 && (
                         <span className="text-xs opacity-60">Blind</span>
                       )}
-                      {row.activeLock !== undefined && (
+                      {!isConcurrentMode && row.activeLock !== undefined && (
                         <div className="flex items-center gap-1.5">
                           <span className="badge badge-secondary badge-sm font-mono">
                             {row.activeLock.judgeName}: Locked

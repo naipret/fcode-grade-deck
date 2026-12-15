@@ -5,11 +5,14 @@ import type {
   ReactElement,
   SyntheticEvent,
 } from "react";
-import { MAX_COMMENT_LENGTH } from "../config/AppLimits";
+import {
+  MAX_COMMENT_LENGTH,
+  MAX_CRITERION_COMMENT_LENGTH,
+} from "../config/AppLimits";
 import type { RoomController } from "../controller/RoomController";
 import {
-  clampCriterionScore,
   computeGradeTotal,
+  hasRequiredComment,
   resolveJudgeKey,
 } from "../controller/ScoringEngine";
 import type {
@@ -38,13 +41,19 @@ function buildInitialScores(
   itemId: string,
   judgeName: string,
   judgeId: string,
-): { scores: Record<string, number>; comment: string; restoredDraft: boolean } {
+): {
+  scores: Record<string, number>;
+  comment: string;
+  criterionComments: Record<string, string>;
+  restoredDraft: boolean;
+} {
   const roomId = snapshot.config.roomId;
   const draft = controller.loadLocalDraft(roomId, itemId, judgeName, judgeId);
   if (draft !== null) {
     return {
       scores: { ...draft.scores },
       comment: draft.comment,
+      criterionComments: { ...(draft.criterionComments ?? {}) },
       restoredDraft: true,
     };
   }
@@ -56,6 +65,7 @@ function buildInitialScores(
     return {
       scores: { ...existingGrade.scores },
       comment: existingGrade.comment,
+      criterionComments: { ...(existingGrade.criterionComments ?? {}) },
       restoredDraft: false,
     };
   }
@@ -63,7 +73,50 @@ function buildInitialScores(
   for (const criterion of snapshot.config.rubric.criteria) {
     defaults[criterion.id] = 0;
   }
-  return { scores: defaults, comment: "", restoredDraft: false };
+  return {
+    scores: defaults,
+    comment: "",
+    criterionComments: {},
+    restoredDraft: false,
+  };
+}
+
+function getCriterionScoreError(
+  criterion: Criterion,
+  draftValue: string | undefined,
+  currentScore: number,
+  allowNegativeScores: boolean,
+): string | null {
+  const effectiveMin = allowNegativeScores
+    ? criterion.minScore
+    : Math.max(0, criterion.minScore ?? 0);
+  if (draftValue !== undefined) {
+    if (draftValue === "-" || draftValue === "." || draftValue === "-.") {
+      return "Enter a valid number.";
+    }
+    if (draftValue === "") {
+      if (effectiveMin !== null && 0 < effectiveMin) {
+        return `Must be between ${String(effectiveMin)} and ${String(criterion.maxScore)}.`;
+      }
+      return null;
+    }
+  }
+  const numericValue =
+    draftValue !== undefined && draftValue !== ""
+      ? Number(draftValue)
+      : currentScore;
+  if (!Number.isFinite(numericValue)) {
+    return "Enter a valid number.";
+  }
+  if (effectiveMin !== null && numericValue < effectiveMin) {
+    return `Must be between ${String(effectiveMin)} and ${String(criterion.maxScore)}.`;
+  }
+  if (numericValue > criterion.maxScore) {
+    return effectiveMin !== null
+      ? `Must be between ${String(effectiveMin)} and ${String(criterion.maxScore)}.`
+      : `Must be at most ${String(criterion.maxScore)}.`;
+  }
+  return null;
 }
 
 function groupCriteriaByCategory(
@@ -106,12 +159,20 @@ export function GradingView({
   const [scores, setScores] = useState<Record<string, number>>(initial.scores);
   const [scoreDrafts, setScoreDrafts] = useState<Record<string, string>>({});
   const [comment, setComment] = useState<string>(initial.comment);
+  const [criterionComments, setCriterionComments] = useState<
+    Record<string, string>
+  >(initial.criterionComments);
   const restoredDraft = initial.restoredDraft;
+  const isConcurrentMode =
+    (snapshot.config.rules.itemLockMode ?? "single") === "concurrent";
   const [lockState, setLockState] = useState<{
     status: "acquiring" | "held" | "conflict";
     holder?: string;
     message?: string;
-  }>({ status: "acquiring" });
+  }>({ status: isConcurrentMode ? "held" : "acquiring" });
+  const [isRubricExpanded, setIsRubricExpanded] = useState<boolean>(false);
+  const [metadataPopoverOpen, setMetadataPopoverOpen] =
+    useState<boolean>(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
@@ -155,60 +216,71 @@ export function GradingView({
   useEffect(() => {
     let active = true;
 
-    void controller
-      .acquireLock(item.id, judgeName, judgeId)
-      .then((result) => {
-        if (!active) {
-          return;
-        }
-        if (result.acquired) {
-          setLockState({ status: "held" });
-        } else {
+    if (!isConcurrentMode) {
+      void controller
+        .acquireLock(item.id, judgeName, judgeId)
+        .then((result) => {
+          if (!active) {
+            return;
+          }
+          if (result.acquired) {
+            setLockState({ status: "held" });
+          } else {
+            setLockState({
+              status: "conflict",
+              holder: result.holder,
+              message: `Locked by ${result.holder ?? "another judge"}.`,
+            });
+          }
+        })
+        .catch((error: unknown) => {
+          if (!active) {
+            return;
+          }
           setLockState({
             status: "conflict",
-            holder: result.holder,
-            message: `Locked by ${result.holder ?? "another judge"}.`,
+            message: toErrorMessage(error),
           });
-        }
-      })
-      .catch((error: unknown) => {
-        if (!active) {
-          return;
-        }
-        setLockState({
-          status: "conflict",
-          message: toErrorMessage(error),
         });
-      });
+    }
 
     const intervalMs = Math.max(
       5000,
       snapshot.config.rules.heartbeatIntervalSeconds * 1000,
     );
-    const heartbeatTimer = setInterval(() => {
-      void controller.heartbeatLock(item.id, judgeName, judgeId);
-    }, intervalMs);
+    const heartbeatTimer = isConcurrentMode
+      ? null
+      : setInterval(() => {
+          void controller.heartbeatLock(item.id, judgeName, judgeId);
+        }, intervalMs);
 
     const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
       if (hasUnsavedChangesRef.current) {
         event.preventDefault();
       }
-      controller.releaseLockBeacon(item.id, judgeName, judgeId);
+      if (!isConcurrentMode) {
+        controller.releaseLockBeacon(item.id, judgeName, judgeId);
+      }
     };
     const handlePageHide = (): void => {
-      controller.releaseLockBeacon(item.id, judgeName, judgeId);
+      if (!isConcurrentMode) {
+        controller.releaseLockBeacon(item.id, judgeName, judgeId);
+      }
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     window.addEventListener("pagehide", handlePageHide);
 
     return (): void => {
       active = false;
-      clearInterval(heartbeatTimer);
+      if (heartbeatTimer !== null) {
+        clearInterval(heartbeatTimer);
+      }
       window.removeEventListener("beforeunload", handleBeforeUnload);
       window.removeEventListener("pagehide", handlePageHide);
     };
   }, [
     controller,
+    isConcurrentMode,
     item.id,
     judgeName,
     judgeId,
@@ -216,7 +288,11 @@ export function GradingView({
   ]);
 
   const persistDraft = useCallback(
-    (nextScores: Record<string, number>, nextComment: string): void => {
+    (
+      nextScores: Record<string, number>,
+      nextComment: string,
+      nextCriterionComments: Record<string, string>,
+    ): void => {
       controller.saveLocalDraft({
         roomId: snapshot.config.roomId,
         itemId: item.id,
@@ -224,6 +300,7 @@ export function GradingView({
         judgeId,
         scores: nextScores,
         comment: nextComment,
+        criterionComments: nextCriterionComments,
         updatedAt: Date.now(),
       });
     },
@@ -234,10 +311,9 @@ export function GradingView({
     criterion: Criterion,
     rawValue: number,
   ): void => {
-    const clamped = clampCriterionScore(rawValue, criterion);
-    const nextScores = { ...scores, [criterion.id]: clamped };
+    const nextScores = { ...scores, [criterion.id]: rawValue };
     setScores(nextScores);
-    persistDraft(nextScores, comment);
+    persistDraft(nextScores, comment, criterionComments);
   };
 
   const handleCommentChange = (
@@ -245,12 +321,66 @@ export function GradingView({
   ): void => {
     const nextComment = event.target.value;
     setComment(nextComment);
-    persistDraft(scores, nextComment);
+    persistDraft(scores, nextComment, criterionComments);
   };
+
+  const handleCriterionCommentChange = (
+    criterionId: string,
+    nextNote: string,
+  ): void => {
+    const nextCriterionComments = {
+      ...criterionComments,
+      [criterionId]: nextNote,
+    };
+    setCriterionComments(nextCriterionComments);
+    persistDraft(scores, comment, nextCriterionComments);
+  };
+
+  const scoreErrorsByCriterionId = useMemo(() => {
+    const errors: Record<string, string> = {};
+    for (const criterion of snapshot.config.rubric.criteria) {
+      const error = getCriterionScoreError(
+        criterion,
+        scoreDrafts[criterion.id],
+        scores[criterion.id] ?? 0,
+        snapshot.config.rules.allowNegativeScores,
+      );
+      if (error !== null) {
+        errors[criterion.id] = error;
+      }
+    }
+    return errors;
+  }, [
+    scoreDrafts,
+    scores,
+    snapshot.config.rubric.criteria,
+    snapshot.config.rules.allowNegativeScores,
+  ]);
+
+  const hasScoreErrors = Object.keys(scoreErrorsByCriterionId).length > 0;
+  const requireComment = snapshot.config.rules.requireComment === true;
+  const missingRequiredComment =
+    requireComment && !hasRequiredComment(comment, criterionComments);
+  const canSubmit =
+    !isSaving &&
+    (isConcurrentMode || lockState.status !== "conflict") &&
+    !isSessionLockedForJudge &&
+    !hasScoreErrors &&
+    !missingRequiredComment;
 
   const submitEvaluation = async (): Promise<void> => {
     if (isSessionLockedForJudge) {
       setSaveError("Grading is locked by the host.");
+      return;
+    }
+    if (hasScoreErrors) {
+      setSaveError(
+        "Fix out-of-range or invalid criterion scores before saving.",
+      );
+      return;
+    }
+    if (missingRequiredComment) {
+      setSaveError("Enter an overall comment or at least one criterion note.");
       return;
     }
     setIsSaving(true);
@@ -262,11 +392,12 @@ export function GradingView({
         judgeId,
         scores,
         comment,
+        criterionComments,
       });
       setHasUnsavedChanges(false);
       onFinished();
     } catch (error: unknown) {
-      persistDraft(scores, comment);
+      persistDraft(scores, comment, criterionComments);
       setSaveError(toErrorMessage(error));
     } finally {
       setIsSaving(false);
@@ -282,9 +413,7 @@ export function GradingView({
     if (
       (event.ctrlKey || event.metaKey) &&
       event.key === "Enter" &&
-      !isSaving &&
-      lockState.status !== "conflict" &&
-      !isSessionLockedForJudge
+      canSubmit
     ) {
       event.preventDefault();
       void submitEvaluation();
@@ -292,6 +421,10 @@ export function GradingView({
   };
 
   const handleCancelAndRelease = async (): Promise<void> => {
+    if (isConcurrentMode) {
+      onCancel();
+      return;
+    }
     try {
       await controller.releaseLock(item.id, judgeName, false, judgeId);
     } finally {
@@ -309,6 +442,13 @@ export function GradingView({
     snapshot.config.rules.allowNegativeScores,
   );
   const fileLabel = item.media?.fileName ?? item.fileReference;
+  const nonEmptyMetadataEntries = useMemo(
+    () =>
+      Object.entries(item.metadata).filter(
+        ([, value]) => value.trim().length > 0,
+      ),
+    [item.metadata],
+  );
 
   return (
     <div className="flex flex-col gap-3 lg:h-[calc(100vh-5.5rem)]">
@@ -323,7 +463,7 @@ export function GradingView({
           {item.tag.length > 0 && (
             <span className="badge badge-outline badge-xs">{item.tag}</span>
           )}
-          {lockState.status === "held" && (
+          {!isConcurrentMode && lockState.status === "held" && (
             <span className="badge badge-primary badge-xs">Locked</span>
           )}
           {restoredDraft && (
@@ -338,22 +478,81 @@ export function GradingView({
             </span>
           )}
         </div>
-        <button
-          type="button"
-          className="btn btn-xs btn-outline shrink-0"
-          onClick={() => {
-            if (hasUnsavedChanges) {
-              setConfirmDiscardOpen(true);
-              return;
-            }
-            void handleCancelAndRelease();
-          }}
-        >
-          Cancel
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            onClick={() => {
+              setIsRubricExpanded((prev) => !prev);
+            }}
+          >
+            {isRubricExpanded ? "Show Preview" : "Expand"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            onClick={() => {
+              if (hasUnsavedChanges) {
+                setConfirmDiscardOpen(true);
+                return;
+              }
+              void handleCancelAndRelease();
+            }}
+          >
+            Cancel
+          </button>
+        </div>
       </div>
 
-      {lockState.status === "conflict" && (
+      {(item.tag.length > 0 ||
+        item.email.length > 0 ||
+        nonEmptyMetadataEntries.length > 0) && (
+        <div className="relative flex items-center justify-between gap-2 bg-base-100 px-4 py-1.5 rounded-xl border border-base-300 text-xs shrink-0">
+          <div className="flex items-center gap-3 min-w-0 overflow-hidden">
+            <span className="font-semibold uppercase tracking-wider opacity-60 shrink-0">
+              Metadata
+            </span>
+            {item.tag.length > 0 && (
+              <span className="truncate">
+                <span className="opacity-65">Tag:</span> {item.tag}
+              </span>
+            )}
+            {item.email.length > 0 && (
+              <span className="truncate">
+                <span className="opacity-65">Email:</span> {item.email}
+              </span>
+            )}
+          </div>
+          {nonEmptyMetadataEntries.length > 0 && (
+            <div className="shrink-0">
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                aria-expanded={metadataPopoverOpen}
+                onClick={() => {
+                  setMetadataPopoverOpen((prev) => !prev);
+                }}
+              >
+                {metadataPopoverOpen
+                  ? "Hide Metadata"
+                  : `Fields (${String(nonEmptyMetadataEntries.length)})`}
+              </button>
+              {metadataPopoverOpen && (
+                <div className="absolute right-0 top-full mt-1 z-30 w-80 max-w-[90vw] max-h-64 overflow-y-auto bg-base-100 border border-base-300 rounded-xl shadow-lg p-3 space-y-1.5">
+                  {nonEmptyMetadataEntries.map(([key, value]) => (
+                    <div key={key} className="text-xs break-words">
+                      <span className="font-semibold opacity-75">{key}: </span>
+                      <span>{value}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!isConcurrentMode && lockState.status === "conflict" && (
         <div role="alert" className="alert alert-warning text-xs shrink-0">
           <span>{lockState.message ?? "Locked by another judge."}</span>
           <button
@@ -386,28 +585,32 @@ export function GradingView({
         ref={splitContainerRef}
         className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2"
       >
-        <div
-          style={{ flexBasis: `${String(leftWidthPercent)}%` }}
-          className="min-h-0 flex flex-col lg:shrink-0"
-        >
-          <MediaViewerPane
-            controller={controller}
-            item={item}
-            compactMetadata
-          />
-        </div>
+        {!isRubricExpanded && (
+          <>
+            <div
+              style={{ flexBasis: `${String(leftWidthPercent)}%` }}
+              className="min-h-0 flex flex-col lg:shrink-0"
+            >
+              <MediaViewerPane
+                controller={controller}
+                item={item}
+                compactMetadata
+              />
+            </div>
 
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize preview and rubric panes"
-          className="hidden lg:flex w-2 cursor-col-resize items-center justify-center group shrink-0"
-          onMouseDown={() => {
-            isDraggingRef.current = true;
-          }}
-        >
-          <div className="w-1 h-12 rounded-full bg-base-300 group-hover:bg-primary transition-colors" />
-        </div>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize preview and rubric panes"
+              className="hidden lg:flex w-2 cursor-col-resize items-center justify-center group shrink-0"
+              onMouseDown={() => {
+                isDraggingRef.current = true;
+              }}
+            >
+              <div className="w-1 h-12 rounded-full bg-base-300 group-hover:bg-primary transition-colors" />
+            </div>
+          </>
+        )}
 
         <form
           onSubmit={handleFormSubmit}
@@ -447,6 +650,9 @@ export function GradingView({
                   const effectiveMin = snapshot.config.rules.allowNegativeScores
                     ? criterion.minScore
                     : Math.max(0, criterion.minScore ?? 0);
+                  const scoreError = scoreErrorsByCriterionId[criterion.id];
+                  const blockNegativeInput =
+                    effectiveMin !== null && effectiveMin >= 0;
                   return (
                     <div
                       key={criterion.id}
@@ -490,13 +696,27 @@ export function GradingView({
                           id={inputId}
                           type="text"
                           inputMode="decimal"
+                          aria-invalid={scoreError !== undefined}
                           aria-describedby={
                             criterion.notes.length > 0 ? notesId : undefined
                           }
-                          className="input input-bordered input-sm w-20 text-right font-mono font-semibold tabular-nums shrink-0"
+                          className={`input input-bordered input-sm w-20 text-right font-mono font-semibold tabular-nums shrink-0 ${
+                            scoreError !== undefined ? "input-error" : ""
+                          }`}
                           value={draftValue ?? String(currentScore)}
+                          onFocus={(event) => {
+                            event.currentTarget.select();
+                          }}
+                          onKeyDown={(event) => {
+                            if (blockNegativeInput && event.key === "-") {
+                              event.preventDefault();
+                            }
+                          }}
                           onChange={(event) => {
                             const raw = event.target.value.trim();
+                            if (blockNegativeInput && raw.includes("-")) {
+                              return;
+                            }
                             if (
                               raw !== "" &&
                               raw !== "-" &&
@@ -520,34 +740,60 @@ export function GradingView({
                                 ...prev,
                                 [criterion.id]: raw,
                               }));
+                              setHasUnsavedChanges(true);
                               return;
                             }
                             const parsed = Number(raw);
                             if (Number.isFinite(parsed)) {
-                              const clamped = clampCriterionScore(
-                                parsed,
-                                criterion,
-                              );
                               setHasUnsavedChanges(true);
-                              handleCriterionScoreChange(criterion, parsed);
                               setScoreDrafts((prev) => ({
                                 ...prev,
-                                [criterion.id]:
-                                  clamped !== parsed ? String(clamped) : raw,
+                                [criterion.id]: raw,
                               }));
+                              handleCriterionScoreChange(criterion, parsed);
                             }
                           }}
                           onBlur={() => {
-                            setScoreDrafts((prev) =>
-                              Object.fromEntries(
+                            setScoreDrafts((prev) => {
+                              const currentDraft = prev[criterion.id];
+                              if (
+                                currentDraft !== undefined &&
+                                currentDraft !== "" &&
+                                (currentDraft === "-" ||
+                                  currentDraft === "." ||
+                                  currentDraft === "-.")
+                              ) {
+                                return prev;
+                              }
+                              return Object.fromEntries(
                                 Object.entries(prev).filter(
                                   ([key]) => key !== criterion.id,
                                 ),
-                              ),
-                            );
+                              );
+                            });
                           }}
                         />
                       </div>
+                      {scoreError !== undefined && (
+                        <p role="alert" className="text-xs text-error mt-1">
+                          {scoreError}
+                        </p>
+                      )}
+                      <textarea
+                        rows={2}
+                        aria-label={`Note for ${criterion.name}`}
+                        className="textarea textarea-bordered w-full text-xs resize-y mt-2"
+                        placeholder={`Optional note for ${criterion.name}...`}
+                        maxLength={MAX_CRITERION_COMMENT_LENGTH}
+                        value={criterionComments[criterion.id] ?? ""}
+                        onChange={(event) => {
+                          setHasUnsavedChanges(true);
+                          handleCriterionCommentChange(
+                            criterion.id,
+                            event.target.value,
+                          );
+                        }}
+                      />
                     </div>
                   );
                 })}
@@ -559,11 +805,24 @@ export function GradingView({
                 <span className="label-text text-xs font-semibold opacity-75">
                   Comment
                 </span>
+                {requireComment && (
+                  <span
+                    className={`label-text-alt text-xs ${
+                      missingRequiredComment ? "text-warning" : "opacity-65"
+                    }`}
+                  >
+                    Required: enter an overall comment or criterion note
+                  </span>
+                )}
               </label>
               <textarea
                 id="grading-comment"
                 className="textarea textarea-bordered w-full min-h-20 text-xs"
-                placeholder="Optional feedback..."
+                placeholder={
+                  requireComment
+                    ? "Enter overall feedback or a note on any criterion..."
+                    : "Optional feedback..."
+                }
                 maxLength={MAX_COMMENT_LENGTH}
                 value={comment}
                 onChange={(event) => {
@@ -582,11 +841,7 @@ export function GradingView({
               <button
                 type="submit"
                 className="btn btn-sm btn-primary"
-                disabled={
-                  isSaving ||
-                  lockState.status === "conflict" ||
-                  isSessionLockedForJudge
-                }
+                disabled={!canSubmit}
               >
                 {isSaving ? "Saving..." : "Save"}
               </button>
