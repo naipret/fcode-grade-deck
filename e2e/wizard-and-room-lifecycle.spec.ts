@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import ExcelJS from "exceljs";
 import {
   attachErrorCollectors,
   completeJudgeNameModal,
@@ -341,6 +342,168 @@ test.describe("Wizard and room lifecycle", () => {
           .click(),
       ]);
       expect(subCsvDownload.suggestedFilename()).toBe("submissions.csv");
+
+      errors.assertNoErrors();
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("supports multi-sheet XLSX worksheet selection, header row offset, and inline modal error recovery", async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+    const tempDir = mkdtempSync(join(tmpdir(), "grade-deck-e2e-xlsx-"));
+    const rubricXlsxPath = join(tempDir, "multi-rubric.xlsx");
+    const submissionsXlsxPath = join(tempDir, "multi-submissions.xlsx");
+    const submissionsCsvPath = join(tempDir, "offset-submissions.csv");
+
+    writeFileSync(
+      submissionsCsvPath,
+      ["Exported Roster", "", "ID,Name,Tag", "C-01,Team Orion,Systems"].join(
+        "\n",
+      ),
+      "utf8",
+    );
+
+    const rubricWorkbook = new ExcelJS.Workbook();
+    const overviewSheet = rubricWorkbook.addWorksheet("Overview");
+    overviewSheet.addRow(["Course", "Software Engineering"]);
+    const criteriaSheet = rubricWorkbook.addWorksheet("Criteria");
+    criteriaSheet.getRow(1).getCell(1).value = "Rubric Template";
+    criteriaSheet.getRow(3).values = [
+      undefined,
+      "Category",
+      "Name",
+      undefined,
+      "Max Score",
+    ];
+    criteriaSheet.getRow(4).values = [
+      undefined,
+      "Architecture",
+      "Modularity",
+      undefined,
+      25,
+    ];
+    criteriaSheet.getRow(5).values = [
+      undefined,
+      undefined,
+      "Testing",
+      undefined,
+      15,
+    ];
+    criteriaSheet.mergeCells("A4:A5");
+    await rubricWorkbook.xlsx.writeFile(rubricXlsxPath);
+
+    const subWorkbook = new ExcelJS.Workbook();
+    const notesSheet = subWorkbook.addWorksheet("Notes");
+    notesSheet.addRow(["Instruction", "Use Roster sheet"]);
+    const rosterSheet = subWorkbook.addWorksheet("Roster");
+    rosterSheet.getRow(2).getCell(1).value = "Batch 2026";
+    rosterSheet.getRow(4).values = [undefined, "ID", "Name", "Tag"];
+    rosterSheet.getRow(5).values = [undefined, "T-01", "Team Nova", "Cloud"];
+    await subWorkbook.xlsx.writeFile(submissionsXlsxPath);
+
+    try {
+      await page.goto("/");
+      await completeJudgeNameModal(page, "Excel Host");
+      await page.goto("/#/host");
+
+      await page.locator("#host-room-title").fill("Multi Sheet Room");
+      await page.locator("#host-room-password").fill("room-123");
+      await page.locator("#host-host-password").fill("host-123");
+
+      await page
+        .locator('input[accept=".xlsx,.csv"]')
+        .setInputFiles(rubricXlsxPath);
+      const rubricDialog = page.locator("dialog[open]");
+      await expect(
+        rubricDialog.getByRole("heading", { name: "Map Rubric Columns" }),
+      ).toBeVisible();
+
+      await rubricDialog.getByLabel("Worksheet").selectOption("Criteria");
+      await rubricDialog.getByLabel("Header Row").fill("99");
+      await expect(rubricDialog.getByRole("alert")).toContainText(
+        "out of range",
+      );
+      await expect(
+        rubricDialog.getByRole("button", { name: "Apply" }),
+      ).toBeDisabled();
+
+      await rubricDialog.getByLabel("Header Row").fill("3");
+      await expect(rubricDialog.getByRole("alert")).toHaveCount(0);
+      await expect(
+        rubricDialog.getByRole("button", { name: "Apply" }),
+      ).toBeEnabled();
+      await rubricDialog.getByRole("button", { name: "Apply" }).click();
+
+      await expect(
+        page.getByText("Loaded 2 criteria from multi-rubric.xlsx."),
+      ).toBeVisible();
+      await expect(page.getByLabel("Criterion 1", { exact: true })).toHaveValue(
+        "Modularity",
+      );
+      await expect(
+        page.getByLabel("Maximum score for criterion 1"),
+      ).toHaveValue("25");
+      await expect(page.getByLabel("Criterion 2", { exact: true })).toHaveValue(
+        "Testing",
+      );
+      await expect(
+        page.getByLabel("Maximum score for criterion 2"),
+      ).toHaveValue("15");
+
+      await page.getByRole("button", { name: "Next" }).click();
+      await page
+        .locator('input[accept=".xlsx,.csv"]')
+        .setInputFiles(submissionsXlsxPath);
+      const submissionDialog = page.locator("dialog[open]");
+      await expect(
+        submissionDialog.getByRole("heading", {
+          name: "Map Submission Columns",
+        }),
+      ).toBeVisible();
+
+      await submissionDialog.getByLabel("Worksheet").selectOption("Roster");
+      await submissionDialog.getByLabel("Header Row").fill("25");
+      await expect(submissionDialog.getByRole("alert")).toContainText(
+        "out of range",
+      );
+      await expect(
+        submissionDialog.getByRole("button", { name: "Apply" }),
+      ).toBeDisabled();
+
+      await submissionDialog.getByLabel("Header Row").fill("4");
+      await expect(submissionDialog.getByRole("alert")).toHaveCount(0);
+      await submissionDialog.getByRole("button", { name: "Apply" }).click();
+
+      await expect(page.getByText("Imported 1 submissions.")).toBeVisible();
+      await expect(page.getByLabel("ID for row 1")).toHaveValue("T-01");
+      await expect(page.getByLabel("Name for row 1")).toHaveValue("Team Nova");
+
+      await page
+        .locator('input[accept=".xlsx,.csv"]')
+        .setInputFiles(submissionsCsvPath);
+      const csvDialog = page.locator("dialog[open]");
+      await expect(
+        csvDialog.getByRole("heading", {
+          name: "Map Submission Columns",
+        }),
+      ).toBeVisible();
+      await expect(csvDialog.getByLabel("Worksheet")).toHaveCount(0);
+
+      await csvDialog.getByLabel("Header Row").fill("10");
+      await expect(csvDialog.getByRole("alert")).toContainText("out of range");
+      await expect(
+        csvDialog.getByRole("button", { name: "Apply" }),
+      ).toBeDisabled();
+
+      await csvDialog.getByLabel("Header Row").fill("3");
+      await expect(csvDialog.getByRole("alert")).toHaveCount(0);
+      await csvDialog.getByRole("button", { name: "Apply" }).click();
+      await expect(page.getByText("Imported 1 submissions.")).toBeVisible();
+      await expect(page.getByLabel("ID for row 1")).toHaveValue("C-01");
+      await expect(page.getByLabel("Name for row 1")).toHaveValue("Team Orion");
 
       errors.assertNoErrors();
     } finally {

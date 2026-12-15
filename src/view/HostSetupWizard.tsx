@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ReactElement, SyntheticEvent } from "react";
+import type ExcelJS from "exceljs";
 import {
   MAX_CRITERION_NAME_LENGTH,
   MAX_CRITERION_TEXT_LENGTH,
@@ -50,6 +51,8 @@ import {
   buildSubmissionsWorkbookBytes,
   inferColumnMapping,
   inferRubricColumnMapping,
+  loadXlsxWorkbook,
+  parseLoadedXlsxWorkbook,
   parseTabularBytes,
   serializeRubricCsv,
   serializeSubmissionsCsv,
@@ -93,6 +96,29 @@ function createEmptyRubricMapping(): RubricColumnMapping {
     maxScore: "",
     minScore: "",
   };
+}
+
+function createEmptySubmissionMapping(): ColumnMapping {
+  return {
+    id: "",
+    name: "",
+    email: "",
+    tag: "",
+    externalUrl: "",
+    fileReference: "",
+  };
+}
+
+function parseHeaderRowInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return null;
+  }
+  return parsed;
 }
 
 function deriveNameFromFilename(fileName: string): {
@@ -146,6 +172,21 @@ export function HostSetupWizard({
   const [rubricMappingOpen, setRubricMappingOpen] = useState<boolean>(false);
   const [pendingRubricFileName, setPendingRubricFileName] =
     useState<string>("");
+  const [pendingRubricBytes, setPendingRubricBytes] =
+    useState<Uint8Array | null>(null);
+  const [pendingRubricWorkbook, setPendingRubricWorkbook] =
+    useState<ExcelJS.Workbook | null>(null);
+  const [pendingRubricSheetNames, setPendingRubricSheetNames] = useState<
+    string[]
+  >([]);
+  const [pendingRubricSheetName, setPendingRubricSheetName] =
+    useState<string>("");
+  const [pendingRubricHeaderRowInput, setPendingRubricHeaderRowInput] =
+    useState<string>("1");
+  const [pendingRubricModalError, setPendingRubricModalError] = useState<
+    string | null
+  >(null);
+  const [isReparsingRubric, setIsReparsingRubric] = useState<boolean>(false);
   const [pendingRubricHeaders, setPendingRubricHeaders] = useState<string[]>(
     [],
   );
@@ -157,16 +198,27 @@ export function HostSetupWizard({
 
   const [submissionMappingOpen, setSubmissionMappingOpen] =
     useState<boolean>(false);
+  const [pendingSubmissionFileName, setPendingSubmissionFileName] =
+    useState<string>("");
+  const [pendingSubmissionBytes, setPendingSubmissionBytes] =
+    useState<Uint8Array | null>(null);
+  const [pendingSubmissionWorkbook, setPendingSubmissionWorkbook] =
+    useState<ExcelJS.Workbook | null>(null);
+  const [pendingSubmissionSheetNames, setPendingSubmissionSheetNames] =
+    useState<string[]>([]);
+  const [pendingSubmissionSheetName, setPendingSubmissionSheetName] =
+    useState<string>("");
+  const [pendingSubmissionHeaderRowInput, setPendingSubmissionHeaderRowInput] =
+    useState<string>("1");
+  const [pendingSubmissionModalError, setPendingSubmissionModalError] =
+    useState<string | null>(null);
+  const [isReparsingSubmission, setIsReparsingSubmission] =
+    useState<boolean>(false);
   const [pendingHeaders, setPendingHeaders] = useState<string[]>([]);
   const [pendingRows, setPendingRows] = useState<Record<string, string>[]>([]);
-  const [pendingMapping, setPendingMapping] = useState<ColumnMapping>({
-    id: "",
-    name: "",
-    email: "",
-    tag: "",
-    externalUrl: "",
-    fileReference: "",
-  });
+  const [pendingMapping, setPendingMapping] = useState<ColumnMapping>(() =>
+    createEmptySubmissionMapping(),
+  );
   const [pendingFolderFiles, setPendingFolderFiles] = useState<File[]>([]);
   const [pendingFolderName, setPendingFolderName] = useState<string>("");
   const [pendingFolderSelected, setPendingFolderSelected] =
@@ -191,6 +243,19 @@ export function HostSetupWizard({
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const replaceFileTargetRef = useRef<number | null>(null);
   const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
+  const rubricReparseTimerRef = useRef<number | null>(null);
+  const submissionReparseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return (): void => {
+      if (rubricReparseTimerRef.current !== null) {
+        window.clearTimeout(rubricReparseTimerRef.current);
+      }
+      if (submissionReparseTimerRef.current !== null) {
+        window.clearTimeout(submissionReparseTimerRef.current);
+      }
+    };
+  }, []);
 
   const attachedCount = useMemo(
     () => submissionRows.filter((row) => row.attachedFile !== null).length,
@@ -270,6 +335,94 @@ export function HostSetupWizard({
     }));
   };
 
+  const clearRubricReparseTimer = (): void => {
+    if (rubricReparseTimerRef.current !== null) {
+      window.clearTimeout(rubricReparseTimerRef.current);
+      rubricReparseTimerRef.current = null;
+    }
+  };
+
+  const clearSubmissionReparseTimer = (): void => {
+    if (submissionReparseTimerRef.current !== null) {
+      window.clearTimeout(submissionReparseTimerRef.current);
+      submissionReparseTimerRef.current = null;
+    }
+  };
+
+  const reparseRubricPreview = async (
+    workbook: ExcelJS.Workbook | null,
+    bytes: Uint8Array | null,
+    fileName: string,
+    sheetName: string,
+    headerRowText: string,
+  ): Promise<void> => {
+    const headerRow = parseHeaderRowInput(headerRowText);
+    if (headerRow === null) {
+      setPendingRubricModalError(
+        "Header row must be a whole number of at least 1.",
+      );
+      setPendingRubricHeaders([]);
+      setPendingRubricRows([]);
+      setIsReparsingRubric(false);
+      return;
+    }
+    try {
+      const parsed =
+        workbook !== null
+          ? parseLoadedXlsxWorkbook(workbook, { sheetName, headerRow })
+          : await parseTabularBytes(bytes ?? new Uint8Array(), fileName, {
+              headerRow,
+            });
+      setPendingRubricModalError(null);
+      setPendingRubricHeaders(parsed.headers);
+      setPendingRubricRows(parsed.rows);
+      setPendingRubricMapping(inferRubricColumnMapping(parsed.headers));
+    } catch (error: unknown) {
+      setPendingRubricModalError(toErrorMessage(error));
+      setPendingRubricHeaders([]);
+      setPendingRubricRows([]);
+    } finally {
+      setIsReparsingRubric(false);
+    }
+  };
+
+  const reparseSubmissionPreview = async (
+    workbook: ExcelJS.Workbook | null,
+    bytes: Uint8Array | null,
+    fileName: string,
+    sheetName: string,
+    headerRowText: string,
+  ): Promise<void> => {
+    const headerRow = parseHeaderRowInput(headerRowText);
+    if (headerRow === null) {
+      setPendingSubmissionModalError(
+        "Header row must be a whole number of at least 1.",
+      );
+      setPendingHeaders([]);
+      setPendingRows([]);
+      setIsReparsingSubmission(false);
+      return;
+    }
+    try {
+      const parsed =
+        workbook !== null
+          ? parseLoadedXlsxWorkbook(workbook, { sheetName, headerRow })
+          : await parseTabularBytes(bytes ?? new Uint8Array(), fileName, {
+              headerRow,
+            });
+      setPendingSubmissionModalError(null);
+      setPendingHeaders(parsed.headers);
+      setPendingRows(parsed.rows);
+      setPendingMapping(inferColumnMapping(parsed.headers));
+    } catch (error: unknown) {
+      setPendingSubmissionModalError(toErrorMessage(error));
+      setPendingHeaders([]);
+      setPendingRows([]);
+    } finally {
+      setIsReparsingSubmission(false);
+    }
+  };
+
   const handleImportRubricFile = async (
     event: ChangeEvent<HTMLInputElement>,
   ): Promise<void> => {
@@ -278,14 +431,56 @@ export function HostSetupWizard({
     if (file === undefined) {
       return;
     }
+    clearRubricReparseTimer();
+    setIsReparsingRubric(false);
     setErrorMessage(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const parsed = await parseTabularBytes(bytes, file.name);
+      const isCsv = file.name.trim().toLowerCase().endsWith(".csv");
       setPendingRubricFileName(file.name);
-      setPendingRubricHeaders(parsed.headers);
-      setPendingRubricRows(parsed.rows);
-      setPendingRubricMapping(inferRubricColumnMapping(parsed.headers));
+      setPendingRubricHeaderRowInput("1");
+
+      if (isCsv) {
+        const parsed = await parseTabularBytes(bytes, file.name, {
+          headerRow: 1,
+        });
+        setPendingRubricBytes(bytes);
+        setPendingRubricWorkbook(null);
+        setPendingRubricSheetNames([]);
+        setPendingRubricSheetName("");
+        setPendingRubricModalError(null);
+        setPendingRubricHeaders(parsed.headers);
+        setPendingRubricRows(parsed.rows);
+        setPendingRubricMapping(inferRubricColumnMapping(parsed.headers));
+        setRubricMappingOpen(true);
+        return;
+      }
+
+      const workbook = await loadXlsxWorkbook(bytes);
+      const sheetNames = workbook.worksheets.map((sheet) => sheet.name);
+      if (sheetNames.length === 0) {
+        throw new Error("The spreadsheet contains no worksheets.");
+      }
+      const initialSheet = sheetNames[0] ?? "";
+      setPendingRubricBytes(null);
+      setPendingRubricWorkbook(workbook);
+      setPendingRubricSheetNames(sheetNames);
+      setPendingRubricSheetName(initialSheet);
+      try {
+        const parsed = parseLoadedXlsxWorkbook(workbook, {
+          sheetName: initialSheet,
+          headerRow: 1,
+        });
+        setPendingRubricModalError(null);
+        setPendingRubricHeaders(parsed.headers);
+        setPendingRubricRows(parsed.rows);
+        setPendingRubricMapping(inferRubricColumnMapping(parsed.headers));
+      } catch (parseError: unknown) {
+        setPendingRubricModalError(toErrorMessage(parseError));
+        setPendingRubricHeaders([]);
+        setPendingRubricRows([]);
+        setPendingRubricMapping(createEmptyRubricMapping());
+      }
       setRubricMappingOpen(true);
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
@@ -296,6 +491,9 @@ export function HostSetupWizard({
     event: SyntheticEvent<HTMLFormElement>,
   ): void => {
     event.preventDefault();
+    if (pendingRubricModalError !== null) {
+      return;
+    }
     setErrorMessage(null);
     try {
       const rubricTitle =
@@ -308,12 +506,12 @@ export function HostSetupWizard({
       );
       setRubric(imported);
       setRubricMappingOpen(false);
+      setPendingRubricModalError(null);
       setStatusMessage(
         `Loaded ${String(imported.criteria.length)} criteria from ${pendingRubricFileName}.`,
       );
     } catch (error: unknown) {
-      setRubricMappingOpen(false);
-      setErrorMessage(toErrorMessage(error));
+      setPendingRubricModalError(toErrorMessage(error));
     }
   };
 
@@ -325,16 +523,59 @@ export function HostSetupWizard({
     if (file === undefined) {
       return;
     }
+    clearSubmissionReparseTimer();
+    setIsReparsingSubmission(false);
     setErrorMessage(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const parsed = await parseTabularBytes(bytes, file.name);
-      setPendingHeaders(parsed.headers);
-      setPendingRows(parsed.rows);
-      setPendingMapping(inferColumnMapping(parsed.headers));
+      const isCsv = file.name.trim().toLowerCase().endsWith(".csv");
+      setPendingSubmissionFileName(file.name);
+      setPendingSubmissionHeaderRowInput("1");
       setPendingFolderFiles([]);
       setPendingFolderName("");
       setPendingFolderSelected(false);
+
+      if (isCsv) {
+        const parsed = await parseTabularBytes(bytes, file.name, {
+          headerRow: 1,
+        });
+        setPendingSubmissionBytes(bytes);
+        setPendingSubmissionWorkbook(null);
+        setPendingSubmissionSheetNames([]);
+        setPendingSubmissionSheetName("");
+        setPendingSubmissionModalError(null);
+        setPendingHeaders(parsed.headers);
+        setPendingRows(parsed.rows);
+        setPendingMapping(inferColumnMapping(parsed.headers));
+        setSubmissionMappingOpen(true);
+        return;
+      }
+
+      const workbook = await loadXlsxWorkbook(bytes);
+      const sheetNames = workbook.worksheets.map((sheet) => sheet.name);
+      if (sheetNames.length === 0) {
+        throw new Error("The spreadsheet contains no worksheets.");
+      }
+      const initialSheet = sheetNames[0] ?? "";
+      setPendingSubmissionBytes(null);
+      setPendingSubmissionWorkbook(workbook);
+      setPendingSubmissionSheetNames(sheetNames);
+      setPendingSubmissionSheetName(initialSheet);
+      try {
+        const parsed = parseLoadedXlsxWorkbook(workbook, {
+          sheetName: initialSheet,
+          headerRow: 1,
+        });
+        setPendingSubmissionModalError(null);
+        setPendingHeaders(parsed.headers);
+        setPendingRows(parsed.rows);
+        setPendingMapping(inferColumnMapping(parsed.headers));
+      } catch (parseError: unknown) {
+        setPendingSubmissionModalError(toErrorMessage(parseError));
+        setPendingHeaders([]);
+        setPendingRows([]);
+        setPendingMapping(createEmptySubmissionMapping());
+      }
       setSubmissionMappingOpen(true);
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
@@ -359,6 +600,9 @@ export function HostSetupWizard({
     event: SyntheticEvent<HTMLFormElement>,
   ): void => {
     event.preventDefault();
+    if (pendingSubmissionModalError !== null) {
+      return;
+    }
     const parsedItems = buildItemsFromRows(pendingRows, pendingMapping);
     const hasFileReferenceMapping = pendingMapping.fileReference.length > 0;
 
@@ -1775,6 +2019,8 @@ export function HostSetupWizard({
         subtitle={`Review detected spreadsheet columns for ${String(pendingRubricRows.length)} imported rows.`}
         maxWidthClass="max-w-lg"
         onClose={() => {
+          clearRubricReparseTimer();
+          setIsReparsingRubric(false);
           setRubricMappingOpen(false);
         }}
       >
@@ -1784,6 +2030,75 @@ export function HostSetupWizard({
               Applying this import will replace the current{" "}
               {rubric.criteria.length} criteria.
             </p>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {pendingRubricSheetNames.length >= 2 && (
+              <div className="form-control">
+                <label htmlFor="rubric-worksheet-select" className="label py-1">
+                  <span className="label-text text-xs">Worksheet</span>
+                </label>
+                <select
+                  id="rubric-worksheet-select"
+                  className="select select-bordered select-sm w-full"
+                  value={pendingRubricSheetName}
+                  onChange={(event) => {
+                    const nextSheet = event.target.value;
+                    setPendingRubricSheetName(nextSheet);
+                    clearRubricReparseTimer();
+                    setIsReparsingRubric(true);
+                    void reparseRubricPreview(
+                      pendingRubricWorkbook,
+                      pendingRubricBytes,
+                      pendingRubricFileName,
+                      nextSheet,
+                      pendingRubricHeaderRowInput,
+                    );
+                  }}
+                >
+                  {pendingRubricSheetNames.map((sheetName) => (
+                    <option key={sheetName} value={sheetName}>
+                      {sheetName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="form-control">
+              <label htmlFor="rubric-header-row-input" className="label py-1">
+                <span className="label-text text-xs">Header Row</span>
+              </label>
+              <input
+                id="rubric-header-row-input"
+                type="number"
+                min={1}
+                step={1}
+                className="input input-bordered input-sm w-full"
+                value={pendingRubricHeaderRowInput}
+                onChange={(event) => {
+                  const nextValue = event.target.value;
+                  setPendingRubricHeaderRowInput(nextValue);
+                  setIsReparsingRubric(true);
+                  clearRubricReparseTimer();
+                  rubricReparseTimerRef.current = window.setTimeout(() => {
+                    rubricReparseTimerRef.current = null;
+                    void reparseRubricPreview(
+                      pendingRubricWorkbook,
+                      pendingRubricBytes,
+                      pendingRubricFileName,
+                      pendingRubricSheetName,
+                      nextValue,
+                    );
+                  }, 150);
+                }}
+              />
+            </div>
+          </div>
+
+          {pendingRubricModalError !== null && (
+            <div role="alert" className="alert alert-error text-xs py-2">
+              <span>{pendingRubricModalError}</span>
+            </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1831,12 +2146,22 @@ export function HostSetupWizard({
               type="button"
               className="btn btn-sm btn-outline"
               onClick={() => {
+                clearRubricReparseTimer();
+                setIsReparsingRubric(false);
                 setRubricMappingOpen(false);
               }}
             >
               Cancel
             </button>
-            <button type="submit" className="btn btn-sm btn-primary">
+            <button
+              type="submit"
+              className="btn btn-sm btn-primary"
+              disabled={
+                isReparsingRubric ||
+                pendingRubricModalError !== null ||
+                pendingRubricHeaders.length === 0
+              }
+            >
               Apply
             </button>
           </div>
@@ -1849,6 +2174,8 @@ export function HostSetupWizard({
         subtitle={`Review detected spreadsheet columns for ${String(pendingRows.length)} imported rows.`}
         maxWidthClass="max-w-lg"
         onClose={() => {
+          clearSubmissionReparseTimer();
+          setIsReparsingSubmission(false);
           setSubmissionMappingOpen(false);
         }}
       >
@@ -1858,6 +2185,81 @@ export function HostSetupWizard({
               Applying this import will replace the current{" "}
               {submissionRows.length} submissions.
             </p>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {pendingSubmissionSheetNames.length >= 2 && (
+              <div className="form-control">
+                <label
+                  htmlFor="submission-worksheet-select"
+                  className="label py-1"
+                >
+                  <span className="label-text text-xs">Worksheet</span>
+                </label>
+                <select
+                  id="submission-worksheet-select"
+                  className="select select-bordered select-sm w-full"
+                  value={pendingSubmissionSheetName}
+                  onChange={(event) => {
+                    const nextSheet = event.target.value;
+                    setPendingSubmissionSheetName(nextSheet);
+                    clearSubmissionReparseTimer();
+                    setIsReparsingSubmission(true);
+                    void reparseSubmissionPreview(
+                      pendingSubmissionWorkbook,
+                      pendingSubmissionBytes,
+                      pendingSubmissionFileName,
+                      nextSheet,
+                      pendingSubmissionHeaderRowInput,
+                    );
+                  }}
+                >
+                  {pendingSubmissionSheetNames.map((sheetName) => (
+                    <option key={sheetName} value={sheetName}>
+                      {sheetName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="form-control">
+              <label
+                htmlFor="submission-header-row-input"
+                className="label py-1"
+              >
+                <span className="label-text text-xs">Header Row</span>
+              </label>
+              <input
+                id="submission-header-row-input"
+                type="number"
+                min={1}
+                step={1}
+                className="input input-bordered input-sm w-full"
+                value={pendingSubmissionHeaderRowInput}
+                onChange={(event) => {
+                  const nextValue = event.target.value;
+                  setPendingSubmissionHeaderRowInput(nextValue);
+                  setIsReparsingSubmission(true);
+                  clearSubmissionReparseTimer();
+                  submissionReparseTimerRef.current = window.setTimeout(() => {
+                    submissionReparseTimerRef.current = null;
+                    void reparseSubmissionPreview(
+                      pendingSubmissionWorkbook,
+                      pendingSubmissionBytes,
+                      pendingSubmissionFileName,
+                      pendingSubmissionSheetName,
+                      nextValue,
+                    );
+                  }, 150);
+                }}
+              />
+            </div>
+          </div>
+
+          {pendingSubmissionModalError !== null && (
+            <div role="alert" className="alert alert-error text-xs py-2">
+              <span>{pendingSubmissionModalError}</span>
+            </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1977,12 +2379,22 @@ export function HostSetupWizard({
               type="button"
               className="btn btn-sm btn-outline"
               onClick={() => {
+                clearSubmissionReparseTimer();
+                setIsReparsingSubmission(false);
                 setSubmissionMappingOpen(false);
               }}
             >
               Cancel
             </button>
-            <button type="submit" className="btn btn-sm btn-primary">
+            <button
+              type="submit"
+              className="btn btn-sm btn-primary"
+              disabled={
+                isReparsingSubmission ||
+                pendingSubmissionModalError !== null ||
+                pendingHeaders.length === 0
+              }
+            >
               Apply
             </button>
           </div>

@@ -1,3 +1,4 @@
+import type ExcelJS from "exceljs";
 import { RubricSchema } from "../model/DomainSchemas";
 import type {
   ColumnMapping,
@@ -17,6 +18,14 @@ export interface ParsedTabularData {
   rows: Record<string, string>[];
 }
 
+/**
+ * Optional worksheet and header row configuration for tabular dataset parsing.
+ */
+export interface TabularParseOptions {
+  sheetName?: string;
+  headerRow?: number;
+}
+
 interface CsvParseState {
   rows: string[][];
   currentRow: string[];
@@ -29,9 +38,15 @@ interface CsvParseState {
  * Parses RFC 4180 CSV text with UTF-8 BOM and multiline quoted field support.
  *
  * @param csvText raw CSV string
- * @returns matrix of rows and cell strings
+ * @returns matrix of non-empty rows and cell strings
  */
 export function parseCsvText(csvText: string): string[][] {
+  return parseCsvRawRows(csvText).filter((row) =>
+    row.some((cell) => cell.trim().length > 0),
+  );
+}
+
+function parseCsvRawRows(csvText: string): string[][] {
   const cleaned = csvText.startsWith("\ufeff") ? csvText.slice(1) : csvText;
   const state: CsvParseState = {
     rows: [],
@@ -50,7 +65,7 @@ export function parseCsvText(csvText: string): string[][] {
     state.rows.push(state.currentRow);
   }
 
-  return state.rows.filter((row) => row.some((cell) => cell.trim().length > 0));
+  return state.rows;
 }
 
 function stepCsvCharacter(text: string, state: CsvParseState): void {
@@ -129,45 +144,248 @@ export function escapeCsvCell(value: string): string {
 }
 
 /**
- * Parses uploaded .csv or .xlsx bytes into normalized column headers and row objects.
+ * Loads raw .xlsx bytes into a reusable ExcelJS Workbook instance.
  *
- * @param bytes raw file bytes
- * @param fileName original file name used to distinguish CSV from XLSX
- * @returns headers list and row dictionaries keyed by header
- * @throws Error when workbook contains no readable rows
+ * @param bytes raw .xlsx file bytes
+ * @returns loaded ExcelJS Workbook
  */
-export async function parseTabularBytes(
+export async function loadXlsxWorkbook(
   bytes: Uint8Array,
-  fileName: string,
-): Promise<ParsedTabularData> {
-  if (fileName.trim().toLowerCase().endsWith(".csv")) {
-    const decoded = new TextDecoder("utf-8").decode(bytes);
-    return matrixToTabularData(parseCsvText(decoded));
-  }
-  return parseXlsxBytes(bytes);
-}
-
-async function parseXlsxBytes(bytes: Uint8Array): Promise<ParsedTabularData> {
+): Promise<ExcelJS.Workbook> {
   const workbook = await createExcelWorkbook();
   const bufferCopy = new Uint8Array(bytes.byteLength);
   bufferCopy.set(bytes);
   await workbook.xlsx.load(bufferCopy.buffer);
-  const sheet = workbook.worksheets[0];
-  if (sheet === undefined) {
-    throw new Error("The spreadsheet contains no worksheets.");
+  return workbook;
+}
+
+/**
+ * Lists worksheet names in an .xlsx workbook in sheet order.
+ *
+ * @param bytes raw .xlsx file bytes
+ * @returns array of worksheet names
+ */
+export async function listXlsxSheetNames(bytes: Uint8Array): Promise<string[]> {
+  const workbook = await loadXlsxWorkbook(bytes);
+  return workbook.worksheets.map((sheet) => sheet.name);
+}
+
+/**
+ * Parses a pre-loaded ExcelJS Workbook using optional worksheet and 1-based header row settings.
+ *
+ * @param workbook loaded ExcelJS Workbook instance
+ * @param options optional worksheet name and 1-based header row number
+ * @returns headers list and row dictionaries keyed by header
+ * @throws Error when worksheet is missing, empty, or headerRow is out of range
+ */
+export function parseLoadedXlsxWorkbook(
+  workbook: ExcelJS.Workbook,
+  options?: TabularParseOptions,
+): ParsedTabularData {
+  const sheet = selectWorksheet(workbook, options?.sheetName);
+  const maxCol = computeWorksheetMaxColumn(sheet);
+  const { rowMap, lastNonEmptyRow } = extractWorksheetRowMap(sheet, maxCol);
+  if (lastNonEmptyRow === 0) {
+    throw new Error("The worksheet contains no readable rows.");
   }
 
-  const matrix: string[][] = [];
-  sheet.eachRow({ includeEmpty: false }, (row) => {
-    const values = row.values;
-    if (!Array.isArray(values)) {
-      return;
+  const headerRowNumber = validateHeaderRowNumber(
+    options?.headerRow,
+    lastNonEmptyRow,
+  );
+  const headerCells =
+    rowMap.get(headerRowNumber) ?? createEmptyDenseRow(maxCol);
+  const dataRows = collectXlsxDataRows(rowMap, headerRowNumber);
+  return normalizedGridToTabularData(headerCells, dataRows);
+}
+
+/**
+ * Parses uploaded .csv or .xlsx bytes into normalized column headers and row objects.
+ *
+ * @param bytes raw file bytes
+ * @param fileName original file name used to distinguish CSV from XLSX
+ * @param options optional worksheet name and 1-based header row number
+ * @returns headers list and row dictionaries keyed by header
+ * @throws Error when workbook contains no readable rows or headerRow is out of range
+ */
+export async function parseTabularBytes(
+  bytes: Uint8Array,
+  fileName: string,
+  options?: TabularParseOptions,
+): Promise<ParsedTabularData> {
+  if (fileName.trim().toLowerCase().endsWith(".csv")) {
+    const decoded = new TextDecoder("utf-8").decode(bytes);
+    return parseCsvWithOptions(decoded, options);
+  }
+  const workbook = await loadXlsxWorkbook(bytes);
+  return parseLoadedXlsxWorkbook(workbook, options);
+}
+
+function parseCsvWithOptions(
+  csvText: string,
+  options?: TabularParseOptions,
+): ParsedTabularData {
+  const rawRows = parseCsvRawRows(csvText);
+  const lastNonEmptyRow = findLastNonEmptyCsvRowNumber(rawRows);
+  if (lastNonEmptyRow === 0) {
+    throw new Error("The dataset file has no header row.");
+  }
+  const headerRowNumber = validateHeaderRowNumber(
+    options?.headerRow,
+    lastNonEmptyRow,
+  );
+  const headerCells = rawRows[headerRowNumber - 1] ?? [];
+  const dataRows = rawRows
+    .slice(headerRowNumber)
+    .filter((row) => row.some((cell) => cell.trim().length > 0));
+  return normalizedGridToTabularData(headerCells, dataRows);
+}
+
+function findLastNonEmptyCsvRowNumber(rawRows: readonly string[][]): number {
+  for (let index = rawRows.length - 1; index >= 0; index -= 1) {
+    const row = rawRows[index];
+    if (row?.some((cell) => cell.trim().length > 0)) {
+      return index + 1;
     }
-    const cells = values.slice(1).map((cell) => formatExcelCellValue(cell));
-    matrix.push(cells);
+  }
+  return 0;
+}
+
+function validateHeaderRowNumber(
+  headerRow: number | undefined,
+  lastNonEmptyRow: number,
+): number {
+  const target = headerRow ?? 1;
+  if (!Number.isInteger(target) || target < 1) {
+    throw new Error(
+      `Header row must be at least 1 (received ${String(target)}).`,
+    );
+  }
+  if (target > lastNonEmptyRow) {
+    throw new Error(
+      `Header row ${String(target)} is out of range. The last non-empty row is ${String(lastNonEmptyRow)}.`,
+    );
+  }
+  return target;
+}
+
+function selectWorksheet(
+  workbook: ExcelJS.Workbook,
+  sheetName: string | undefined,
+): ExcelJS.Worksheet {
+  if (sheetName !== undefined && sheetName.length > 0) {
+    const named = workbook.getWorksheet(sheetName);
+    if (named === undefined) {
+      throw new Error(`Worksheet "${sheetName}" was not found.`);
+    }
+    return named;
+  }
+  const firstSheet = workbook.worksheets[0];
+  if (firstSheet === undefined) {
+    throw new Error("The spreadsheet contains no worksheets.");
+  }
+  return firstSheet;
+}
+
+function computeWorksheetMaxColumn(sheet: ExcelJS.Worksheet): number {
+  let maxCol = sheet.columnCount;
+  sheet.eachRow({ includeEmpty: false }, (row) => {
+    row.eachCell({ includeEmpty: false }, (_cell, colNumber) => {
+      if (colNumber > maxCol) {
+        maxCol = colNumber;
+      }
+    });
+  });
+  return maxCol;
+}
+
+function extractWorksheetRowMap(
+  sheet: ExcelJS.Worksheet,
+  maxCol: number,
+): { rowMap: Map<number, string[]>; lastNonEmptyRow: number } {
+  const rowMap = new Map<number, string[]>();
+  let lastNonEmptyRow = 0;
+
+  sheet.eachRow({ includeEmpty: false }, (row) => {
+    const denseRow = buildDenseExcelRow(row, maxCol);
+    if (denseRow.some((cell) => cell.length > 0)) {
+      rowMap.set(row.number, denseRow);
+      if (row.number > lastNonEmptyRow) {
+        lastNonEmptyRow = row.number;
+      }
+    }
   });
 
-  return matrixToTabularData(matrix);
+  return { rowMap, lastNonEmptyRow };
+}
+
+function buildDenseExcelRow(row: ExcelJS.Row, maxCol: number): string[] {
+  const denseRow: string[] = [];
+  for (let col = 1; col <= maxCol; col += 1) {
+    const cell = row.findCell(col);
+    if (cell === undefined) {
+      denseRow.push("");
+      continue;
+    }
+    const rawValue = cell.isMerged ? cell.master.value : cell.value;
+    denseRow.push(formatExcelCellValue(rawValue));
+  }
+  return denseRow;
+}
+
+function collectXlsxDataRows(
+  rowMap: Map<number, string[]>,
+  headerRowNumber: number,
+): string[][] {
+  const sortedNumbers = Array.from(rowMap.keys()).sort((a, b) => a - b);
+  const dataRows: string[][] = [];
+  for (const rowNumber of sortedNumbers) {
+    if (rowNumber <= headerRowNumber) {
+      continue;
+    }
+    const row = rowMap.get(rowNumber);
+    if (row !== undefined) {
+      dataRows.push(row);
+    }
+  }
+  return dataRows;
+}
+
+function createEmptyDenseRow(length: number): string[] {
+  return Array.from({ length }, () => "");
+}
+
+function normalizedGridToTabularData(
+  headerCells: readonly string[],
+  dataRows: readonly (readonly string[])[],
+): ParsedTabularData {
+  let maxCol = headerCells.length;
+  for (const row of dataRows) {
+    if (row.length > maxCol) {
+      maxCol = row.length;
+    }
+  }
+
+  const activeColumns: number[] = [];
+  for (let col = 0; col < maxCol; col += 1) {
+    const hasHeader = (headerCells[col] ?? "").trim().length > 0;
+    const hasData = dataRows.some((row) => (row[col] ?? "").trim().length > 0);
+    if (hasHeader || hasData) {
+      activeColumns.push(col);
+    }
+  }
+
+  if (activeColumns.length === 0) {
+    throw new Error("The selected header row contains no readable columns.");
+  }
+
+  const projectedHeader = activeColumns.map((col) =>
+    (headerCells[col] ?? "").trim(),
+  );
+  const projectedRows = dataRows.map((row) =>
+    activeColumns.map((col) => (row[col] ?? "").trim()),
+  );
+  return matrixToTabularData([projectedHeader, ...projectedRows]);
 }
 
 function formatExcelCellValue(value: unknown): string {

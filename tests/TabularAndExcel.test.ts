@@ -22,7 +22,10 @@ import {
   buildSubmissionsWorkbookBytes,
   inferColumnMapping,
   inferRubricColumnMapping,
+  listXlsxSheetNames,
+  loadXlsxWorkbook,
   parseCsvText,
+  parseLoadedXlsxWorkbook,
   parseRubricCsv,
   parseRubricJson,
   parseTabularBytes,
@@ -182,6 +185,192 @@ describe("TabularParser and Rules Config", () => {
     expect(parsed.judgesPerItem).toBe(3);
     expect(parsed.aggregation).toBe("trimmed_mean");
     expect(parsed.visibility).toBe("blind");
+  });
+
+  it("supports multi-sheet selection and cached workbook parsing without reloading bytes", async () => {
+    const workbook = await createExcelWorkbook();
+    const overviewSheet = workbook.addWorksheet("Overview");
+    overviewSheet.addRow(["Title", "Spring Contest"]);
+
+    const rubricSheet = workbook.addWorksheet("Rubric");
+    rubricSheet.addRow(["Category", "Name", "Max Score"]);
+    rubricSheet.addRow(["Design", "Visual Polish", 15]);
+
+    const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+    const sheetNames = await listXlsxSheetNames(bytes);
+    expect(sheetNames).toEqual(["Overview", "Rubric"]);
+
+    const loaded = await loadXlsxWorkbook(bytes);
+    const parsedOverview = parseLoadedXlsxWorkbook(loaded, {
+      sheetName: "Overview",
+      headerRow: 1,
+    });
+    expect(parsedOverview.headers).toEqual(["Title", "Spring Contest"]);
+
+    const parsedRubric = parseLoadedXlsxWorkbook(loaded, {
+      sheetName: "Rubric",
+      headerRow: 1,
+    });
+    expect(parsedRubric.headers).toEqual(["Category", "Name", "Max Score"]);
+    expect(parsedRubric.rows).toEqual([
+      { Category: "Design", Name: "Visual Polish", "Max Score": "15" },
+    ]);
+
+    const viaBytes = await parseTabularBytes(bytes, "multi.xlsx", {
+      sheetName: "Rubric",
+      headerRow: 1,
+    });
+    expect(viaBytes.rows).toHaveLength(1);
+    expect(() =>
+      parseLoadedXlsxWorkbook(loaded, { sheetName: "Missing", headerRow: 1 }),
+    ).toThrow(/Worksheet "Missing" was not found/);
+  });
+
+  it("preserves accurate 1-based headerRow numbers for both XLSX and CSV with leading empty rows", async () => {
+    const csv = [
+      "",
+      "Contest Rubric Export",
+      "",
+      "Category,Name,Max Score",
+      "Tech,Architecture,25",
+      "",
+      "Tech,Testing,15",
+    ].join("\n");
+
+    const parsedCsv = await parseTabularBytes(
+      new TextEncoder().encode(csv),
+      "offset.csv",
+      { headerRow: 4 },
+    );
+    expect(parsedCsv.headers).toEqual(["Category", "Name", "Max Score"]);
+    expect(parsedCsv.rows).toEqual([
+      { Category: "Tech", Name: "Architecture", "Max Score": "25" },
+      { Category: "Tech", Name: "Testing", "Max Score": "15" },
+    ]);
+
+    const workbook = await createExcelWorkbook();
+    const sheet = workbook.addWorksheet("OffsetSheet");
+    sheet.getRow(2).getCell(1).value = "Metadata Banner";
+    sheet.getRow(4).values = [undefined, "ID", "Name", "Tag"];
+    sheet.getRow(6).values = [undefined, "S-1", "Team One", "AI"];
+    const xlsxBytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+
+    const parsedXlsx = await parseTabularBytes(xlsxBytes, "offset.xlsx", {
+      headerRow: 4,
+    });
+    expect(parsedXlsx.headers).toEqual(["ID", "Name", "Tag"]);
+    expect(parsedXlsx.rows).toEqual([
+      { ID: "S-1", Name: "Team One", Tag: "AI" },
+    ]);
+  });
+
+  it("normalizes sparse Excel rows, resolves merged cells via master, and drops blank separator columns", async () => {
+    const workbook = await createExcelWorkbook();
+    const sheet = workbook.addWorksheet("MergedSparse");
+
+    sheet.getRow(1).getCell(1).value = "Category";
+    sheet.getRow(1).getCell(2).value = "Criterion";
+    sheet.getRow(1).getCell(4).value = "Max Score";
+    sheet.getRow(1).getCell(5).value = "Notes";
+
+    sheet.getRow(2).getCell(1).value = "Engineering";
+    sheet.getRow(2).getCell(2).value = "Code Quality";
+    sheet.getRow(2).getCell(4).value = 20;
+
+    sheet.getRow(3).getCell(2).value = "Reliability";
+    sheet.getRow(3).getCell(4).value = 15;
+    sheet.getRow(3).getCell(5).value = "Include tests";
+    sheet.mergeCells("A2:A3");
+
+    const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+    const parsed = await parseTabularBytes(bytes, "merged.xlsx");
+
+    expect(parsed.headers).toEqual([
+      "Category",
+      "Criterion",
+      "Max Score",
+      "Notes",
+    ]);
+    expect(parsed.rows).toEqual([
+      {
+        Category: "Engineering",
+        Criterion: "Code Quality",
+        "Max Score": "20",
+        Notes: "",
+      },
+      {
+        Category: "Engineering",
+        Criterion: "Reliability",
+        "Max Score": "15",
+        Notes: "Include tests",
+      },
+    ]);
+  });
+
+  it("resolves horizontal merged header cells via master and drops blank separator columns in CSV", async () => {
+    const workbook = await createExcelWorkbook();
+    const sheet = workbook.addWorksheet("HorizontalMerge");
+    sheet.getRow(1).getCell(1).value = "Evaluation";
+    sheet.getRow(1).getCell(3).value = "Max Score";
+    sheet.mergeCells("A1:B1");
+    sheet.getRow(2).getCell(1).value = "Design";
+    sheet.getRow(2).getCell(2).value = "Clarity";
+    sheet.getRow(2).getCell(3).value = 20;
+
+    const xlsxBytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+    const parsedXlsx = await parseTabularBytes(
+      xlsxBytes,
+      "horizontal-merge.xlsx",
+    );
+    expect(parsedXlsx.headers).toEqual([
+      "Evaluation",
+      "Evaluation (2)",
+      "Max Score",
+    ]);
+    expect(parsedXlsx.rows).toEqual([
+      {
+        Evaluation: "Design",
+        "Evaluation (2)": "Clarity",
+        "Max Score": "20",
+      },
+    ]);
+
+    const csv = [
+      "Header Banner,,,",
+      "",
+      "ID,,Name,Tag",
+      "SUB-1,,Alice,AI",
+    ].join("\r\n");
+    const parsedCsv = await parseTabularBytes(
+      new TextEncoder().encode(csv),
+      "separator.csv",
+      { headerRow: 3 },
+    );
+    expect(parsedCsv.headers).toEqual(["ID", "Name", "Tag"]);
+    expect(parsedCsv.rows).toEqual([{ ID: "SUB-1", Name: "Alice", Tag: "AI" }]);
+  });
+
+  it("throws clear errors when headerRow is out of range for CSV or XLSX", async () => {
+    const csvBytes = new TextEncoder().encode("ID,Name\n1,Alice\n");
+    await expect(
+      parseTabularBytes(csvBytes, "bounds.csv", { headerRow: 0 }),
+    ).rejects.toThrow(/at least 1/);
+    await expect(
+      parseTabularBytes(csvBytes, "bounds.csv", { headerRow: 5 }),
+    ).rejects.toThrow(/out of range/i);
+
+    const workbook = await createExcelWorkbook();
+    const sheet = workbook.addWorksheet("Data");
+    sheet.addRow(["ID", "Name"]);
+    sheet.addRow(["1", "Alice"]);
+    const xlsxBytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+
+    await expect(
+      parseTabularBytes(xlsxBytes, "bounds.xlsx", { headerRow: -1 }),
+    ).rejects.toThrow(/at least 1/);
+    await expect(
+      parseTabularBytes(xlsxBytes, "bounds.xlsx", { headerRow: 3 }),
+    ).rejects.toThrow(/out of range/i);
   });
 });
 
