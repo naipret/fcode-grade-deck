@@ -401,6 +401,7 @@ export function DiffView({
     snapshot.config.rules,
   );
   const totalCriteria = snapshot.config.rubric.criteria.length;
+  const gradingLocked = snapshot.config.rules.gradingLocked === true;
 
   return (
     <div className="space-y-4">
@@ -439,6 +440,10 @@ export function DiffView({
             <button
               type="button"
               className="btn btn-sm btn-primary"
+              disabled={gradingLocked}
+              title={
+                gradingLocked ? "Grading is locked by the host." : undefined
+              }
               onClick={() => {
                 onRegradeItem(selectedItem);
               }}
@@ -577,9 +582,16 @@ export function DiffView({
             >
               <div className="card-body p-4 gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-sm truncate">
-                    {judgeLabels.get(grade.id) ?? grade.judgeName} (
-                    {grade.totalScore})
+                  <span
+                    className="font-semibold text-sm flex items-center min-w-0"
+                    title={`${judgeLabels.get(grade.id) ?? grade.judgeName} (${String(grade.totalScore)})`}
+                  >
+                    <span className="truncate">
+                      {judgeLabels.get(grade.id) ?? grade.judgeName}
+                    </span>
+                    <span className="shrink-0 tabular-nums ml-1">
+                      ({grade.totalScore})
+                    </span>
                   </span>
                   {isHost && (
                     <button

@@ -15,6 +15,7 @@ import type {
   RoomSnapshot,
   VisibilityMode,
 } from "../../model/DomainTypes";
+import { toErrorMessage } from "../../util/GuardHelper";
 import { HelpTooltip } from "../components/HelpTooltip";
 
 /**
@@ -167,9 +168,7 @@ export function ManageSettingsTab({
       setIsSettingsDirty(false);
       onStatusMessage("Room settings saved.");
     } catch (error: unknown) {
-      onActionError(
-        error instanceof Error ? error.message : "Failed to save settings.",
-      );
+      onActionError(toErrorMessage(error));
     } finally {
       onBusyChange(false);
     }

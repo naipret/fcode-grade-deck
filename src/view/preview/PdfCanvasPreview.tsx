@@ -4,13 +4,16 @@ import * as pdfjsLib from "pdfjs-dist";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { toErrorMessage } from "../../util/GuardHelper";
+import { formatByteSize } from "../../util/MediaHelper";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface PdfCanvasPreviewProps {
   bytes: Uint8Array;
   fileName: string;
+  byteLength: number;
   blobUrl: string;
+  allowOpenInNewTab: boolean;
 }
 
 interface PdfLoadResult {
@@ -34,7 +37,9 @@ const SCALE_STEP = 0.25;
 export default function PdfCanvasPreview({
   bytes,
   fileName,
+  byteLength,
   blobUrl,
+  allowOpenInNewTab,
 }: PdfCanvasPreviewProps): ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -222,8 +227,15 @@ export default function PdfCanvasPreview({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-base-200/60">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-base-200 border-b border-base-300 text-xs shrink-0">
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-base-200 border-b border-base-300 text-xs shrink-0">
+        <span
+          className="font-mono truncate max-w-44 xl:max-w-64"
+          title={`${fileName} · ${formatByteSize(byteLength)}`}
+        >
+          {fileName} · {formatByteSize(byteLength)}
+        </span>
+
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             className="btn btn-xs btn-outline"
@@ -234,7 +246,7 @@ export default function PdfCanvasPreview({
           >
             Prev
           </button>
-          <span className="font-mono px-1">
+          <span className="font-mono px-1 whitespace-nowrap">
             Page {clampedPage} of {pageCount}
           </span>
           <button
@@ -247,9 +259,9 @@ export default function PdfCanvasPreview({
           >
             Next
           </button>
-        </div>
 
-        <div className="flex items-center gap-1.5">
+          <span className="hidden sm:inline-block w-px h-4 bg-base-300 mx-0.5" />
+
           <button
             type="button"
             className={`btn btn-xs ${fitWidth ? "btn-primary" : "btn-outline"}`}
@@ -286,18 +298,38 @@ export default function PdfCanvasPreview({
           >
             +
           </button>
+
+          <span className="hidden sm:inline-block w-px h-4 bg-base-300 mx-0.5" />
+
+          {allowOpenInNewTab && (
+            <a
+              href={blobUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-xs btn-outline"
+            >
+              Open
+            </a>
+          )}
+          <a
+            href={blobUrl}
+            download={fileName}
+            className="btn btn-xs btn-primary"
+          >
+            Download
+          </a>
         </div>
       </div>
 
       {renderError.length > 0 && (
-        <div className="px-3.5 py-2 bg-error/15 text-error text-xs border-b border-error/30">
+        <div className="px-3.5 py-2 bg-error/15 text-error text-xs border-b border-error/30 shrink-0">
           Page render warning: {renderError}
         </div>
       )}
 
       <div
         ref={containerRef}
-        className="flex-1 min-h-[60vh] overflow-auto p-4 flex justify-center items-start"
+        className="flex-1 min-h-0 overflow-auto p-4 flex justify-center items-start"
       >
         <canvas
           ref={canvasRef}

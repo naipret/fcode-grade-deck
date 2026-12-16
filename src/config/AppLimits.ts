@@ -39,6 +39,11 @@ export const MAX_ITEM_TAG_LENGTH = 24;
 export const MAX_EXTERNAL_URL_LENGTH = 2048;
 
 /**
+ * Maximum character length for rubric criterion categories.
+ */
+export const MAX_CRITERION_CATEGORY_LENGTH = 60;
+
+/**
  * Maximum character length for rubric criterion names.
  */
 export const MAX_CRITERION_NAME_LENGTH = 80;

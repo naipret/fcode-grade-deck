@@ -1,12 +1,14 @@
 import { useState, type JSX, type SyntheticEvent } from "react";
 import {
+  MAX_CRITERION_CATEGORY_LENGTH,
   MAX_CRITERION_NAME_LENGTH,
   MAX_CRITERION_TEXT_LENGTH,
-  MAX_ITEM_TAG_LENGTH,
   MAX_ROOM_TITLE_LENGTH,
 } from "../../config/AppLimits";
 import type { RoomController } from "../../controller/RoomController";
 import type { Criterion, RoomSnapshot, Rubric } from "../../model/DomainTypes";
+import { toErrorMessage } from "../../util/GuardHelper";
+import { CharacterCount } from "../components/CharacterCount";
 
 interface CriterionDraft {
   readonly id: string;
@@ -75,10 +77,24 @@ export function ManageRubricTab({
     );
   };
 
+  const hasLengthError =
+    rubricName.length > MAX_ROOM_TITLE_LENGTH ||
+    rubricDescription.length > MAX_CRITERION_TEXT_LENGTH ||
+    criteriaDrafts.some(
+      (entry) =>
+        entry.name.length > MAX_CRITERION_NAME_LENGTH ||
+        entry.category.length > MAX_CRITERION_CATEGORY_LENGTH ||
+        entry.description.length > MAX_CRITERION_TEXT_LENGTH ||
+        entry.notes.length > MAX_CRITERION_TEXT_LENGTH,
+    );
+
   const handleSaveRubric = async (
     event: SyntheticEvent<HTMLFormElement>,
   ): Promise<void> => {
     event.preventDefault();
+    if (hasLengthError) {
+      return;
+    }
     onClearFeedback();
 
     const trimmedRubricName = rubricName.trim();
@@ -115,9 +131,7 @@ export function ManageRubricTab({
       setIsDirty(false);
       onStatusMessage("Rubric text updated.");
     } catch (error: unknown) {
-      onActionError(
-        error instanceof Error ? error.message : "Failed to update rubric.",
-      );
+      onActionError(toErrorMessage(error));
     } finally {
       onBusyChange(false);
     }
@@ -128,24 +142,22 @@ export function ManageRubricTab({
       onSubmit={(event) => void handleSaveRubric(event)}
       className="space-y-4"
     >
-      <div className="alert alert-info text-xs">
-        <span>
-          Only text fields can be edited mid-session. Criterion identifiers,
-          order, and score bounds remain locked to preserve existing grades.
-        </span>
-      </div>
-
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div className="form-control">
           <label className="label py-1" htmlFor="manage-rubric-name">
             <span className="label-text text-xs font-medium">Rubric Name</span>
+            <CharacterCount
+              current={rubricName.length}
+              max={MAX_ROOM_TITLE_LENGTH}
+            />
           </label>
           <input
             id="manage-rubric-name"
             type="text"
-            className="input input-bordered input-sm w-full"
+            className={`input input-bordered input-sm w-full ${
+              rubricName.length > MAX_ROOM_TITLE_LENGTH ? "input-error" : ""
+            }`}
             value={rubricName}
-            maxLength={MAX_ROOM_TITLE_LENGTH}
             onChange={(event) => {
               setRubricName(event.target.value);
               setIsDirty(true);
@@ -158,13 +170,20 @@ export function ManageRubricTab({
             <span className="label-text text-xs font-medium">
               Rubric Description
             </span>
+            <CharacterCount
+              current={rubricDescription.length}
+              max={MAX_CRITERION_TEXT_LENGTH}
+            />
           </label>
           <input
             id="manage-rubric-description"
             type="text"
-            className="input input-bordered input-sm w-full"
+            className={`input input-bordered input-sm w-full ${
+              rubricDescription.length > MAX_CRITERION_TEXT_LENGTH
+                ? "input-error"
+                : ""
+            }`}
             value={rubricDescription}
-            maxLength={MAX_CRITERION_TEXT_LENGTH}
             onChange={(event) => {
               setRubricDescription(event.target.value);
               setIsDirty(true);
@@ -195,13 +214,20 @@ export function ManageRubricTab({
                   htmlFor={`manage-criterion-name-${criterion.id}`}
                 >
                   <span className="label-text text-xs">Name</span>
+                  <CharacterCount
+                    current={criterion.name.length}
+                    max={MAX_CRITERION_NAME_LENGTH}
+                  />
                 </label>
                 <input
                   id={`manage-criterion-name-${criterion.id}`}
                   type="text"
-                  className="input input-bordered input-sm w-full"
+                  className={`input input-bordered input-sm w-full ${
+                    criterion.name.length > MAX_CRITERION_NAME_LENGTH
+                      ? "input-error"
+                      : ""
+                  }`}
                   value={criterion.name}
-                  maxLength={MAX_CRITERION_NAME_LENGTH}
                   onChange={(event) => {
                     updateCriterionField(
                       criterion.id,
@@ -218,13 +244,20 @@ export function ManageRubricTab({
                   htmlFor={`manage-criterion-category-${criterion.id}`}
                 >
                   <span className="label-text text-xs">Category</span>
+                  <CharacterCount
+                    current={criterion.category.length}
+                    max={MAX_CRITERION_CATEGORY_LENGTH}
+                  />
                 </label>
                 <input
                   id={`manage-criterion-category-${criterion.id}`}
                   type="text"
-                  className="input input-bordered input-sm w-full"
+                  className={`input input-bordered input-sm w-full ${
+                    criterion.category.length > MAX_CRITERION_CATEGORY_LENGTH
+                      ? "input-error"
+                      : ""
+                  }`}
                   value={criterion.category}
-                  maxLength={MAX_ITEM_TAG_LENGTH}
                   onChange={(event) => {
                     updateCriterionField(
                       criterion.id,
@@ -243,13 +276,20 @@ export function ManageRubricTab({
                   htmlFor={`manage-criterion-desc-${criterion.id}`}
                 >
                   <span className="label-text text-xs">Description</span>
+                  <CharacterCount
+                    current={criterion.description.length}
+                    max={MAX_CRITERION_TEXT_LENGTH}
+                  />
                 </label>
                 <textarea
                   id={`manage-criterion-desc-${criterion.id}`}
                   rows={2}
-                  className="textarea textarea-bordered text-xs w-full resize-y"
+                  className={`textarea textarea-bordered text-xs w-full resize-y ${
+                    criterion.description.length > MAX_CRITERION_TEXT_LENGTH
+                      ? "textarea-error"
+                      : ""
+                  }`}
                   value={criterion.description}
-                  maxLength={MAX_CRITERION_TEXT_LENGTH}
                   onChange={(event) => {
                     updateCriterionField(
                       criterion.id,
@@ -265,13 +305,20 @@ export function ManageRubricTab({
                   htmlFor={`manage-criterion-notes-${criterion.id}`}
                 >
                   <span className="label-text text-xs">Notes</span>
+                  <CharacterCount
+                    current={criterion.notes.length}
+                    max={MAX_CRITERION_TEXT_LENGTH}
+                  />
                 </label>
                 <textarea
                   id={`manage-criterion-notes-${criterion.id}`}
                   rows={2}
-                  className="textarea textarea-bordered text-xs w-full resize-y"
+                  className={`textarea textarea-bordered text-xs w-full resize-y ${
+                    criterion.notes.length > MAX_CRITERION_TEXT_LENGTH
+                      ? "textarea-error"
+                      : ""
+                  }`}
                   value={criterion.notes}
-                  maxLength={MAX_CRITERION_TEXT_LENGTH}
                   onChange={(event) => {
                     updateCriterionField(
                       criterion.id,
@@ -290,7 +337,7 @@ export function ManageRubricTab({
         <button
           type="submit"
           className="btn btn-sm btn-primary"
-          disabled={isBusy}
+          disabled={isBusy || hasLengthError}
         >
           {isBusy ? "Saving..." : "Save Rubric"}
         </button>

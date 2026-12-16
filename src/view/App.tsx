@@ -56,6 +56,10 @@ export function App(): ReactElement {
     "dashboard" | "grading" | "diff" | "manage"
   >("dashboard");
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const [preGradingCollapsed, setPreGradingCollapsed] = useState<
+    boolean | null
+  >(null);
+  const [wasGradingActive, setWasGradingActive] = useState<boolean>(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [colorScheme, setColorScheme] = useState<ResolvedColorScheme>(() =>
     getResolvedColorScheme(),
@@ -183,6 +187,17 @@ export function App(): ReactElement {
     route.name === "room" && activeRoomSection === "grading";
   const showManageNav =
     route.name === "room" && (isHost || transportMode === "http");
+
+  if (isGradingActive !== wasGradingActive) {
+    setWasGradingActive(isGradingActive);
+    if (isGradingActive) {
+      setPreGradingCollapsed(sidebarCollapsed);
+      setSidebarCollapsed(true);
+    } else if (preGradingCollapsed !== null) {
+      setSidebarCollapsed(preGradingCollapsed);
+      setPreGradingCollapsed(null);
+    }
+  }
 
   return (
     <div className="min-h-screen flex bg-base-200 text-base-content relative">

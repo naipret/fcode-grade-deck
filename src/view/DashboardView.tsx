@@ -424,12 +424,6 @@ export function DashboardView({
         />
       </div>
 
-      {gradingLocked && (
-        <div role="status" className="alert alert-warning text-xs">
-          <span>Grading is locked by the host.</span>
-        </div>
-      )}
-
       {notice !== null && (
         <div role="status" className="alert alert-info text-xs">
           <span>{notice}</span>
@@ -614,20 +608,24 @@ export function DashboardView({
                               );
                             },
                           ).length;
-                        const reviewLabel =
+                        const scoreSuffix =
                           scoredCount < row.totalCriteria
-                            ? `${label}: ${String(grade.totalScore)} (${String(scoredCount)}/${String(row.totalCriteria)})`
-                            : `${label}: ${String(grade.totalScore)}`;
+                            ? `: ${String(grade.totalScore)} (${String(scoredCount)}/${String(row.totalCriteria)})`
+                            : `: ${String(grade.totalScore)}`;
+                        const reviewLabel = `${label}${scoreSuffix}`;
                         return (
                           <div
                             key={grade.id}
                             className="flex items-center gap-1.5"
                           >
                             <span
-                              className="badge badge-neutral badge-sm font-mono whitespace-nowrap max-w-48 truncate"
+                              className="badge badge-neutral badge-sm font-mono max-w-48 inline-flex items-center"
                               title={reviewLabel}
                             >
-                              {reviewLabel}
+                              <span className="truncate min-w-0">{label}</span>
+                              <span className="shrink-0 tabular-nums">
+                                {scoreSuffix}
+                              </span>
                             </span>
                           </div>
                         );
@@ -637,8 +635,14 @@ export function DashboardView({
                       )}
                       {!isConcurrentMode && row.activeLock !== undefined && (
                         <div className="flex items-center gap-1.5">
-                          <span className="badge badge-secondary badge-sm font-mono">
-                            {row.activeLock.judgeName}: Locked
+                          <span
+                            className="badge badge-secondary badge-sm font-mono max-w-48 inline-flex items-center"
+                            title={`${row.activeLock.judgeName}: Locked`}
+                          >
+                            <span className="truncate min-w-0">
+                              {row.activeLock.judgeName}
+                            </span>
+                            <span className="shrink-0">: Locked</span>
                           </span>
                           {isHost && (
                             <button
@@ -685,16 +689,16 @@ export function DashboardView({
                   </td>
                   <td>
                     {row.passStatus === null && (
-                      <div className="flex flex-col items-start">
-                        <span className="badge badge-ghost badge-sm w-16 justify-center">
-                          Pending
-                        </span>
-                        {row.isCoverageIncomplete && (
-                          <span className="text-[10px] opacity-65 mt-0.5 tabular-nums">
-                            {row.coveredCriteria}/{row.totalCriteria} criteria
-                          </span>
-                        )}
-                      </div>
+                      <span
+                        className="badge badge-ghost badge-sm w-16 justify-center"
+                        title={
+                          row.isCoverageIncomplete
+                            ? `${String(row.coveredCriteria)} of ${String(row.totalCriteria)} criteria scored`
+                            : undefined
+                        }
+                      >
+                        Pending
+                      </span>
                     )}
                     {row.passStatus === true && (
                       <span className="badge badge-primary badge-sm w-16 justify-center">

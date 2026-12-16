@@ -175,9 +175,6 @@ export function HomePage({
           <h2 className="text-2xl font-bold tracking-tight truncate">
             Welcome, {displayName}
           </h2>
-          <p className="text-sm text-base-content/75 mt-1">
-            Create a grading room or join an active session.
-          </p>
         </div>
         <button
           type="button"

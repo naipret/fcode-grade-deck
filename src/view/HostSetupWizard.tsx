@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ReactElement, SyntheticEvent } from "react";
 import type ExcelJS from "exceljs";
 import {
+  MAX_CRITERION_CATEGORY_LENGTH,
   MAX_CRITERION_NAME_LENGTH,
   MAX_CRITERION_TEXT_LENGTH,
   MAX_ITEM_EMAIL_LENGTH,
@@ -57,6 +58,7 @@ import {
   serializeRubricCsv,
   serializeSubmissionsCsv,
 } from "../util/TabularParser";
+import { CharacterCount } from "./components/CharacterCount";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { HelpTooltip } from "./components/HelpTooltip";
 import { ModalDialog } from "./components/ModalDialog";
@@ -74,8 +76,16 @@ interface HostSetupWizardProps {
 type WizardStep = 1 | 2 | 3;
 
 interface EditableSubmissionRow {
+  rowKey: string;
   item: SubmissionItem;
   attachedFile: File | null;
+}
+
+let nextSubmissionRowKeyCounter = 1;
+
+function createSubmissionRowKey(): string {
+  nextSubmissionRowKeyCounter += 1;
+  return `sub-row-${String(Date.now())}-${String(nextSubmissionRowKeyCounter)}`;
 }
 
 function createInitialRubric(): Rubric {
@@ -160,6 +170,9 @@ export function HostSetupWizard({
   const [hostPassword, setHostPassword] = useState<string>("");
 
   const [rubric, setRubric] = useState<Rubric>(() => createInitialRubric());
+  const [minScoreDrafts, setMinScoreDrafts] = useState<Record<string, string>>(
+    {},
+  );
   const [submissionRows, setSubmissionRows] = useState<EditableSubmissionRow[]>(
     [],
   );
@@ -617,6 +630,7 @@ export function HostSetupWizard({
       }
       setSubmissionRows(
         parsedItems.map((item) => ({
+          rowKey: createSubmissionRowKey(),
           item,
           attachedFile: fileByItemId.get(item.id) ?? null,
         })),
@@ -634,6 +648,7 @@ export function HostSetupWizard({
     if (hasFileReferenceMapping) {
       setSubmissionRows(
         parsedItems.map((item) => ({
+          rowKey: createSubmissionRowKey(),
           item,
           attachedFile: null,
         })),
@@ -656,6 +671,7 @@ export function HostSetupWizard({
     }
     setSubmissionRows(
       parsedItems.map((item) => ({
+        rowKey: createSubmissionRowKey(),
         item,
         attachedFile: fileByItemId.get(item.id) ?? null,
       })),
@@ -739,6 +755,7 @@ export function HostSetupWizard({
     }
 
     const updatedExisting = submissionRows.map((row) => ({
+      rowKey: row.rowKey,
       item: row.item,
       attachedFile: matchedMap.get(row.item.id) ?? row.attachedFile,
     }));
@@ -747,6 +764,7 @@ export function HostSetupWizard({
       matchResult.unmatchedFiles.map((file) => {
         const derived = deriveNameFromFilename(file.name);
         return {
+          rowKey: createSubmissionRowKey(),
           item: {
             id: derived.id,
             name: derived.name,
@@ -779,6 +797,7 @@ export function HostSetupWizard({
       prev.map((row, idx) =>
         idx === targetIndex
           ? {
+              rowKey: row.rowKey,
               item: { ...row.item, fileReference: file.name },
               attachedFile: file,
             }
@@ -792,6 +811,7 @@ export function HostSetupWizard({
     setSubmissionRows((prev) => [
       ...prev,
       {
+        rowKey: createSubmissionRowKey(),
         item: {
           id: `ITEM-${String(nextNum)}`,
           name: `Submission ${String(nextNum)}`,
@@ -863,7 +883,11 @@ export function HostSetupWizard({
         JSON.stringify(backup.config.rules.iceServers, null, 2),
       );
       setSubmissionRows(
-        backup.items.map((item) => ({ item, attachedFile: null })),
+        backup.items.map((item) => ({
+          rowKey: createSubmissionRowKey(),
+          item,
+          attachedFile: null,
+        })),
       );
       setStatusMessage(`Loaded backup ${backup.config.roomId}.`);
     } catch (error: unknown) {
@@ -965,10 +989,57 @@ export function HostSetupWizard({
     }
   };
 
+  const stepOneHasFieldErrors = useMemo(() => {
+    if (
+      title.length > MAX_ROOM_TITLE_LENGTH ||
+      rubric.name.length > MAX_ROOM_TITLE_LENGTH ||
+      rubric.description.length > MAX_CRITERION_TEXT_LENGTH
+    ) {
+      return true;
+    }
+    for (const criterion of rubric.criteria) {
+      if (
+        criterion.name.length > MAX_CRITERION_NAME_LENGTH ||
+        criterion.category.length > MAX_CRITERION_CATEGORY_LENGTH ||
+        criterion.description.length > MAX_CRITERION_TEXT_LENGTH ||
+        criterion.notes.length > MAX_CRITERION_TEXT_LENGTH
+      ) {
+        return true;
+      }
+      const draft = minScoreDrafts[criterion.id];
+      if (
+        draft !== undefined &&
+        (draft === "-" || draft === "." || draft === "-." || draft === "")
+      ) {
+        return true;
+      }
+      if (
+        criterion.minScore !== null &&
+        criterion.minScore > criterion.maxScore
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [minScoreDrafts, rubric, title]);
+
+  const stepTwoHasFieldErrors = useMemo(() => {
+    return submissionRows.some(
+      ({ item }) =>
+        item.id.length > MAX_ITEM_ID_LENGTH ||
+        item.name.length > MAX_ITEM_NAME_LENGTH ||
+        item.email.length > MAX_ITEM_EMAIL_LENGTH ||
+        item.tag.length > MAX_ITEM_TAG_LENGTH,
+    );
+  }, [submissionRows]);
+
   const validateWizardStep = (targetStep: WizardStep): string | null => {
     if (targetStep === 1) {
       if (title.trim().length === 0) {
         return "Enter a room title in Step 1 before continuing.";
+      }
+      if (rubric.name.trim().length === 0) {
+        return "Enter a rubric name in Step 1 before continuing.";
       }
       if (password.trim().length === 0 || hostPassword.trim().length === 0) {
         return "Enter both passwords in Step 1 before continuing.";
@@ -982,9 +1053,17 @@ export function HostSetupWizard({
       if (rubric.criteria.length === 0) {
         return "Add at least one rubric criterion in Step 1.";
       }
+      if (stepOneHasFieldErrors) {
+        return "Fix highlighted fields in Step 1 before continuing.";
+      }
     }
-    if (targetStep === 2 && submissionRows.length === 0) {
-      return "Add or upload at least one submission in Step 2.";
+    if (targetStep === 2) {
+      if (submissionRows.length === 0) {
+        return "Add or upload at least one submission in Step 2.";
+      }
+      if (stepTwoHasFieldErrors) {
+        return "Fix highlighted fields in Step 2 before continuing.";
+      }
     }
     return null;
   };
@@ -1017,9 +1096,6 @@ export function HostSetupWizard({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold">Create Room</h2>
-          <p className="text-xs opacity-70 mt-0.5">
-            Configure your rubric, attach submissions, and launch the room.
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs font-mono px-2.5 py-1 rounded-md bg-base-100 border border-base-300 opacity-80">
@@ -1121,12 +1197,17 @@ export function HostSetupWizard({
                       *
                     </span>
                   </span>
+                  <CharacterCount
+                    current={title.length}
+                    max={MAX_ROOM_TITLE_LENGTH}
+                  />
                 </label>
                 <input
                   id="host-room-title"
                   type="text"
-                  maxLength={MAX_ROOM_TITLE_LENGTH}
-                  className="input input-bordered w-full"
+                  className={`input input-bordered w-full ${
+                    title.length > MAX_ROOM_TITLE_LENGTH ? "input-error" : ""
+                  }`}
                   required
                   value={title}
                   onChange={(event) => {
@@ -1184,6 +1265,68 @@ export function HostSetupWizard({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-base-300 pt-4">
+              <div className="form-control">
+                <label htmlFor="host-rubric-name" className="label py-1">
+                  <span className="label-text text-xs font-medium">
+                    Rubric Name{" "}
+                    <span className="text-error" aria-hidden="true">
+                      *
+                    </span>
+                  </span>
+                  <CharacterCount
+                    current={rubric.name.length}
+                    max={MAX_ROOM_TITLE_LENGTH}
+                  />
+                </label>
+                <input
+                  id="host-rubric-name"
+                  type="text"
+                  className={`input input-bordered input-sm w-full ${
+                    rubric.name.length > MAX_ROOM_TITLE_LENGTH
+                      ? "input-error"
+                      : ""
+                  }`}
+                  required
+                  value={rubric.name}
+                  onChange={(event) => {
+                    setRubric((prev) => ({
+                      ...prev,
+                      name: event.target.value,
+                    }));
+                  }}
+                />
+              </div>
+              <div className="form-control">
+                <label htmlFor="host-rubric-description" className="label py-1">
+                  <span className="label-text text-xs font-medium">
+                    Rubric Description
+                  </span>
+                  <CharacterCount
+                    current={rubric.description.length}
+                    max={MAX_CRITERION_TEXT_LENGTH}
+                  />
+                </label>
+                <input
+                  id="host-rubric-description"
+                  type="text"
+                  className={`input input-bordered input-sm w-full ${
+                    rubric.description.length > MAX_CRITERION_TEXT_LENGTH
+                      ? "input-error"
+                      : ""
+                  }`}
+                  placeholder="Optional rubric overview..."
+                  value={rubric.description}
+                  onChange={(event) => {
+                    setRubric((prev) => ({
+                      ...prev,
+                      description: event.target.value,
+                    }));
+                  }}
+                />
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-base-300 pt-4">
               <span className="text-sm font-semibold">
                 Criteria ({rubric.criteria.length})
@@ -1229,121 +1372,251 @@ export function HostSetupWizard({
             </div>
 
             <div className="space-y-3">
-              {rubric.criteria.map((criterion, index) => (
-                <div
-                  key={criterion.id}
-                  className="bg-base-200 border border-base-300 rounded-xl p-4 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <input
-                      type="text"
-                      maxLength={MAX_CRITERION_NAME_LENGTH}
-                      className="input input-bordered input-sm flex-1 min-w-48 font-semibold"
-                      placeholder="Criterion"
-                      aria-label={`Criterion ${String(index + 1)}`}
-                      value={criterion.name}
-                      onChange={(event) => {
-                        handleCriterionUpdate(index, {
-                          name: event.target.value,
-                        });
-                      }}
-                    />
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs opacity-70">Min</span>
-                      <input
-                        type="text"
-                        className="input input-bordered input-sm w-20 font-mono text-right"
-                        aria-label={`Minimum score for criterion ${String(index + 1)}`}
-                        value={
-                          criterion.minScore === null
-                            ? "?"
-                            : String(criterion.minScore)
-                        }
-                        onChange={(event) => {
-                          const raw = event.target.value.trim();
-                          if (raw === "?") {
-                            handleCriterionUpdate(index, { minScore: null });
-                            return;
-                          }
-                          const parsed = Number(raw);
-                          if (Number.isFinite(parsed)) {
-                            handleCriterionUpdate(index, { minScore: parsed });
-                          }
+              {rubric.criteria.map((criterion, index) => {
+                const minDraft = minScoreDrafts[criterion.id];
+                const minDisplay =
+                  minDraft ??
+                  (criterion.minScore === null
+                    ? "?"
+                    : String(criterion.minScore));
+                const minInvalid =
+                  (minDraft !== undefined &&
+                    (minDraft === "-" ||
+                      minDraft === "." ||
+                      minDraft === "-." ||
+                      minDraft === "")) ||
+                  (criterion.minScore !== null &&
+                    criterion.minScore > criterion.maxScore);
+                return (
+                  <div
+                    key={criterion.id}
+                    className="bg-base-200 border border-base-300 rounded-xl p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-end gap-2.5">
+                      <div className="form-control flex-1 min-w-44">
+                        <label className="label py-0.5">
+                          <span className="label-text text-xs opacity-70">
+                            Name
+                          </span>
+                          <CharacterCount
+                            current={criterion.name.length}
+                            max={MAX_CRITERION_NAME_LENGTH}
+                          />
+                        </label>
+                        <input
+                          type="text"
+                          className={`input input-bordered input-sm w-full font-semibold ${
+                            criterion.name.length > MAX_CRITERION_NAME_LENGTH
+                              ? "input-error"
+                              : ""
+                          }`}
+                          placeholder="Criterion"
+                          aria-label={`Criterion ${String(index + 1)}`}
+                          value={criterion.name}
+                          onChange={(event) => {
+                            handleCriterionUpdate(index, {
+                              name: event.target.value,
+                            });
+                          }}
+                        />
+                      </div>
+                      <div className="form-control w-40">
+                        <label className="label py-0.5">
+                          <span className="label-text text-xs opacity-70">
+                            Category
+                          </span>
+                          <CharacterCount
+                            current={criterion.category.length}
+                            max={MAX_CRITERION_CATEGORY_LENGTH}
+                          />
+                        </label>
+                        <input
+                          type="text"
+                          className={`input input-bordered input-sm w-full ${
+                            criterion.category.length >
+                            MAX_CRITERION_CATEGORY_LENGTH
+                              ? "input-error"
+                              : ""
+                          }`}
+                          placeholder="General"
+                          aria-label={`Category for criterion ${String(index + 1)}`}
+                          value={criterion.category}
+                          onChange={(event) => {
+                            handleCriterionUpdate(index, {
+                              category: event.target.value,
+                            });
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs opacity-70">Min</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          className={`input input-bordered input-sm w-20 font-mono text-right ${
+                            minInvalid ? "input-error" : ""
+                          }`}
+                          aria-label={`Minimum score for criterion ${String(index + 1)}`}
+                          value={minDisplay}
+                          onChange={(event) => {
+                            const raw = event.target.value.trim();
+                            if (raw === "?") {
+                              setMinScoreDrafts((prev) =>
+                                Object.fromEntries(
+                                  Object.entries(prev).filter(
+                                    ([key]) => key !== criterion.id,
+                                  ),
+                                ),
+                              );
+                              handleCriterionUpdate(index, { minScore: null });
+                              return;
+                            }
+                            if (
+                              raw !== "" &&
+                              raw !== "-" &&
+                              raw !== "." &&
+                              raw !== "-." &&
+                              !/^-?\d*\.?\d*$/.test(raw)
+                            ) {
+                              return;
+                            }
+                            setMinScoreDrafts((prev) => ({
+                              ...prev,
+                              [criterion.id]: raw,
+                            }));
+                            if (
+                              raw !== "" &&
+                              raw !== "-" &&
+                              raw !== "." &&
+                              raw !== "-."
+                            ) {
+                              const parsed = Number(raw);
+                              if (Number.isFinite(parsed)) {
+                                handleCriterionUpdate(index, {
+                                  minScore: parsed,
+                                });
+                              }
+                            }
+                          }}
+                          onBlur={() => {
+                            setMinScoreDrafts((prev) => {
+                              const currentDraft = prev[criterion.id];
+                              if (
+                                currentDraft !== undefined &&
+                                (currentDraft === "-" ||
+                                  currentDraft === "." ||
+                                  currentDraft === "-." ||
+                                  currentDraft === "")
+                              ) {
+                                return prev;
+                              }
+                              return Object.fromEntries(
+                                Object.entries(prev).filter(
+                                  ([key]) => key !== criterion.id,
+                                ),
+                              );
+                            });
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs opacity-70">Max</span>
+                        <input
+                          type="number"
+                          step="any"
+                          min={0}
+                          className={`input input-bordered input-sm w-20 font-mono text-right ${
+                            criterion.minScore !== null &&
+                            criterion.minScore > criterion.maxScore
+                              ? "input-error"
+                              : ""
+                          }`}
+                          aria-label={`Maximum score for criterion ${String(index + 1)}`}
+                          value={criterion.maxScore}
+                          onChange={(event) => {
+                            const parsed = Number(event.target.value);
+                            if (Number.isFinite(parsed) && parsed >= 0) {
+                              handleCriterionUpdate(index, {
+                                maxScore: parsed,
+                              });
+                            }
+                          }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-outline btn-error"
+                        onClick={() => {
+                          handleRemoveCriterion(index);
                         }}
-                      />
+                      >
+                        Remove
+                      </button>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs opacity-70">Max</span>
-                      <input
-                        type="number"
-                        step="any"
-                        min={0}
-                        className="input input-bordered input-sm w-20 font-mono text-right"
-                        aria-label={`Maximum score for criterion ${String(index + 1)}`}
-                        value={criterion.maxScore}
-                        onChange={(event) => {
-                          const parsed = Number(event.target.value);
-                          if (Number.isFinite(parsed) && parsed >= 0) {
-                            handleCriterionUpdate(index, { maxScore: parsed });
-                          }
-                        }}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline btn-error"
-                      onClick={() => {
-                        handleRemoveCriterion(index);
-                      }}
-                    >
-                      Remove
-                    </button>
-                  </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs opacity-70 mb-1">
-                        Description
-                      </label>
-                      <textarea
-                        rows={3}
-                        maxLength={MAX_CRITERION_TEXT_LENGTH}
-                        className="textarea textarea-bordered w-full text-xs resize-y leading-relaxed"
-                        placeholder="Criterion description..."
-                        value={criterion.description}
-                        onChange={(event) => {
-                          handleCriterionUpdate(index, {
-                            description: event.target.value,
-                          });
-                        }}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs opacity-70 mb-1">
-                        Notes
-                      </label>
-                      <textarea
-                        rows={3}
-                        maxLength={MAX_CRITERION_TEXT_LENGTH}
-                        className="textarea textarea-bordered w-full text-xs resize-y leading-relaxed"
-                        placeholder="Scoring notes or penalties..."
-                        value={criterion.notes}
-                        onChange={(event) => {
-                          handleCriterionUpdate(index, {
-                            notes: event.target.value,
-                          });
-                        }}
-                      />
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-xs opacity-70">
+                            Description
+                          </label>
+                          <CharacterCount
+                            current={criterion.description.length}
+                            max={MAX_CRITERION_TEXT_LENGTH}
+                          />
+                        </div>
+                        <textarea
+                          rows={3}
+                          className={`textarea textarea-bordered w-full text-xs resize-y leading-relaxed ${
+                            criterion.description.length >
+                            MAX_CRITERION_TEXT_LENGTH
+                              ? "textarea-error"
+                              : ""
+                          }`}
+                          placeholder="Criterion description..."
+                          value={criterion.description}
+                          onChange={(event) => {
+                            handleCriterionUpdate(index, {
+                              description: event.target.value,
+                            });
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-xs opacity-70">Notes</label>
+                          <CharacterCount
+                            current={criterion.notes.length}
+                            max={MAX_CRITERION_TEXT_LENGTH}
+                          />
+                        </div>
+                        <textarea
+                          rows={3}
+                          className={`textarea textarea-bordered w-full text-xs resize-y leading-relaxed ${
+                            criterion.notes.length > MAX_CRITERION_TEXT_LENGTH
+                              ? "textarea-error"
+                              : ""
+                          }`}
+                          placeholder="Scoring notes or penalties..."
+                          value={criterion.notes}
+                          onChange={(event) => {
+                            handleCriterionUpdate(index, {
+                              notes: event.target.value,
+                            });
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="flex justify-end pt-1">
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
+                disabled={stepOneHasFieldErrors}
                 onClick={() => {
                   handleStepChange(2);
                 }}
@@ -1379,15 +1652,9 @@ export function HostSetupWizard({
               onChange={handleReplaceRowFile}
             />
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-semibold">
-                  Submissions ({submissionRows.length} items, {attachedCount}{" "}
-                  files)
-                </div>
-                <div className="text-xs opacity-70">
-                  Upload files directly and fill candidate details inline, or
-                  import a spreadsheet.
-                </div>
+              <div className="text-sm font-semibold">
+                Submissions ({submissionRows.length} items, {attachedCount}{" "}
+                files)
               </div>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -1447,9 +1714,9 @@ export function HostSetupWizard({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {submissionRows.map(({ item, attachedFile }, index) => (
+                {submissionRows.map(({ rowKey, item, attachedFile }, index) => (
                   <div
-                    key={`${item.id}-${String(index)}`}
+                    key={rowKey}
                     className="bg-base-200 border border-base-300 rounded-xl p-3 space-y-2.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1488,58 +1755,110 @@ export function HostSetupWizard({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                      <input
-                        type="text"
-                        maxLength={MAX_ITEM_ID_LENGTH}
-                        className="input input-bordered input-xs font-mono sm:col-span-2"
-                        placeholder="ID"
-                        aria-label={`ID for row ${String(index + 1)}`}
-                        value={item.id}
-                        onChange={(event) => {
-                          handleUpdateSubmissionField(index, {
-                            id: event.target.value,
-                          });
-                        }}
-                      />
-                      <input
-                        type="text"
-                        maxLength={MAX_ITEM_NAME_LENGTH}
-                        className="input input-bordered input-xs sm:col-span-4"
-                        placeholder="Name"
-                        aria-label={`Name for row ${String(index + 1)}`}
-                        value={item.name}
-                        onChange={(event) => {
-                          handleUpdateSubmissionField(index, {
-                            name: event.target.value,
-                          });
-                        }}
-                      />
-                      <input
-                        type="email"
-                        maxLength={MAX_ITEM_EMAIL_LENGTH}
-                        className="input input-bordered input-xs sm:col-span-4"
-                        placeholder="Email"
-                        aria-label={`Email for row ${String(index + 1)}`}
-                        value={item.email}
-                        onChange={(event) => {
-                          handleUpdateSubmissionField(index, {
-                            email: event.target.value,
-                          });
-                        }}
-                      />
-                      <input
-                        type="text"
-                        maxLength={MAX_ITEM_TAG_LENGTH}
-                        className="input input-bordered input-xs sm:col-span-2"
-                        placeholder="Tag"
-                        aria-label={`Tag for row ${String(index + 1)}`}
-                        value={item.tag}
-                        onChange={(event) => {
-                          handleUpdateSubmissionField(index, {
-                            tag: event.target.value,
-                          });
-                        }}
-                      />
+                      <div className="sm:col-span-2 space-y-0.5">
+                        <input
+                          type="text"
+                          className={`input input-bordered input-xs font-mono w-full ${
+                            item.id.length > MAX_ITEM_ID_LENGTH
+                              ? "input-error"
+                              : ""
+                          }`}
+                          placeholder="ID"
+                          aria-label={`ID for row ${String(index + 1)}`}
+                          value={item.id}
+                          onChange={(event) => {
+                            handleUpdateSubmissionField(index, {
+                              id: event.target.value,
+                            });
+                          }}
+                        />
+                        {item.id.length > MAX_ITEM_ID_LENGTH && (
+                          <div className="flex justify-end">
+                            <CharacterCount
+                              current={item.id.length}
+                              max={MAX_ITEM_ID_LENGTH}
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <div className="sm:col-span-4 space-y-0.5">
+                        <input
+                          type="text"
+                          className={`input input-bordered input-xs w-full ${
+                            item.name.length > MAX_ITEM_NAME_LENGTH
+                              ? "input-error"
+                              : ""
+                          }`}
+                          placeholder="Name"
+                          aria-label={`Name for row ${String(index + 1)}`}
+                          value={item.name}
+                          onChange={(event) => {
+                            handleUpdateSubmissionField(index, {
+                              name: event.target.value,
+                            });
+                          }}
+                        />
+                        {item.name.length > MAX_ITEM_NAME_LENGTH && (
+                          <div className="flex justify-end">
+                            <CharacterCount
+                              current={item.name.length}
+                              max={MAX_ITEM_NAME_LENGTH}
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <div className="sm:col-span-4 space-y-0.5">
+                        <input
+                          type="email"
+                          className={`input input-bordered input-xs w-full ${
+                            item.email.length > MAX_ITEM_EMAIL_LENGTH
+                              ? "input-error"
+                              : ""
+                          }`}
+                          placeholder="Email"
+                          aria-label={`Email for row ${String(index + 1)}`}
+                          value={item.email}
+                          onChange={(event) => {
+                            handleUpdateSubmissionField(index, {
+                              email: event.target.value,
+                            });
+                          }}
+                        />
+                        {item.email.length > MAX_ITEM_EMAIL_LENGTH && (
+                          <div className="flex justify-end">
+                            <CharacterCount
+                              current={item.email.length}
+                              max={MAX_ITEM_EMAIL_LENGTH}
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <div className="sm:col-span-2 space-y-0.5">
+                        <input
+                          type="text"
+                          className={`input input-bordered input-xs w-full ${
+                            item.tag.length > MAX_ITEM_TAG_LENGTH
+                              ? "input-error"
+                              : ""
+                          }`}
+                          placeholder="Tag"
+                          aria-label={`Tag for row ${String(index + 1)}`}
+                          value={item.tag}
+                          onChange={(event) => {
+                            handleUpdateSubmissionField(index, {
+                              tag: event.target.value,
+                            });
+                          }}
+                        />
+                        {item.tag.length > MAX_ITEM_TAG_LENGTH && (
+                          <div className="flex justify-end">
+                            <CharacterCount
+                              current={item.tag.length}
+                              max={MAX_ITEM_TAG_LENGTH}
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1559,6 +1878,7 @@ export function HostSetupWizard({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
+                disabled={stepTwoHasFieldErrors}
                 onClick={() => {
                   handleStepChange(3);
                 }}
@@ -2035,7 +2355,9 @@ export function HostSetupWizard({
               <button
                 type="submit"
                 className="btn btn-primary btn-sm"
-                disabled={isSubmitting}
+                disabled={
+                  isSubmitting || stepOneHasFieldErrors || stepTwoHasFieldErrors
+                }
               >
                 {isSubmitting ? "Launching..." : "Launch"}
               </button>
@@ -2437,7 +2759,6 @@ export function HostSetupWizard({
         title={
           exportTarget === "rubric" ? "Export Rubric" : "Export Submissions"
         }
-        subtitle="Choose a spreadsheet format for export."
         onClose={() => {
           setExportTarget(null);
         }}
@@ -2476,7 +2797,7 @@ export function HostSetupWizard({
           <div className="flex justify-end pt-2">
             <button
               type="button"
-              className="btn btn-sm btn-ghost"
+              className="btn btn-sm btn-outline"
               disabled={isExporting}
               onClick={() => {
                 setExportTarget(null);

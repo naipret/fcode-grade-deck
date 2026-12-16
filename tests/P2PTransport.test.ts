@@ -765,7 +765,7 @@ describe("P2PRoomTransport", () => {
         ...created.config.rubric,
         criteria: [],
       }),
-    ).rejects.toThrow(/added or removed/i);
+    ).rejects.toThrow(/too_small|>=1/i);
 
     const updatedRubricSnapshot = await hostTransport.updateRubric({
       ...created.config.rubric,

@@ -269,36 +269,51 @@ export function RoomWorkspacePage({
     );
   }
 
-  const renderConnectionBanner = (): ReactElement | null => {
-    if (connectionStatus === "reconnecting") {
-      return (
-        <div role="status" className="alert alert-warning text-xs mb-4">
-          <span>Reconnecting...</span>
-        </div>
-      );
+  const isGradingLocked = snapshot.config.rules.gradingLocked === true;
+
+  const renderWorkspaceBanners = (compact = false): ReactElement | null => {
+    const spacingClass = compact ? "" : "mb-4";
+    const hasConnectionBanner =
+      connectionStatus === "reconnecting" ||
+      connectionStatus === "disconnected";
+    if (!hasConnectionBanner && !isGradingLocked) {
+      return null;
     }
-    if (connectionStatus === "disconnected") {
-      return (
-        <div
-          role="alert"
-          className="alert alert-error text-xs mb-4 flex items-center justify-between gap-2"
-        >
-          <span>Disconnected from the room. Reconnect to resume syncing.</span>
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            onClick={() => {
-              void controller.leaveRoom().then(() => {
-                setSnapshot(null);
-              });
-            }}
+    return (
+      <div className={`space-y-2 shrink-0 ${spacingClass}`.trim()}>
+        {connectionStatus === "reconnecting" && (
+          <div role="status" className="alert alert-warning text-xs">
+            <span>Reconnecting...</span>
+          </div>
+        )}
+        {connectionStatus === "disconnected" && (
+          <div
+            role="alert"
+            className="alert alert-error text-xs flex items-center justify-between gap-2"
           >
-            Reconnect
-          </button>
-        </div>
-      );
-    }
-    return null;
+            <span>
+              Disconnected from the room. Reconnect to resume syncing.
+            </span>
+            <button
+              type="button"
+              className="btn btn-xs btn-outline"
+              onClick={() => {
+                void controller.leaveRoom().then(() => {
+                  setSnapshot(null);
+                });
+              }}
+            >
+              Reconnect
+            </button>
+          </div>
+        )}
+        {isGradingLocked && (
+          <div role="status" className="alert alert-warning text-xs">
+            <span>Grading is locked by the host.</span>
+          </div>
+        )}
+      </div>
+    );
   };
 
   if (subView.kind === "grading") {
@@ -307,8 +322,8 @@ export function RoomWorkspacePage({
     );
     if (activeItem !== undefined) {
       return (
-        <>
-          {renderConnectionBanner()}
+        <div className="flex flex-col gap-3 lg:h-[calc(100vh-5.5rem)]">
+          {renderWorkspaceBanners(true)}
           <GradingView
             key={activeItem.id}
             controller={controller}
@@ -324,7 +339,7 @@ export function RoomWorkspacePage({
               setSubView({ kind: "dashboard" });
             }}
           />
-        </>
+        </div>
       );
     }
   }
@@ -332,7 +347,7 @@ export function RoomWorkspacePage({
   if (subView.kind === "manage") {
     return (
       <>
-        {renderConnectionBanner()}
+        {renderWorkspaceBanners()}
         <ManageView
           controller={controller}
           snapshot={snapshot}
@@ -357,7 +372,7 @@ export function RoomWorkspacePage({
     if (activeItem !== undefined) {
       return (
         <>
-          {renderConnectionBanner()}
+          {renderWorkspaceBanners()}
           <DiffView
             key={activeItem.id}
             controller={controller}
@@ -384,7 +399,7 @@ export function RoomWorkspacePage({
   if (subView.kind === "global_diff") {
     return (
       <>
-        {renderConnectionBanner()}
+        {renderWorkspaceBanners()}
         <DiffView
           controller={controller}
           snapshot={snapshot}
@@ -408,7 +423,7 @@ export function RoomWorkspacePage({
 
   return (
     <div className="space-y-4">
-      {renderConnectionBanner()}
+      {renderWorkspaceBanners(true)}
       <DashboardView
         controller={controller}
         snapshot={snapshot}

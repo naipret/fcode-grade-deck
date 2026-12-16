@@ -2,6 +2,7 @@ import { useState, type JSX, type SyntheticEvent } from "react";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "../config/AppLimits";
 import type { RoomController } from "../controller/RoomController";
 import type { RoomRules, RoomSnapshot } from "../model/DomainTypes";
+import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ModalDialog } from "./components/ModalDialog";
 import { PasswordInput } from "./components/PasswordInput";
@@ -65,9 +66,7 @@ export function ManageView({
       setHostPassword("");
       onHostAuthenticated();
     } catch (error: unknown) {
-      setAuthError(
-        error instanceof Error ? error.message : "Host authentication failed.",
-      );
+      setAuthError(toErrorMessage(error));
     } finally {
       setIsAuthenticating(false);
     }
@@ -131,7 +130,7 @@ export function ManageView({
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                className="btn btn-sm btn-ghost"
+                className="btn btn-sm btn-outline"
                 onClick={onBackToDashboard}
               >
                 Cancel
@@ -170,11 +169,7 @@ export function ManageView({
           : "Grading is now unlocked for judges.",
       );
     } catch (error: unknown) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : "Failed to update grading lock.",
-      );
+      setActionError(toErrorMessage(error));
     } finally {
       setIsBusy(false);
     }
@@ -188,11 +183,7 @@ export function ManageView({
       setUnlockAllOpen(false);
       setStatusMessage("Released all active item locks.");
     } catch (error: unknown) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : "Failed to release item locks.",
-      );
+      setActionError(toErrorMessage(error));
     } finally {
       setIsBusy(false);
     }
@@ -214,9 +205,7 @@ export function ManageView({
       setExportDialogOpen(false);
       setStatusMessage("Exported workbook.");
     } catch (error: unknown) {
-      setActionError(
-        error instanceof Error ? error.message : "Failed to export workbook.",
-      );
+      setActionError(toErrorMessage(error));
     } finally {
       setIsBusy(false);
     }
@@ -238,11 +227,7 @@ export function ManageView({
       setExportDialogOpen(false);
       setStatusMessage("Exported CSV archive.");
     } catch (error: unknown) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : "Failed to export CSV archive.",
-      );
+      setActionError(toErrorMessage(error));
     } finally {
       setIsBusy(false);
     }
@@ -261,9 +246,7 @@ export function ManageView({
       );
       setStatusMessage("Downloaded room backup.");
     } catch (error: unknown) {
-      setActionError(
-        error instanceof Error ? error.message : "Failed to export backup.",
-      );
+      setActionError(toErrorMessage(error));
     } finally {
       setIsBusy(false);
     }
@@ -271,100 +254,99 @@ export function ManageView({
 
   return (
     <div className="space-y-4">
-      <SectionCard
-        title="Room Management"
-        description="Manage judges, rules, submissions, and rubric text."
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className={`btn btn-sm ${isGradingLocked ? "btn-primary" : "btn-outline"}`}
-              disabled={isBusy}
-              onClick={() => void handleToggleGradingLock()}
-            >
-              {isGradingLocked ? "Unlock Grading" : "Lock Grading"}
-            </button>
-            {!isConcurrentMode && (
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                disabled={isBusy || snapshot.locks.length === 0}
-                onClick={() => {
-                  setUnlockAllOpen(true);
-                }}
-              >
-                Unlock All ({snapshot.locks.length})
-              </button>
-            )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl font-bold">Room Management</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={`btn btn-sm ${isGradingLocked ? "btn-primary" : "btn-outline"}`}
+            disabled={isBusy}
+            onClick={() => void handleToggleGradingLock()}
+          >
+            {isGradingLocked ? "Unlock Grading" : "Lock Grading"}
+          </button>
+          {!isConcurrentMode && (
             <button
               type="button"
               className="btn btn-sm btn-outline"
-              disabled={isBusy}
+              disabled={isBusy || snapshot.locks.length === 0}
               onClick={() => {
-                setExportDialogOpen(true);
+                setUnlockAllOpen(true);
               }}
             >
-              Export
+              Unlock All ({snapshot.locks.length})
             </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              disabled={isBusy}
-              onClick={() => void handleExportBackup()}
-            >
-              Backup
-            </button>
-          </div>
-        }
-      >
-        <div className="flex flex-wrap items-center gap-2 border-b border-base-300 pb-3">
-          {(["judges", "settings", "submissions", "rubric"] as const).map(
-            (tab) => (
-              <button
-                key={tab}
-                type="button"
-                className={`btn btn-sm ${activeTab === tab ? "btn-primary" : "btn-ghost"}`}
-                onClick={() => {
-                  clearFeedback();
-                  setActiveTab(tab);
-                }}
-              >
-                {tab === "judges"
-                  ? "Judges"
-                  : tab === "settings"
-                    ? "Settings"
-                    : tab === "submissions"
-                      ? "Submissions"
-                      : "Rubric"}
-              </button>
-            ),
           )}
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            disabled={isBusy}
+            onClick={() => {
+              setExportDialogOpen(true);
+            }}
+          >
+            Export
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            disabled={isBusy}
+            onClick={() => void handleExportBackup()}
+          >
+            Backup
+          </button>
         </div>
+      </div>
 
-        {statusMessage !== null && (
-          <div className="alert alert-success text-xs">{statusMessage}</div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-base-300 pb-3">
+        {(["judges", "settings", "submissions", "rubric"] as const).map(
+          (tab) => (
+            <button
+              key={tab}
+              type="button"
+              className={`btn btn-sm ${activeTab === tab ? "btn-primary" : "btn-ghost"}`}
+              onClick={() => {
+                clearFeedback();
+                setActiveTab(tab);
+              }}
+            >
+              {tab === "judges"
+                ? "Judges"
+                : tab === "settings"
+                  ? "Settings"
+                  : tab === "submissions"
+                    ? "Submissions"
+                    : "Rubric"}
+            </button>
+          ),
         )}
-        {actionError !== null && (
-          <div className="alert alert-error text-xs">{actionError}</div>
-        )}
+      </div>
 
-        {activeTab === "judges" && (
-          <ManageJudgesTab
-            controller={controller}
-            snapshot={snapshot}
-            judgeName={judgeName}
-            judgeId={judgeId}
-            isHost={isHost}
-            isBusy={isBusy}
-            isConcurrentMode={isConcurrentMode}
-            onBusyChange={setIsBusy}
-            onStatusMessage={setStatusMessage}
-            onActionError={setActionError}
-            onClearFeedback={clearFeedback}
-          />
-        )}
+      {statusMessage !== null && (
+        <div className="alert alert-success text-xs">{statusMessage}</div>
+      )}
+      {actionError !== null && (
+        <div className="alert alert-error text-xs">{actionError}</div>
+      )}
 
-        {activeTab === "settings" && (
+      {activeTab === "judges" && (
+        <ManageJudgesTab
+          controller={controller}
+          snapshot={snapshot}
+          judgeName={judgeName}
+          judgeId={judgeId}
+          isHost={isHost}
+          isBusy={isBusy}
+          isConcurrentMode={isConcurrentMode}
+          onBusyChange={setIsBusy}
+          onStatusMessage={setStatusMessage}
+          onActionError={setActionError}
+          onClearFeedback={clearFeedback}
+        />
+      )}
+
+      {activeTab === "settings" && (
+        <div className="bg-base-100 rounded-xl border border-base-300 p-4">
           <ManageSettingsTab
             controller={controller}
             snapshot={snapshot}
@@ -374,22 +356,24 @@ export function ManageView({
             onActionError={setActionError}
             onClearFeedback={clearFeedback}
           />
-        )}
+        </div>
+      )}
 
-        {activeTab === "submissions" && (
-          <ManageSubmissionsTab
-            controller={controller}
-            snapshot={snapshot}
-            isBusy={isBusy}
-            isConcurrentMode={isConcurrentMode}
-            onBusyChange={setIsBusy}
-            onStatusMessage={setStatusMessage}
-            onActionError={setActionError}
-            onClearFeedback={clearFeedback}
-          />
-        )}
+      {activeTab === "submissions" && (
+        <ManageSubmissionsTab
+          controller={controller}
+          snapshot={snapshot}
+          isBusy={isBusy}
+          isConcurrentMode={isConcurrentMode}
+          onBusyChange={setIsBusy}
+          onStatusMessage={setStatusMessage}
+          onActionError={setActionError}
+          onClearFeedback={clearFeedback}
+        />
+      )}
 
-        {activeTab === "rubric" && (
+      {activeTab === "rubric" && (
+        <div className="bg-base-100 rounded-xl border border-base-300 p-4">
           <ManageRubricTab
             controller={controller}
             snapshot={snapshot}
@@ -399,8 +383,8 @@ export function ManageView({
             onActionError={setActionError}
             onClearFeedback={clearFeedback}
           />
-        )}
-      </SectionCard>
+        </div>
+      )}
 
       <ConfirmDialog
         open={unlockAllOpen}
@@ -459,7 +443,7 @@ export function ManageView({
           <div className="flex justify-end pt-2">
             <button
               type="button"
-              className="btn btn-sm btn-ghost"
+              className="btn btn-sm btn-outline"
               disabled={isBusy}
               onClick={() => {
                 setExportDialogOpen(false);

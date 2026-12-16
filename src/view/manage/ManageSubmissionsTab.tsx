@@ -12,7 +12,9 @@ import type {
   RoomSnapshot,
   SubmissionItem,
 } from "../../model/DomainTypes";
+import { toErrorMessage } from "../../util/GuardHelper";
 import { detectMediaKind, resolveMimeType } from "../../util/MediaHelper";
+import { CharacterCount } from "../components/CharacterCount";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ModalDialog } from "../components/ModalDialog";
 import { SortableHeader } from "../components/SortableHeader";
@@ -149,9 +151,7 @@ export function ManageSubmissionsTab({
       setAddDialogOpen(false);
       onStatusMessage(`Added submission ${trimmedId}.`);
     } catch (error: unknown) {
-      setAddError(
-        error instanceof Error ? error.message : "Failed to add submission.",
-      );
+      setAddError(toErrorMessage(error));
     } finally {
       onBusyChange(false);
     }
@@ -229,9 +229,7 @@ export function ManageSubmissionsTab({
       setEditFile(null);
       onStatusMessage(`Updated submission ${editingItem.id}.`);
     } catch (error: unknown) {
-      setEditError(
-        error instanceof Error ? error.message : "Failed to update submission.",
-      );
+      setEditError(toErrorMessage(error));
     } finally {
       onBusyChange(false);
     }
@@ -250,9 +248,7 @@ export function ManageSubmissionsTab({
       onStatusMessage(`Deleted submission ${target.id}.`);
     } catch (error: unknown) {
       setDeletingItem(null);
-      onActionError(
-        error instanceof Error ? error.message : "Failed to delete submission.",
-      );
+      onActionError(toErrorMessage(error));
     } finally {
       onBusyChange(false);
     }
@@ -302,6 +298,19 @@ export function ManageSubmissionsTab({
     editingItem !== null &&
     snapshot.locks.some((lock) => lock.itemId === editingItem.id);
 
+  const addHasLengthError =
+    newItemId.length > MAX_ITEM_ID_LENGTH ||
+    newItemName.length > MAX_ITEM_NAME_LENGTH ||
+    newItemEmail.length > MAX_ITEM_EMAIL_LENGTH ||
+    newItemTag.length > MAX_ITEM_TAG_LENGTH ||
+    newItemUrl.length > MAX_EXTERNAL_URL_LENGTH;
+
+  const editHasLengthError =
+    editName.length > MAX_ITEM_NAME_LENGTH ||
+    editEmail.length > MAX_ITEM_EMAIL_LENGTH ||
+    editTag.length > MAX_ITEM_TAG_LENGTH ||
+    editUrl.length > MAX_EXTERNAL_URL_LENGTH;
+
   const deletingReviewCount =
     deletingItem !== null
       ? snapshot.grades.filter((grade) => grade.itemId === deletingItem.id)
@@ -335,7 +344,7 @@ export function ManageSubmissionsTab({
         </button>
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-base-300">
+      <div className="overflow-x-auto bg-base-100 rounded-xl border border-base-300">
         <table className="table table-sm w-full">
           <thead className="bg-base-200 text-xs uppercase tracking-wider">
             <tr>
@@ -444,7 +453,6 @@ export function ManageSubmissionsTab({
       <ModalDialog
         open={addDialogOpen}
         title="Add Submission"
-        subtitle="Add a new item or upload an attachment."
         onClose={() => {
           setAddDialogOpen(false);
           setAddError(null);
@@ -464,79 +472,106 @@ export function ManageSubmissionsTab({
             <div className="form-control">
               <label className="label py-1" htmlFor="add-item-id">
                 <span className="label-text text-xs">ID</span>
+                <CharacterCount
+                  current={newItemId.length}
+                  max={MAX_ITEM_ID_LENGTH}
+                />
               </label>
               <input
                 id="add-item-id"
                 type="text"
-                className="input input-bordered input-sm w-full"
+                className={`input input-bordered input-sm w-full ${
+                  newItemId.length > MAX_ITEM_ID_LENGTH ? "input-error" : ""
+                }`}
                 value={newItemId}
                 onChange={(event) => {
                   setNewItemId(event.target.value);
                 }}
-                maxLength={MAX_ITEM_ID_LENGTH}
                 required
               />
             </div>
             <div className="form-control">
               <label className="label py-1" htmlFor="add-item-name">
                 <span className="label-text text-xs">Name</span>
+                <CharacterCount
+                  current={newItemName.length}
+                  max={MAX_ITEM_NAME_LENGTH}
+                />
               </label>
               <input
                 id="add-item-name"
                 type="text"
-                className="input input-bordered input-sm w-full"
+                className={`input input-bordered input-sm w-full ${
+                  newItemName.length > MAX_ITEM_NAME_LENGTH ? "input-error" : ""
+                }`}
                 value={newItemName}
                 onChange={(event) => {
                   setNewItemName(event.target.value);
                 }}
-                maxLength={MAX_ITEM_NAME_LENGTH}
                 required
               />
             </div>
             <div className="form-control">
               <label className="label py-1" htmlFor="add-item-email">
                 <span className="label-text text-xs">Email</span>
+                <CharacterCount
+                  current={newItemEmail.length}
+                  max={MAX_ITEM_EMAIL_LENGTH}
+                />
               </label>
               <input
                 id="add-item-email"
                 type="email"
-                className="input input-bordered input-sm w-full"
+                className={`input input-bordered input-sm w-full ${
+                  newItemEmail.length > MAX_ITEM_EMAIL_LENGTH
+                    ? "input-error"
+                    : ""
+                }`}
                 value={newItemEmail}
                 onChange={(event) => {
                   setNewItemEmail(event.target.value);
                 }}
-                maxLength={MAX_ITEM_EMAIL_LENGTH}
               />
             </div>
             <div className="form-control">
               <label className="label py-1" htmlFor="add-item-tag">
                 <span className="label-text text-xs">Tag</span>
+                <CharacterCount
+                  current={newItemTag.length}
+                  max={MAX_ITEM_TAG_LENGTH}
+                />
               </label>
               <input
                 id="add-item-tag"
                 type="text"
-                className="input input-bordered input-sm w-full"
+                className={`input input-bordered input-sm w-full ${
+                  newItemTag.length > MAX_ITEM_TAG_LENGTH ? "input-error" : ""
+                }`}
                 value={newItemTag}
                 onChange={(event) => {
                   setNewItemTag(event.target.value);
                 }}
-                maxLength={MAX_ITEM_TAG_LENGTH}
               />
             </div>
           </div>
           <div className="form-control">
             <label className="label py-1" htmlFor="add-item-url">
               <span className="label-text text-xs">External Link</span>
+              <CharacterCount
+                current={newItemUrl.length}
+                max={MAX_EXTERNAL_URL_LENGTH}
+              />
             </label>
             <input
               id="add-item-url"
               type="url"
-              className="input input-bordered input-sm w-full"
+              className={`input input-bordered input-sm w-full ${
+                newItemUrl.length > MAX_EXTERNAL_URL_LENGTH ? "input-error" : ""
+              }`}
               value={newItemUrl}
               onChange={(event) => {
                 setNewItemUrl(event.target.value);
               }}
-              maxLength={MAX_EXTERNAL_URL_LENGTH}
             />
           </div>
           <div className="form-control">
@@ -570,7 +605,7 @@ export function ManageSubmissionsTab({
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              className="btn btn-sm btn-ghost"
+              className="btn btn-sm btn-outline"
               onClick={() => {
                 setAddDialogOpen(false);
                 setNewItemFile(null);
@@ -581,7 +616,7 @@ export function ManageSubmissionsTab({
             <button
               type="submit"
               className="btn btn-sm btn-primary"
-              disabled={isBusy}
+              disabled={isBusy || addHasLengthError}
             >
               Add
             </button>
@@ -610,16 +645,21 @@ export function ManageSubmissionsTab({
           <div className="form-control">
             <label className="label py-1" htmlFor="edit-item-name">
               <span className="label-text text-xs">Name</span>
+              <CharacterCount
+                current={editName.length}
+                max={MAX_ITEM_NAME_LENGTH}
+              />
             </label>
             <input
               id="edit-item-name"
               type="text"
-              className="input input-bordered input-sm w-full"
+              className={`input input-bordered input-sm w-full ${
+                editName.length > MAX_ITEM_NAME_LENGTH ? "input-error" : ""
+              }`}
               value={editName}
               onChange={(event) => {
                 setEditName(event.target.value);
               }}
-              maxLength={MAX_ITEM_NAME_LENGTH}
               required
             />
           </div>
@@ -627,47 +667,62 @@ export function ManageSubmissionsTab({
             <div className="form-control">
               <label className="label py-1" htmlFor="edit-item-email">
                 <span className="label-text text-xs">Email</span>
+                <CharacterCount
+                  current={editEmail.length}
+                  max={MAX_ITEM_EMAIL_LENGTH}
+                />
               </label>
               <input
                 id="edit-item-email"
                 type="email"
-                className="input input-bordered input-sm w-full"
+                className={`input input-bordered input-sm w-full ${
+                  editEmail.length > MAX_ITEM_EMAIL_LENGTH ? "input-error" : ""
+                }`}
                 value={editEmail}
                 onChange={(event) => {
                   setEditEmail(event.target.value);
                 }}
-                maxLength={MAX_ITEM_EMAIL_LENGTH}
               />
             </div>
             <div className="form-control">
               <label className="label py-1" htmlFor="edit-item-tag">
                 <span className="label-text text-xs">Tag</span>
+                <CharacterCount
+                  current={editTag.length}
+                  max={MAX_ITEM_TAG_LENGTH}
+                />
               </label>
               <input
                 id="edit-item-tag"
                 type="text"
-                className="input input-bordered input-sm w-full"
+                className={`input input-bordered input-sm w-full ${
+                  editTag.length > MAX_ITEM_TAG_LENGTH ? "input-error" : ""
+                }`}
                 value={editTag}
                 onChange={(event) => {
                   setEditTag(event.target.value);
                 }}
-                maxLength={MAX_ITEM_TAG_LENGTH}
               />
             </div>
           </div>
           <div className="form-control">
             <label className="label py-1" htmlFor="edit-item-url">
               <span className="label-text text-xs">External Link</span>
+              <CharacterCount
+                current={editUrl.length}
+                max={MAX_EXTERNAL_URL_LENGTH}
+              />
             </label>
             <input
               id="edit-item-url"
               type="url"
-              className="input input-bordered input-sm w-full"
+              className={`input input-bordered input-sm w-full ${
+                editUrl.length > MAX_EXTERNAL_URL_LENGTH ? "input-error" : ""
+              }`}
               value={editUrl}
               onChange={(event) => {
                 setEditUrl(event.target.value);
               }}
-              maxLength={MAX_EXTERNAL_URL_LENGTH}
             />
           </div>
           <div className="form-control">
@@ -710,7 +765,7 @@ export function ManageSubmissionsTab({
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              className="btn btn-sm btn-ghost"
+              className="btn btn-sm btn-outline"
               onClick={() => {
                 setEditingItem(null);
                 setEditFile(null);
@@ -721,7 +776,7 @@ export function ManageSubmissionsTab({
             <button
               type="submit"
               className="btn btn-sm btn-primary"
-              disabled={isBusy}
+              disabled={isBusy || editHasLengthError}
             >
               {isBusy ? "Saving..." : "Save"}
             </button>

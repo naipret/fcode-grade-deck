@@ -21,6 +21,7 @@ import type {
   SubmissionItem,
 } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
+import { CharacterCount } from "./components/CharacterCount";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { MediaViewerPane } from "./MediaViewerPane";
 
@@ -264,7 +265,23 @@ export function GradingView({
     const heartbeatTimer = isConcurrentMode
       ? null
       : setInterval(() => {
-          void controller.heartbeatLock(item.id, judgeName, judgeId);
+          void controller
+            .heartbeatLock(item.id, judgeName, judgeId)
+            .catch((error: unknown) => {
+              if (!active) {
+                return;
+              }
+              const message = toErrorMessage(error);
+              if (
+                message.includes("423") ||
+                message.toLowerCase().includes("lock")
+              ) {
+                setLockState({
+                  status: "conflict",
+                  message,
+                });
+              }
+            });
         }, intervalMs);
 
     const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
@@ -391,6 +408,13 @@ export function GradingView({
   );
   const hasNoScoredCriteria = allowBlankScores && scoredCount === 0;
   const hasScoreErrors = Object.keys(scoreErrorsByCriterionId).length > 0;
+  const hasCommentLengthError =
+    comment.length > MAX_COMMENT_LENGTH ||
+    snapshot.config.rubric.criteria.some(
+      (criterion) =>
+        (criterionComments[criterion.id] ?? "").length >
+        MAX_CRITERION_COMMENT_LENGTH,
+    );
   const requireComment = snapshot.config.rules.requireComment === true;
   const missingRequiredComment =
     requireComment && !hasRequiredComment(comment, criterionComments);
@@ -399,6 +423,7 @@ export function GradingView({
     (isConcurrentMode || lockState.status !== "conflict") &&
     !isSessionLockedForJudge &&
     !hasScoreErrors &&
+    !hasCommentLengthError &&
     !missingRequiredComment &&
     !hasNoScoredCriteria;
 
@@ -479,7 +504,6 @@ export function GradingView({
     snapshot.config.rubric,
     snapshot.config.rules.allowNegativeScores,
   );
-  const fileLabel = item.media?.fileName ?? item.fileReference;
   const nonEmptyMetadataEntries = useMemo(
     () =>
       Object.entries(item.metadata).filter(
@@ -487,109 +511,13 @@ export function GradingView({
       ),
     [item.metadata],
   );
+  const hasMetadata =
+    item.tag.length > 0 ||
+    item.email.length > 0 ||
+    nonEmptyMetadataEntries.length > 0;
 
   return (
-    <div className="flex flex-col gap-3 lg:h-[calc(100vh-5.5rem)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-base-100 px-4 py-2.5 rounded-xl border border-base-300 shrink-0">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <span
-            className="font-semibold text-sm truncate max-w-xs sm:max-w-md"
-            title={`${item.id} · ${item.name}`}
-          >
-            {item.id} · {item.name}
-          </span>
-          {item.tag.length > 0 && (
-            <span className="badge badge-outline badge-xs">{item.tag}</span>
-          )}
-          {!isConcurrentMode && lockState.status === "held" && (
-            <span className="badge badge-primary badge-xs">Locked</span>
-          )}
-          {restoredDraft && (
-            <span className="badge badge-info badge-xs">Draft</span>
-          )}
-          {fileLabel.length > 0 && (
-            <span
-              className="text-xs opacity-65 font-mono truncate max-w-60"
-              title={fileLabel}
-            >
-              {fileLabel}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            onClick={() => {
-              setIsRubricExpanded((prev) => !prev);
-            }}
-          >
-            {isRubricExpanded ? "Show Preview" : "Expand"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            onClick={() => {
-              if (hasUnsavedChanges) {
-                setConfirmDiscardOpen(true);
-                return;
-              }
-              void handleCancelAndRelease();
-            }}
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-
-      {(item.tag.length > 0 ||
-        item.email.length > 0 ||
-        nonEmptyMetadataEntries.length > 0) && (
-        <div className="relative flex items-center justify-between gap-2 bg-base-100 px-4 py-1.5 rounded-xl border border-base-300 text-xs shrink-0">
-          <div className="flex items-center gap-3 min-w-0 overflow-hidden">
-            <span className="font-semibold uppercase tracking-wider opacity-60 shrink-0">
-              Metadata
-            </span>
-            {item.tag.length > 0 && (
-              <span className="truncate">
-                <span className="opacity-65">Tag:</span> {item.tag}
-              </span>
-            )}
-            {item.email.length > 0 && (
-              <span className="truncate">
-                <span className="opacity-65">Email:</span> {item.email}
-              </span>
-            )}
-          </div>
-          {nonEmptyMetadataEntries.length > 0 && (
-            <div className="shrink-0">
-              <button
-                type="button"
-                className="btn btn-xs btn-ghost"
-                aria-expanded={metadataPopoverOpen}
-                onClick={() => {
-                  setMetadataPopoverOpen((prev) => !prev);
-                }}
-              >
-                {metadataPopoverOpen
-                  ? "Hide Metadata"
-                  : `Fields (${String(nonEmptyMetadataEntries.length)})`}
-              </button>
-              {metadataPopoverOpen && (
-                <div className="absolute right-0 top-full mt-1 z-30 w-80 max-w-[90vw] max-h-64 overflow-y-auto bg-base-100 border border-base-300 rounded-xl shadow-lg p-3 space-y-1.5">
-                  {nonEmptyMetadataEntries.map(([key, value]) => (
-                    <div key={key} className="text-xs break-words">
-                      <span className="font-semibold opacity-75">{key}: </span>
-                      <span>{value}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
+    <div className="flex-1 min-h-0 flex flex-col gap-3">
       {!isConcurrentMode && lockState.status === "conflict" && (
         <div role="alert" className="alert alert-warning text-xs shrink-0">
           <span>{lockState.message ?? "Locked by another judge."}</span>
@@ -655,31 +583,128 @@ export function GradingView({
           onKeyDown={handleFormKeyDown}
           className="flex-1 min-h-0 flex flex-col bg-base-100 rounded-xl border border-base-300 overflow-hidden"
         >
-          <div className="px-4 py-3 border-b border-base-300 flex items-center justify-between shrink-0">
-            <div className="min-w-0">
-              <h2 className="text-sm font-bold truncate">
+          <div className="px-4 py-2.5 border-b border-base-300 shrink-0 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="font-semibold text-sm truncate"
+                  title={`${item.id} · ${item.name}`}
+                >
+                  {item.id} · {item.name}
+                </span>
+                {!isConcurrentMode && lockState.status === "held" && (
+                  <span className="badge badge-primary badge-xs shrink-0">
+                    Locked
+                  </span>
+                )}
+                {restoredDraft && (
+                  <span className="badge badge-info badge-xs shrink-0">
+                    Draft
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => {
+                    setIsRubricExpanded((prev) => !prev);
+                  }}
+                >
+                  {isRubricExpanded ? "Show Preview" : "Expand"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => {
+                    if (hasUnsavedChanges) {
+                      setConfirmDiscardOpen(true);
+                      return;
+                    }
+                    void handleCancelAndRelease();
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <h2
+                className="text-xs font-semibold opacity-75 truncate"
+                title={snapshot.config.rubric.name}
+              >
                 {snapshot.config.rubric.name}
               </h2>
-              {snapshot.config.rubric.description.length > 0 && (
-                <p className="text-xs opacity-65 truncate">
-                  {snapshot.config.rubric.description}
-                </p>
-              )}
-            </div>
-            <div className="flex items-center gap-2.5 shrink-0">
-              {allowBlankScores && (
-                <span className="badge badge-ghost badge-sm font-mono tabular-nums">
+              <div className="flex items-center gap-2.5 shrink-0">
+                <span className="badge badge-ghost badge-xs font-mono tabular-nums">
                   Scored {scoredCount} /{" "}
                   {snapshot.config.rubric.criteria.length}
                 </span>
-              )}
-              <div className="text-2xl font-bold font-mono tabular-nums text-primary">
-                {liveTotal}
+                <div className="text-xl font-bold font-mono tabular-nums text-primary leading-none">
+                  {liveTotal}
+                </div>
               </div>
             </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {hasMetadata && (
+              <div className="rounded-xl border border-base-300 bg-base-200/40 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold uppercase tracking-wider opacity-60">
+                    Metadata
+                  </span>
+                  {nonEmptyMetadataEntries.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-ghost"
+                      aria-expanded={metadataPopoverOpen}
+                      onClick={() => {
+                        setMetadataPopoverOpen((prev) => !prev);
+                      }}
+                    >
+                      {metadataPopoverOpen
+                        ? "Hide Fields"
+                        : `Fields (${String(nonEmptyMetadataEntries.length)})`}
+                    </button>
+                  )}
+                </div>
+                {(item.tag.length > 0 || item.email.length > 0) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {item.tag.length > 0 && (
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="opacity-65 shrink-0">Tag:</span>
+                        <span className="badge badge-outline badge-xs truncate">
+                          {item.tag}
+                        </span>
+                      </div>
+                    )}
+                    {item.email.length > 0 && (
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="opacity-65 shrink-0">Email:</span>
+                        <span className="truncate" title={item.email}>
+                          {item.email}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {metadataPopoverOpen && nonEmptyMetadataEntries.length > 0 && (
+                  <div className="border-t border-base-300 pt-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {nonEmptyMetadataEntries.map(([key, value]) => (
+                      <div key={key} className="break-words">
+                        <span className="font-semibold opacity-75">
+                          {key}:{" "}
+                        </span>
+                        <span>{value}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {groupedCriteria.map(([categoryName, criteria]) => (
               <fieldset
                 key={categoryName}
@@ -699,10 +724,13 @@ export function GradingView({
                   const scoreError = scoreErrorsByCriterionId[criterion.id];
                   const blockNegativeInput =
                     effectiveMin !== null && effectiveMin >= 0;
+                  const noteValue = criterionComments[criterion.id] ?? "";
+                  const noteOverLimit =
+                    noteValue.length > MAX_CRITERION_COMMENT_LENGTH;
                   return (
                     <div
                       key={criterion.id}
-                      className="p-3 rounded-lg bg-base-200 border border-base-300"
+                      className="p-3 rounded-lg bg-base-200 border border-base-300 space-y-2"
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex-1 min-w-0">
@@ -726,14 +754,6 @@ export function GradingView({
                           {criterion.description.length > 0 && (
                             <p className="text-xs opacity-75 mt-0.5 leading-relaxed">
                               {criterion.description}
-                            </p>
-                          )}
-                          {criterion.notes.length > 0 && (
-                            <p
-                              id={notesId}
-                              className="text-xs text-secondary bg-secondary/15 px-2.5 py-1 rounded mt-1.5"
-                            >
-                              {criterion.notes}
                             </p>
                           )}
                         </div>
@@ -830,26 +850,51 @@ export function GradingView({
                           }}
                         />
                       </div>
+
                       {scoreError !== undefined && (
-                        <p role="alert" className="text-xs text-error mt-1">
+                        <p role="alert" className="text-xs text-error">
                           {scoreError}
                         </p>
                       )}
-                      <textarea
-                        rows={2}
-                        aria-label={`Note for ${criterion.name}`}
-                        className="textarea textarea-bordered w-full text-xs resize-y mt-2"
-                        placeholder={`Optional note for ${criterion.name}...`}
-                        maxLength={MAX_CRITERION_COMMENT_LENGTH}
-                        value={criterionComments[criterion.id] ?? ""}
-                        onChange={(event) => {
-                          setHasUnsavedChanges(true);
-                          handleCriterionCommentChange(
-                            criterion.id,
-                            event.target.value,
-                          );
-                        }}
-                      />
+
+                      {criterion.notes.length > 0 && (
+                        <div
+                          id={notesId}
+                          className="w-full rounded-md bg-base-100 border border-base-300 px-2.5 py-1.5 text-xs text-base-content/80"
+                        >
+                          <span className="font-semibold opacity-70">
+                            Notes:{" "}
+                          </span>
+                          <span>{criterion.notes}</span>
+                        </div>
+                      )}
+
+                      <div className="space-y-1">
+                        <textarea
+                          rows={2}
+                          aria-label={`Note for ${criterion.name}`}
+                          className={`textarea textarea-bordered w-full text-xs resize-y ${
+                            noteOverLimit ? "textarea-error" : ""
+                          }`}
+                          placeholder={`Optional note for ${criterion.name}...`}
+                          value={noteValue}
+                          onChange={(event) => {
+                            setHasUnsavedChanges(true);
+                            handleCriterionCommentChange(
+                              criterion.id,
+                              event.target.value,
+                            );
+                          }}
+                        />
+                        {noteValue.length > 0 && (
+                          <div className="flex justify-end">
+                            <CharacterCount
+                              current={noteValue.length}
+                              max={MAX_CRITERION_COMMENT_LENGTH}
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -861,25 +906,32 @@ export function GradingView({
                 <span className="label-text text-xs font-semibold opacity-75">
                   Comment
                 </span>
-                {requireComment && (
-                  <span
-                    className={`label-text-alt text-xs ${
-                      missingRequiredComment ? "text-warning" : "opacity-65"
-                    }`}
-                  >
-                    Required: enter an overall comment or criterion note
-                  </span>
-                )}
+                <span className="flex items-center gap-2">
+                  {requireComment && (
+                    <span
+                      className={`label-text-alt text-xs ${
+                        missingRequiredComment ? "text-warning" : "opacity-65"
+                      }`}
+                    >
+                      Required: enter an overall comment or criterion note
+                    </span>
+                  )}
+                  <CharacterCount
+                    current={comment.length}
+                    max={MAX_COMMENT_LENGTH}
+                  />
+                </span>
               </label>
               <textarea
                 id="grading-comment"
-                className="textarea textarea-bordered w-full min-h-20 text-xs"
+                className={`textarea textarea-bordered w-full min-h-20 text-xs ${
+                  comment.length > MAX_COMMENT_LENGTH ? "textarea-error" : ""
+                }`}
                 placeholder={
                   requireComment
                     ? "Enter overall feedback or a note on any criterion..."
                     : "Optional feedback..."
                 }
-                maxLength={MAX_COMMENT_LENGTH}
                 value={comment}
                 onChange={(event) => {
                   setHasUnsavedChanges(true);

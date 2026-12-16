@@ -2,6 +2,7 @@ import { useState, type JSX } from "react";
 import type { RoomController } from "../../controller/RoomController";
 import { resolveJudgeKey } from "../../controller/ScoringEngine";
 import type { RoomSnapshot } from "../../model/DomainTypes";
+import { toErrorMessage } from "../../util/GuardHelper";
 import { SortableHeader } from "../components/SortableHeader";
 
 type JudgeSortKey = "name" | "status" | "graded" | "average";
@@ -74,9 +75,7 @@ export function ManageJudgesTab({
       );
       onStatusMessage(`Released lock on ${row.activeLockItemId}.`);
     } catch (error: unknown) {
-      onActionError(
-        error instanceof Error ? error.message : "Failed to release lock.",
-      );
+      onActionError(toErrorMessage(error));
     } finally {
       onBusyChange(false);
     }
@@ -125,7 +124,7 @@ export function ManageJudgesTab({
   });
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-base-300">
+    <div className="overflow-x-auto bg-base-100 rounded-xl border border-base-300">
       <table className="table table-sm w-full">
         <thead className="bg-base-200 text-xs uppercase tracking-wider">
           <tr>
@@ -186,7 +185,7 @@ export function ManageJudgesTab({
             </tr>
           )}
           {sortedJudgeRows.map((row) => (
-            <tr key={row.key}>
+            <tr key={row.key} className="hover:bg-base-200/60">
               <td className="font-medium">{row.judgeName}</td>
               <td>
                 <span

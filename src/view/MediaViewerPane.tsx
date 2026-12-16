@@ -207,7 +207,13 @@ export function MediaViewerPane({
       )}
 
       {item.externalUrl.length > 0 && (
-        <ExternalEmbedPreview url={item.externalUrl} itemName={item.name} />
+        <ExternalEmbedPreview
+          key={`${item.id}-${String(hasAttachedBinary)}`}
+          url={item.externalUrl}
+          itemName={item.name}
+          defaultExpanded={!hasAttachedBinary}
+          fillHeight={!hasAttachedBinary}
+        />
       )}
 
       {hasAttachedBinary && effectiveState.status === "loading" && (
@@ -244,79 +250,81 @@ export function MediaViewerPane({
         effectiveState.status === "ready" &&
         effectiveState.blobUrl !== null && (
           <div className="flex-1 min-h-0 flex flex-col bg-base-100 border border-base-300 rounded-xl overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-base-200 border-b border-base-300 shrink-0">
-              <span
-                className="text-xs font-mono truncate max-w-xs"
-                title={effectiveState.fileName}
-              >
-                {effectiveState.fileName} ·{" "}
-                {formatByteSize(effectiveState.byteLength)}
-              </span>
-              <div className="flex items-center gap-1.5">
-                {previewKind === "image" && (
-                  <>
-                    <button
-                      type="button"
+            {previewKind !== "pdf" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-base-200 border-b border-base-300 shrink-0">
+                <span
+                  className="text-xs font-mono truncate max-w-xs"
+                  title={effectiveState.fileName}
+                >
+                  {effectiveState.fileName} ·{" "}
+                  {formatByteSize(effectiveState.byteLength)}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {previewKind === "image" && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-outline"
+                        onClick={() => {
+                          setZoomState({
+                            mediaKey: activeMediaKey,
+                            percent: Math.max(50, zoomPercent - 25),
+                          });
+                        }}
+                      >
+                        -
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-outline font-mono"
+                        onClick={() => {
+                          setZoomState({
+                            mediaKey: activeMediaKey,
+                            percent: 100,
+                          });
+                        }}
+                      >
+                        {zoomPercent}%
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-outline"
+                        onClick={() => {
+                          setZoomState({
+                            mediaKey: activeMediaKey,
+                            percent: Math.min(250, zoomPercent + 25),
+                          });
+                        }}
+                      >
+                        +
+                      </button>
+                    </>
+                  )}
+                  {allowOpenInNewTab && (
+                    <a
+                      href={effectiveState.blobUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="btn btn-xs btn-outline"
-                      onClick={() => {
-                        setZoomState({
-                          mediaKey: activeMediaKey,
-                          percent: Math.max(50, zoomPercent - 25),
-                        });
-                      }}
                     >
-                      -
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline font-mono"
-                      onClick={() => {
-                        setZoomState({
-                          mediaKey: activeMediaKey,
-                          percent: 100,
-                        });
-                      }}
-                    >
-                      {zoomPercent}%
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline"
-                      onClick={() => {
-                        setZoomState({
-                          mediaKey: activeMediaKey,
-                          percent: Math.min(250, zoomPercent + 25),
-                        });
-                      }}
-                    >
-                      +
-                    </button>
-                  </>
-                )}
-                {allowOpenInNewTab && (
+                      Open
+                    </a>
+                  )}
                   <a
                     href={effectiveState.blobUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-xs btn-outline"
+                    download={effectiveState.fileName}
+                    className="btn btn-xs btn-primary"
                   >
-                    Open
+                    Download
                   </a>
-                )}
-                <a
-                  href={effectiveState.blobUrl}
-                  download={effectiveState.fileName}
-                  className="btn btn-xs btn-primary"
-                >
-                  Download
-                </a>
+                </div>
               </div>
-            </div>
+            )}
 
             {previewKind === "pdf" && effectiveState.bytes !== null && (
               <Suspense
                 fallback={
-                  <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+                  <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
                     <span className="loading loading-spinner loading-md" />
                     <p className="text-xs opacity-75">Loading PDF viewer...</p>
                   </div>
@@ -325,7 +333,9 @@ export function MediaViewerPane({
                 <LazyPdfCanvasPreview
                   bytes={effectiveState.bytes}
                   fileName={effectiveState.fileName}
+                  byteLength={effectiveState.byteLength}
                   blobUrl={effectiveState.blobUrl}
+                  allowOpenInNewTab={allowOpenInNewTab}
                 />
               </Suspense>
             )}

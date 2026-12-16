@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   MAX_COMMENT_LENGTH,
+  MAX_CRITERION_CATEGORY_LENGTH,
   MAX_CRITERION_COMMENT_LENGTH,
   MAX_CRITERION_NAME_LENGTH,
   MAX_CRITERION_TEXT_LENGTH,
@@ -32,15 +33,24 @@ export const IceServerConfigSchema = z.object({
 /**
  * Validates a single rubric grading criterion.
  */
-export const CriterionSchema = z.object({
-  id: z.string().min(1).max(MAX_ROOM_ID_LENGTH),
-  category: z.string().max(MAX_ITEM_TAG_LENGTH),
-  name: z.string().min(1).max(MAX_CRITERION_NAME_LENGTH),
-  description: z.string().max(MAX_CRITERION_TEXT_LENGTH),
-  notes: z.string().max(MAX_CRITERION_TEXT_LENGTH),
-  maxScore: z.number(),
-  minScore: z.number().nullable(),
-});
+export const CriterionSchema = z
+  .object({
+    id: z.string().min(1).max(MAX_ROOM_ID_LENGTH),
+    category: z.string().max(MAX_CRITERION_CATEGORY_LENGTH),
+    name: z.string().min(1).max(MAX_CRITERION_NAME_LENGTH),
+    description: z.string().max(MAX_CRITERION_TEXT_LENGTH),
+    notes: z.string().max(MAX_CRITERION_TEXT_LENGTH),
+    maxScore: z.number(),
+    minScore: z.number().nullable(),
+  })
+  .refine(
+    (criterion) =>
+      criterion.minScore === null || criterion.minScore <= criterion.maxScore,
+    {
+      error: "Minimum score cannot exceed maximum score.",
+      path: ["minScore"],
+    },
+  );
 
 /**
  * Validates a complete rubric definition.
@@ -49,7 +59,7 @@ export const RubricSchema = z.object({
   id: z.string().min(1).max(MAX_ROOM_ID_LENGTH),
   name: z.string().min(1).max(MAX_ROOM_TITLE_LENGTH),
   description: z.string().max(MAX_CRITERION_TEXT_LENGTH),
-  criteria: z.array(CriterionSchema),
+  criteria: z.array(CriterionSchema).min(1),
 });
 
 /**
