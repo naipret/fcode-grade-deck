@@ -366,11 +366,23 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     );
     expect(judgeForceUnlock.status).toBe(403);
 
+    await expect(
+      hostTransport.deleteGrade("CAND-01", "CAND-01:judgealpha"),
+    ).rejects.toThrow(/Lock grading/i);
+    const currentBeforeDelete = await hostTransport.getSnapshot();
+    await hostTransport.updateRules({
+      ...currentBeforeDelete.config.rules,
+      gradingLocked: true,
+    });
     const afterDelete = await hostTransport.deleteGrade(
       "CAND-01",
       "CAND-01:judgealpha",
     );
     expect(afterDelete.grades).toHaveLength(1);
+    await hostTransport.updateRules({
+      ...afterDelete.config.rules,
+      gradingLocked: false,
+    });
 
     const backup = await hostTransport.exportBackup();
     expect(backup.config.roomId).toBe("http-room-1");
@@ -1196,7 +1208,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
 
     await judgeTransport.acquireLock("W3-1", "JudgeW3", "judge-w3");
     await expect(hostTransport.deleteItem("W3-1")).rejects.toThrow(
-      /Unlock this submission/i,
+      /Lock grading/i,
     );
 
     await judgeTransport.submitGrade({
@@ -1207,6 +1219,13 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       comment: "Initial review",
     });
 
+    await judgeTransport.acquireLock("W3-2", "JudgeW3", "judge-w3");
+    const lockedSnapshot = await hostTransport.updateRules({
+      ...created.config.rules,
+      gradingLocked: true,
+    });
+    expect(lockedSnapshot.locks).toHaveLength(0);
+
     const afterDelete = await hostTransport.deleteItem("W3-1");
     expect(afterDelete.items.map((item) => item.id)).toEqual(["W3-2"]);
     expect(afterDelete.grades).toHaveLength(0);
@@ -1214,6 +1233,7 @@ describe("LocalServer and HttpRoomTransport integration", () => {
 
     await hostTransport.updateRules({
       ...created.config.rules,
+      gradingLocked: false,
       itemLockMode: "concurrent",
     });
 
@@ -1227,29 +1247,46 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       }),
     ).rejects.toThrow(/not found/i);
 
+    await judgeTransport.submitGrade({
+      itemId: "W3-2",
+      judgeName: "JudgeW3",
+      judgeId: "judge-w3",
+      scores: { "criterion-1": 5 },
+      comment: "Before rescale",
+    });
+
     await expect(
       hostTransport.updateRubric({
         ...created.config.rubric,
+        name: "Should Fail Unlocked",
+      }),
+    ).rejects.toThrow(/Lock grading/i);
+
+    await hostTransport.updateRules({
+      ...created.config.rules,
+      gradingLocked: true,
+      itemLockMode: "concurrent",
+    });
+
+    const updatedRubricSnapshot = await hostTransport.updateRubric(
+      {
+        ...created.config.rubric,
+        name: "Updated Rubric Name",
+        description: "Updated Rubric Description",
         criteria: created.config.rubric.criteria.map((criterion) => ({
           ...criterion,
-          maxScore: 50,
+          name: "Updated Criterion Name",
+          notes: "Updated Criterion Notes",
+          maxScore: 20,
         })),
-      }),
-    ).rejects.toThrow(/score bounds/i);
-
-    const updatedRubricSnapshot = await hostTransport.updateRubric({
-      ...created.config.rubric,
-      name: "Updated Rubric Name",
-      description: "Updated Rubric Description",
-      criteria: created.config.rubric.criteria.map((criterion) => ({
-        ...criterion,
-        name: "Updated Criterion Name",
-        notes: "Updated Criterion Notes",
-      })),
-    });
+      },
+      "scale",
+    );
     expect(updatedRubricSnapshot.config.rubric.name).toBe(
       "Updated Rubric Name",
     );
+    expect(updatedRubricSnapshot.grades[0]?.scores["criterion-1"]).toBe(1);
+    expect(updatedRubricSnapshot.grades[0]?.totalScore).toBe(1);
 
     await server.stop();
     const restartedServer = new LocalServer({ port: 0, dataDir });

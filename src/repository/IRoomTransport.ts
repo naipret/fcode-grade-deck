@@ -6,6 +6,7 @@ import type {
   RoomSnapshot,
   RoomSummary,
   Rubric,
+  RubricRescaleMode,
   SubmissionItem,
   TransportMode,
 } from "../model/DomainTypes";
@@ -114,7 +115,10 @@ export interface IRoomTransport {
 
   updateRules(rules: RoomRules): Promise<RoomSnapshot>;
 
-  updateRubric(rubric: Rubric): Promise<RoomSnapshot>;
+  updateRubric(
+    rubric: Rubric,
+    rescaleMode?: RubricRescaleMode,
+  ): Promise<RoomSnapshot>;
 
   updateItems(
     items: SubmissionItem[],

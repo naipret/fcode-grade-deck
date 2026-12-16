@@ -36,6 +36,19 @@ interface GradingViewProps {
   onCancel: () => void;
 }
 
+function filterByValidCriteria<T>(
+  record: Record<string, T>,
+  validCriterionIds: ReadonlySet<string>,
+): Record<string, T> {
+  const filtered: Record<string, T> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (validCriterionIds.has(key)) {
+      filtered[key] = value;
+    }
+  }
+  return filtered;
+}
+
 function buildInitialScores(
   controller: RoomController,
   snapshot: RoomSnapshot,
@@ -48,13 +61,19 @@ function buildInitialScores(
   criterionComments: Record<string, string>;
   restoredDraft: boolean;
 } {
+  const validCriterionIds = new Set(
+    snapshot.config.rubric.criteria.map((criterion) => criterion.id),
+  );
   const roomId = snapshot.config.roomId;
   const draft = controller.loadLocalDraft(roomId, itemId, judgeName, judgeId);
   if (draft !== null) {
     return {
-      scores: { ...draft.scores },
+      scores: filterByValidCriteria(draft.scores, validCriterionIds),
       comment: draft.comment,
-      criterionComments: { ...(draft.criterionComments ?? {}) },
+      criterionComments: filterByValidCriteria(
+        draft.criterionComments ?? {},
+        validCriterionIds,
+      ),
       restoredDraft: true,
     };
   }
@@ -64,9 +83,12 @@ function buildInitialScores(
   );
   if (existingGrade !== undefined) {
     return {
-      scores: { ...existingGrade.scores },
+      scores: filterByValidCriteria(existingGrade.scores, validCriterionIds),
       comment: existingGrade.comment,
-      criterionComments: { ...(existingGrade.criterionComments ?? {}) },
+      criterionComments: filterByValidCriteria(
+        existingGrade.criterionComments ?? {},
+        validCriterionIds,
+      ),
       restoredDraft: false,
     };
   }
@@ -176,7 +198,18 @@ export function GradingView({
   const [criterionComments, setCriterionComments] = useState<
     Record<string, string>
   >(initial.criterionComments);
+  const [syncedRubric, setSyncedRubric] = useState(snapshot.config.rubric);
   const restoredDraft = initial.restoredDraft;
+
+  if (snapshot.config.rubric !== syncedRubric) {
+    setSyncedRubric(snapshot.config.rubric);
+    const validIds = new Set(
+      snapshot.config.rubric.criteria.map((criterion) => criterion.id),
+    );
+    setScores((prev) => filterByValidCriteria(prev, validIds));
+    setScoreDrafts((prev) => filterByValidCriteria(prev, validIds));
+    setCriterionComments((prev) => filterByValidCriteria(prev, validIds));
+  }
   const isConcurrentMode =
     (snapshot.config.rules.itemLockMode ?? "single") === "concurrent";
   const [lockState, setLockState] = useState<{
@@ -448,19 +481,27 @@ export function GradingView({
     }
     setIsSaving(true);
     setSaveError(null);
+    const validIds = new Set(
+      snapshot.config.rubric.criteria.map((criterion) => criterion.id),
+    );
+    const sanitizedScores = filterByValidCriteria(scores, validIds);
+    const sanitizedCriterionComments = filterByValidCriteria(
+      criterionComments,
+      validIds,
+    );
     try {
       await controller.submitGradeWithDraftCleanup(snapshot.config.roomId, {
         itemId: item.id,
         judgeName,
         judgeId,
-        scores,
+        scores: sanitizedScores,
         comment,
-        criterionComments,
+        criterionComments: sanitizedCriterionComments,
       });
       setHasUnsavedChanges(false);
       onFinished();
     } catch (error: unknown) {
-      persistDraft(scores, comment, criterionComments);
+      persistDraft(sanitizedScores, comment, sanitizedCriterionComments);
       setSaveError(toErrorMessage(error));
     } finally {
       setIsSaving(false);

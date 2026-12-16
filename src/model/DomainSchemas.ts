@@ -63,6 +63,11 @@ export const RubricSchema = z.object({
 });
 
 /**
+ * Validates how existing criterion scores are adjusted when rubric bounds change.
+ */
+export const RubricRescaleModeSchema = z.enum(["scale", "clamp"]);
+
+/**
  * Validates which score discrepancies trigger a warning flag on submissions.
  */
 export const DiffWarningModeSchema = z.enum([

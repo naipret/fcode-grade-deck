@@ -17,6 +17,7 @@ import {
 import { filterSnapshotForViewer } from "../src/controller/ScoringEngine";
 import {
   RoomRulesSchema,
+  RubricRescaleModeSchema,
   RubricSchema,
   SubmissionItemSchema,
 } from "../src/model/DomainSchemas";
@@ -88,6 +89,7 @@ const UpdateRulesBodySchema = z.object({
 
 const UpdateRubricBodySchema = z.object({
   rubric: RubricSchema,
+  rescaleMode: RubricRescaleModeSchema.optional(),
 });
 
 const UpdateItemsBodySchema = z.object({
@@ -503,7 +505,11 @@ export class LocalServer {
         const roomId = c.req.param("roomId");
         const session = c.get("session");
         const body = UpdateRubricBodySchema.parse(await readBoundedJson(c));
-        const snapshot = this.repository.updateRubric(roomId, body.rubric);
+        const snapshot = this.repository.updateRubric(
+          roomId,
+          body.rubric,
+          body.rescaleMode,
+        );
         this.broadcastRoomUpdate(roomId, "rubric_update", {
           rubric: snapshot.config.rubric,
         });

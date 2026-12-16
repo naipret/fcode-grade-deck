@@ -17,6 +17,7 @@ import type {
   RoomSnapshot,
   RoomSummary,
   Rubric,
+  RubricRescaleMode,
   SubmissionItem,
 } from "../model/DomainTypes";
 import { hashRoomPassword } from "../util/CryptoHelper";
@@ -264,14 +265,20 @@ export class HttpRoomTransport implements IRoomTransport {
     return structuredClone(this.snapshot);
   }
 
-  public async updateRubric(rubric: Rubric): Promise<RoomSnapshot> {
+  public async updateRubric(
+    rubric: Rubric,
+    rescaleMode?: RubricRescaleMode,
+  ): Promise<RoomSnapshot> {
     const { roomId, token } = this.requireSession();
     const response = await this.fetchJson<{ snapshot: RoomSnapshot }>(
       `/api/rooms/${encodeURIComponent(roomId)}/rubric`,
       {
         method: "PUT",
         headers: this.buildBearerHeaders(token, "application/json"),
-        body: JSON.stringify({ rubric }),
+        body: JSON.stringify({
+          rubric,
+          ...(rescaleMode !== undefined ? { rescaleMode } : {}),
+        }),
       },
     );
     this.snapshot = RoomSnapshotSchema.parse(response.snapshot);

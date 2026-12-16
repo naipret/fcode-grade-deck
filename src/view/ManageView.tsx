@@ -47,6 +47,7 @@ export function ManageView({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [lockConfirmOpen, setLockConfirmOpen] = useState(false);
   const [unlockAllOpen, setUnlockAllOpen] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
 
@@ -154,17 +155,18 @@ export function ManageView({
     setActionError(null);
   };
 
-  const handleToggleGradingLock = async (): Promise<void> => {
+  const handleSetGradingLock = async (locked: boolean): Promise<void> => {
     clearFeedback();
     setIsBusy(true);
     try {
       const nextRules: RoomRules = {
         ...snapshot.config.rules,
-        gradingLocked: !isGradingLocked,
+        gradingLocked: locked,
       };
       await controller.updateRules(nextRules);
+      setLockConfirmOpen(false);
       setStatusMessage(
-        nextRules.gradingLocked
+        locked
           ? "Grading is now locked for judges."
           : "Grading is now unlocked for judges.",
       );
@@ -261,7 +263,13 @@ export function ManageView({
             type="button"
             className={`btn btn-sm ${isGradingLocked ? "btn-primary" : "btn-outline"}`}
             disabled={isBusy}
-            onClick={() => void handleToggleGradingLock()}
+            onClick={() => {
+              if (isGradingLocked) {
+                void handleSetGradingLock(false);
+                return;
+              }
+              setLockConfirmOpen(true);
+            }}
           >
             {isGradingLocked ? "Unlock Grading" : "Lock Grading"}
           </button>
@@ -385,6 +393,24 @@ export function ManageView({
           />
         </div>
       )}
+
+      <ConfirmDialog
+        open={lockConfirmOpen}
+        title="Lock Grading"
+        message={
+          snapshot.locks.length > 0
+            ? `Locking grading will automatically release all ${String(snapshot.locks.length)} active item locks and block judges from submitting reviews. Continue?`
+            : "Locking grading will automatically release any active item locks and block judges from submitting reviews. Continue?"
+        }
+        confirmLabel="Lock Grading"
+        busy={isBusy}
+        onConfirm={() => {
+          void handleSetGradingLock(true);
+        }}
+        onCancel={() => {
+          setLockConfirmOpen(false);
+        }}
+      />
 
       <ConfirmDialog
         open={unlockAllOpen}

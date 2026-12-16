@@ -396,8 +396,16 @@ export function ManageSubmissionsTab({
               const activeLock = snapshot.locks.find(
                 (lock) => lock.itemId === item.id,
               );
+              const isGradingLocked =
+                snapshot.config.rules.gradingLocked === true;
               const deleteBlocked =
-                !isConcurrentMode && activeLock !== undefined;
+                !isGradingLocked ||
+                (!isConcurrentMode && activeLock !== undefined);
+              const deleteTitle = !isGradingLocked
+                ? "Lock grading before deleting a submission."
+                : !isConcurrentMode && activeLock !== undefined
+                  ? "Unlock this submission before deleting it."
+                  : undefined;
               return (
                 <tr key={item.id} className="hover:bg-base-200/60">
                   <td className="font-mono text-xs opacity-70 tabular-nums">
@@ -429,11 +437,7 @@ export function ManageSubmissionsTab({
                         type="button"
                         className="btn btn-xs btn-outline btn-error"
                         disabled={isBusy || deleteBlocked}
-                        title={
-                          deleteBlocked
-                            ? "Unlock this submission before deleting it."
-                            : undefined
-                        }
+                        title={deleteTitle}
                         onClick={() => {
                           onClearFeedback();
                           setDeletingItem(item);

@@ -409,9 +409,14 @@ describe("P2PRoomTransport", () => {
         ?.totalScore,
     ).toBe(82);
 
+    await expect(
+      hostTransport.deleteGrade("SUB-1", "SUB-1:judge-one-id"),
+    ).rejects.toThrow(/Lock grading/i);
+    await hostTransport.updateRules({ ...rules, gradingLocked: true });
     await hostTransport.deleteGrade("SUB-1", "SUB-1:judge-one-id");
     const afterDelete = await hostTransport.getSnapshot();
     expect(afterDelete.grades).toHaveLength(3);
+    await hostTransport.updateRules({ ...rules, gradingLocked: false });
 
     await expect(
       judgeTwo.authenticateHost("host-secret-password"),
@@ -727,7 +732,7 @@ describe("P2PRoomTransport", () => {
 
     await peerTransport.acquireLock("DEL-1", "JudgeOne", "judge-w3");
     await expect(hostTransport.deleteItem("DEL-1")).rejects.toThrow(
-      /Unlock this submission/i,
+      /Lock grading/i,
     );
 
     await peerTransport.submitGrade({
@@ -738,6 +743,13 @@ describe("P2PRoomTransport", () => {
       comment: "Reviewed before deletion",
     });
 
+    await peerTransport.acquireLock("DEL-2", "JudgeOne", "judge-w3");
+    const lockedSnapshot = await hostTransport.updateRules({
+      ...created.config.rules,
+      gradingLocked: true,
+    });
+    expect(lockedSnapshot.locks).toHaveLength(0);
+
     const afterDelete = await hostTransport.deleteItem("DEL-1");
     expect(afterDelete.items.map((item) => item.id)).toEqual(["DEL-2"]);
     expect(afterDelete.grades).toHaveLength(0);
@@ -747,6 +759,7 @@ describe("P2PRoomTransport", () => {
 
     await hostTransport.updateRules({
       ...created.config.rules,
+      gradingLocked: false,
       itemLockMode: "concurrent",
     });
 
@@ -760,6 +773,20 @@ describe("P2PRoomTransport", () => {
       }),
     ).rejects.toThrow(/not found/i);
 
+    await peerTransport.submitGrade({
+      itemId: "DEL-2",
+      judgeName: "JudgeOne",
+      judgeId: "judge-w3",
+      scores: { "criterion-1": 5 },
+      comment: "Before rescale",
+    });
+
+    await hostTransport.updateRules({
+      ...created.config.rules,
+      gradingLocked: true,
+      itemLockMode: "concurrent",
+    });
+
     await expect(
       hostTransport.updateRubric({
         ...created.config.rubric,
@@ -767,22 +794,28 @@ describe("P2PRoomTransport", () => {
       }),
     ).rejects.toThrow(/too_small|>=1/i);
 
-    const updatedRubricSnapshot = await hostTransport.updateRubric({
-      ...created.config.rubric,
-      name: "Refined Rubric",
-      description: "Clarified wording",
-      criteria: created.config.rubric.criteria.map((criterion) => ({
-        ...criterion,
-        name: "Clarified Criterion",
-        notes: "Updated note",
-      })),
-    });
+    const updatedRubricSnapshot = await hostTransport.updateRubric(
+      {
+        ...created.config.rubric,
+        name: "Refined Rubric",
+        description: "Clarified wording",
+        criteria: created.config.rubric.criteria.map((criterion) => ({
+          ...criterion,
+          name: "Clarified Criterion",
+          notes: "Updated note",
+          maxScore: 20,
+        })),
+      },
+      "scale",
+    );
     expect(updatedRubricSnapshot.config.rubric.name).toBe("Refined Rubric");
+    expect(updatedRubricSnapshot.grades[0]?.scores["criterion-1"]).toBe(1);
 
     await new Promise((resolve) => setTimeout(resolve, 20));
     const peerSnapshot = await peerTransport.getSnapshot();
     expect(peerSnapshot.items.map((item) => item.id)).toEqual(["DEL-2"]);
     expect(peerSnapshot.config.rubric.name).toBe("Refined Rubric");
+    expect(peerSnapshot.grades[0]?.scores["criterion-1"]).toBe(1);
 
     await hostTransport.leaveRoom();
     await new Promise((resolve) => setTimeout(resolve, 20));

@@ -12,10 +12,11 @@ import {
   computeGradeTotal,
   filterSnapshotForViewer,
   hasRequiredComment,
+  reconcileGradesForRubricUpdate,
   resolveJudgeKey,
   sanitizeCriterionComments,
   validateGradeScores,
-  validateRubricTextUpdate,
+  validateRubricUpdate,
 } from "../controller/ScoringEngine";
 import type {
   ConnectionStatus,
@@ -28,6 +29,7 @@ import type {
   RoomSnapshot,
   RoomSummary,
   Rubric,
+  RubricRescaleMode,
   SubmissionItem,
 } from "../model/DomainTypes";
 import {
@@ -403,11 +405,14 @@ export class P2PRoomTransport implements IRoomTransport {
         : rules;
     const previousMode = current.config.rules.itemLockMode ?? "single";
     const nextMode = normalizedRules.itemLockMode ?? "single";
+    const lockedNow =
+      normalizedRules.gradingLocked === true &&
+      current.config.rules.gradingLocked !== true;
+    const switchedToConcurrent =
+      previousMode !== "concurrent" && nextMode === "concurrent";
     current.config = { ...current.config, rules: normalizedRules };
     const clearedLocks =
-      previousMode !== "concurrent" &&
-      nextMode === "concurrent" &&
-      current.locks.length > 0;
+      (switchedToConcurrent || lockedNow) && current.locks.length > 0;
     if (clearedLocks) {
       current.locks = [];
     }
@@ -421,12 +426,26 @@ export class P2PRoomTransport implements IRoomTransport {
     return this.getSnapshot();
   }
 
-  public async updateRubric(rubric: Rubric): Promise<RoomSnapshot> {
+  public async updateRubric(
+    rubric: Rubric,
+    rescaleMode: RubricRescaleMode = "clamp",
+  ): Promise<RoomSnapshot> {
     const current = this.requireHostSnapshot();
-    const validated = validateRubricTextUpdate(current.config.rubric, rubric);
+    if (current.config.rules.gradingLocked !== true) {
+      throw new Error("Lock grading before editing the rubric.");
+    }
+    const validated = validateRubricUpdate(current.config.rubric, rubric);
+    current.grades = reconcileGradesForRubricUpdate(
+      current.grades,
+      current.config.rubric,
+      validated,
+      current.config.rules.allowNegativeScores,
+      rescaleMode,
+    );
     current.config = { ...current.config, rubric: validated };
     await this.persistHostSnapshot();
     this.broadcastDelta({ type: "rubric_update", rubric: validated });
+    this.broadcastFilteredSnapshots(current);
     this.emitSnapshot();
     return this.getSnapshot();
   }
@@ -455,6 +474,9 @@ export class P2PRoomTransport implements IRoomTransport {
 
   public async deleteItem(itemId: string): Promise<RoomSnapshot> {
     const current = this.requireHostSnapshot();
+    if (current.config.rules.gradingLocked !== true) {
+      throw new Error("Lock grading before deleting a submission.");
+    }
     if (!current.items.some((item) => item.id === itemId)) {
       throw new Error(`Submission ${itemId} not found.`);
     }
@@ -662,11 +684,15 @@ export class P2PRoomTransport implements IRoomTransport {
     gradeId: string,
   ): Promise<RoomSnapshot> {
     const current = this.requireHostSnapshot();
+    if (current.config.rules.gradingLocked !== true) {
+      throw new Error("Lock grading before deleting a review.");
+    }
     current.grades = current.grades.filter(
       (grade) => !(grade.itemId === itemId && grade.id === gradeId),
     );
     await this.persistHostSnapshot();
     this.broadcastDelta({ type: "grade_delete", gradeId });
+    this.broadcastFilteredSnapshots(current);
     this.emitSnapshot();
     return this.getSnapshot();
   }

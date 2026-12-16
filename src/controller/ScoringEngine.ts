@@ -7,6 +7,7 @@ import type {
   RoomRules,
   RoomSnapshot,
   Rubric,
+  RubricRescaleMode,
 } from "../model/DomainTypes";
 
 /**
@@ -494,14 +495,14 @@ export function hasRequiredComment(
 }
 
 /**
- * Validates that a mid-session rubric update only modifies text fields while preserving criterion count, order, IDs, and score bounds.
+ * Validates a full mid-session rubric update including criterion additions, removals, reordering, and bound edits.
  *
  * @param existing current room rubric
  * @param incoming candidate updated rubric
- * @returns normalized rubric with trimmed names and preserved structural fields
- * @throws Error when rubric ID, criterion count, criterion order, criterion IDs, or score bounds change
+ * @returns normalized rubric with trimmed text fields and unique criterion identifiers
+ * @throws Error when rubric ID changes, names are empty, or criterion identifiers are duplicated
  */
-export function validateRubricTextUpdate(
+export function validateRubricUpdate(
   existing: Rubric,
   incoming: Rubric,
 ): Rubric {
@@ -513,39 +514,40 @@ export function validateRubricTextUpdate(
   if (trimmedRubricName.length === 0) {
     throw new Error("Rubric name is required.");
   }
-  if (parsed.criteria.length !== existing.criteria.length) {
-    throw new Error("Criteria cannot be added or removed mid-session.");
-  }
+  const seenIds = new Set<string>();
   const nextCriteria: Criterion[] = [];
-  for (let index = 0; index < existing.criteria.length; index += 1) {
-    const current = existing.criteria[index];
-    const candidate = parsed.criteria[index];
-    if (current === undefined || candidate === undefined) {
-      throw new Error("Criteria cannot be added or removed mid-session.");
+  for (const candidate of parsed.criteria) {
+    const trimmedId = candidate.id.trim();
+    if (seenIds.has(trimmedId)) {
+      throw new Error(`Duplicate criterion identifier: ${trimmedId}.`);
     }
-    if (candidate.id !== current.id) {
-      throw new Error(
-        "Criterion order and identifiers cannot be changed mid-session.",
-      );
-    }
-    if (
-      candidate.maxScore !== current.maxScore ||
-      candidate.minScore !== current.minScore
-    ) {
-      throw new Error("Criterion score bounds cannot be modified mid-session.");
-    }
+    seenIds.add(trimmedId);
     const trimmedCriterionName = candidate.name.trim();
     if (trimmedCriterionName.length === 0) {
-      throw new Error(`Criterion name is required for ${current.id}.`);
+      throw new Error(`Criterion name is required for ${trimmedId}.`);
+    }
+    if (!Number.isFinite(candidate.maxScore)) {
+      throw new Error(`Invalid maximum score for ${trimmedCriterionName}.`);
+    }
+    if (candidate.minScore !== null && !Number.isFinite(candidate.minScore)) {
+      throw new Error(`Invalid minimum score for ${trimmedCriterionName}.`);
+    }
+    if (
+      candidate.minScore !== null &&
+      candidate.minScore > candidate.maxScore
+    ) {
+      throw new Error(
+        `Minimum score cannot exceed maximum score for ${trimmedCriterionName}.`,
+      );
     }
     nextCriteria.push({
-      id: current.id,
+      id: trimmedId,
       category: candidate.category.trim(),
       name: trimmedCriterionName,
       description: candidate.description.trim(),
       notes: candidate.notes.trim(),
-      maxScore: current.maxScore,
-      minScore: current.minScore,
+      maxScore: candidate.maxScore,
+      minScore: candidate.minScore,
     });
   }
   return {
@@ -554,4 +556,162 @@ export function validateRubricTextUpdate(
     description: parsed.description.trim(),
     criteria: nextCriteria,
   };
+}
+
+/**
+ * Finds criteria whose score bounds changed and that already have at least one submitted numeric score.
+ *
+ * @param previous current room rubric before editing
+ * @param next candidate updated rubric
+ * @param grades existing submitted grade records
+ * @returns criteria from the next rubric whose bounds changed with existing scores
+ */
+export function detectCriterionBoundsChanges(
+  previous: Rubric,
+  next: Rubric,
+  grades: readonly GradeRecord[],
+): Criterion[] {
+  const previousById = new Map(
+    previous.criteria.map((criterion) => [criterion.id, criterion]),
+  );
+  const changed: Criterion[] = [];
+  for (const nextCriterion of next.criteria) {
+    const prevCriterion = previousById.get(nextCriterion.id);
+    if (prevCriterion === undefined) {
+      continue;
+    }
+    const boundsChanged =
+      prevCriterion.minScore !== nextCriterion.minScore ||
+      prevCriterion.maxScore !== nextCriterion.maxScore;
+    if (!boundsChanged) {
+      continue;
+    }
+    const hasExistingScore = grades.some((grade) => {
+      const value = grade.scores[nextCriterion.id];
+      return value !== undefined && Number.isFinite(value);
+    });
+    if (hasExistingScore) {
+      changed.push(nextCriterion);
+    }
+  }
+  return changed;
+}
+
+function isRangeSignFlip(
+  oldCriterion: Criterion,
+  nextCriterion: Criterion,
+): boolean {
+  const oldMin = oldCriterion.minScore ?? 0;
+  const oldMax = oldCriterion.maxScore;
+  const newMin = nextCriterion.minScore ?? 0;
+  const newMax = nextCriterion.maxScore;
+  if (oldMin >= 0 && newMax <= 0) {
+    return true;
+  }
+  if (oldMax <= 0 && newMin >= 0) {
+    return true;
+  }
+  if (oldMax > 0 && newMax < 0) {
+    return true;
+  }
+  if (oldMax < 0 && newMax > 0) {
+    return true;
+  }
+  return false;
+}
+
+function adjustScoreForBoundChange(
+  score: number,
+  oldCriterion: Criterion,
+  nextCriterion: Criterion,
+  rescaleMode: RubricRescaleMode,
+): number {
+  const boundsUnchanged =
+    oldCriterion.minScore === nextCriterion.minScore &&
+    oldCriterion.maxScore === nextCriterion.maxScore;
+  if (boundsUnchanged) {
+    return score;
+  }
+  if (rescaleMode === "clamp") {
+    return roundTwoDecimals(clampCriterionScore(score, nextCriterion));
+  }
+  if (oldCriterion.minScore === null || nextCriterion.minScore === null) {
+    return roundTwoDecimals(clampCriterionScore(score, nextCriterion));
+  }
+  const oldSpan = oldCriterion.maxScore - oldCriterion.minScore;
+  if (oldSpan <= 0 || isRangeSignFlip(oldCriterion, nextCriterion)) {
+    return roundTwoDecimals(clampCriterionScore(score, nextCriterion));
+  }
+  const newSpan = nextCriterion.maxScore - nextCriterion.minScore;
+  const ratio = (score - oldCriterion.minScore) / oldSpan;
+  const scaled = nextCriterion.minScore + ratio * newSpan;
+  const rounded = roundTwoDecimals(scaled);
+  return roundTwoDecimals(clampCriterionScore(rounded, nextCriterion));
+}
+
+/**
+ * Reconciles all existing grade records after a rubric update by dropping deleted criteria, adjusting changed bounds, and recomputing totals.
+ *
+ * @param grades existing submitted grade records
+ * @param previousRubric rubric prior to the update
+ * @param nextRubric validated updated rubric
+ * @param allowNegativeScores whether negative totals are allowed
+ * @param rescaleMode strategy for adjusting scores when criterion bounds change
+ * @returns updated grade records aligned with the next rubric
+ */
+export function reconcileGradesForRubricUpdate(
+  grades: readonly GradeRecord[],
+  previousRubric: Rubric,
+  nextRubric: Rubric,
+  allowNegativeScores: boolean,
+  rescaleMode: RubricRescaleMode = "clamp",
+): GradeRecord[] {
+  const previousById = new Map(
+    previousRubric.criteria.map((criterion) => [criterion.id, criterion]),
+  );
+  const nextById = new Map(
+    nextRubric.criteria.map((criterion) => [criterion.id, criterion]),
+  );
+  return grades.map((grade) => {
+    const nextScores: Record<string, number> = {};
+    for (const [criterionId, rawScore] of Object.entries(grade.scores)) {
+      const nextCriterion = nextById.get(criterionId);
+      if (nextCriterion === undefined || !Number.isFinite(rawScore)) {
+        continue;
+      }
+      const oldCriterion = previousById.get(criterionId);
+      nextScores[criterionId] =
+        oldCriterion !== undefined
+          ? adjustScoreForBoundChange(
+              rawScore,
+              oldCriterion,
+              nextCriterion,
+              rescaleMode,
+            )
+          : roundTwoDecimals(clampCriterionScore(rawScore, nextCriterion));
+    }
+    const nextCriterionComments: Record<string, string> = {};
+    if (grade.criterionComments !== undefined) {
+      for (const [criterionId, note] of Object.entries(
+        grade.criterionComments,
+      )) {
+        if (nextById.has(criterionId)) {
+          nextCriterionComments[criterionId] = note;
+        }
+      }
+    }
+    const totalScore = computeGradeTotal(
+      nextScores,
+      nextRubric,
+      allowNegativeScores,
+    );
+    return {
+      ...grade,
+      scores: nextScores,
+      totalScore,
+      ...(Object.keys(nextCriterionComments).length > 0
+        ? { criterionComments: nextCriterionComments }
+        : { criterionComments: undefined }),
+    };
+  });
 }

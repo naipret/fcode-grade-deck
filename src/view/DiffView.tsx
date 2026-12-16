@@ -561,6 +561,34 @@ export function DiffView({
                 {itemDiff.totalDiff ?? "—"}
               </td>
             </tr>
+            {isHost && itemGrades.length > 0 && (
+              <tr className="bg-base-200/40">
+                <td className="text-xs font-semibold uppercase tracking-wider opacity-70">
+                  Action
+                </td>
+                {itemGrades.map((grade) => (
+                  <td key={grade.id}>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-error btn-outline"
+                      disabled={!gradingLocked}
+                      title={
+                        !gradingLocked
+                          ? "Lock grading before deleting a review."
+                          : undefined
+                      }
+                      onClick={() => {
+                        openDeleteDialog(grade);
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </td>
+                ))}
+                <td />
+                <td />
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -593,17 +621,6 @@ export function DiffView({
                       ({grade.totalScore})
                     </span>
                   </span>
-                  {isHost && (
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-error btn-outline shrink-0"
-                      onClick={() => {
-                        openDeleteDialog(grade);
-                      }}
-                    >
-                      Delete
-                    </button>
-                  )}
                 </div>
                 <p className="text-xs opacity-80 whitespace-pre-wrap">
                   {hasOverallComment

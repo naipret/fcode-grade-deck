@@ -7,6 +7,7 @@ import type {
   RoomSnapshot,
   RoomSummary,
   Rubric,
+  RubricRescaleMode,
   SubmissionItem,
   TransportMode,
 } from "../model/DomainTypes";
@@ -85,8 +86,11 @@ export class RoomController {
     return this.transport.updateRules(rules);
   }
 
-  public updateRubric(rubric: Rubric): Promise<RoomSnapshot> {
-    return this.transport.updateRubric(rubric);
+  public updateRubric(
+    rubric: Rubric,
+    rescaleMode?: RubricRescaleMode,
+  ): Promise<RoomSnapshot> {
+    return this.transport.updateRubric(rubric, rescaleMode);
   }
 
   public updateItems(

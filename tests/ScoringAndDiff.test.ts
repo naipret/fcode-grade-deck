@@ -12,14 +12,16 @@ import {
   computeAggregatedItemScore,
   computeGradeTotal,
   countCoveredCriteria,
+  detectCriterionBoundsChanges,
   filterSnapshotForViewer,
   filterVisibleGrades,
   hasRequiredComment,
   isPassScore,
+  reconcileGradesForRubricUpdate,
   resolveJudgeKey,
   sanitizeCriterionComments,
   validateGradeScores,
-  validateRubricTextUpdate,
+  validateRubricUpdate,
 } from "../src/controller/ScoringEngine";
 import { hashRoomPassword } from "../src/util/CryptoHelper";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
@@ -511,65 +513,173 @@ describe("DiffEngine", () => {
     expect(hashA).not.toBe(hashB);
   });
 
-  it("validates text-only rubric updates and rejects structural mutations", () => {
-    const updated = validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+  it("validates full rubric CRUD updates and reconciles grades with scale and clamp edge cases", () => {
+    const firstCriterion = SYNTHETIC_RUBRIC.criteria[0];
+    const thirdCriterion = SYNTHETIC_RUBRIC.criteria[2];
+    if (firstCriterion === undefined || thirdCriterion === undefined) {
+      throw new Error("Expected synthetic rubric criteria.");
+    }
+    const updated = validateRubricUpdate(SYNTHETIC_RUBRIC, {
       ...SYNTHETIC_RUBRIC,
       name: "  Updated Rubric Title  ",
       description: "  Clarified instructions  ",
-      criteria: SYNTHETIC_RUBRIC.criteria.map((criterion, index) =>
-        index === 0
-          ? {
-              ...criterion,
-              category: "  Core  ",
-              name: "  Architecture  ",
-              description: "  Updated description  ",
-              notes: "  Updated notes  ",
-            }
-          : criterion,
-      ),
+      criteria: [
+        {
+          ...firstCriterion,
+          category: "  Core  ",
+          name: "  Architecture  ",
+          description: "  Updated description  ",
+          notes: "  Updated notes  ",
+          maxScore: 100,
+        },
+        {
+          ...thirdCriterion,
+          minScore: -10,
+          maxScore: 0,
+        },
+        {
+          id: "c4-new",
+          category: "Bonus",
+          name: "Innovation",
+          description: "",
+          notes: "",
+          minScore: 0,
+          maxScore: 10,
+        },
+      ],
     });
     expect(updated.name).toBe("Updated Rubric Title");
     expect(updated.description).toBe("Clarified instructions");
     expect(updated.criteria[0]?.category).toBe("Core");
     expect(updated.criteria[0]?.name).toBe("Architecture");
+    expect(updated.criteria).toHaveLength(3);
 
     expect(() =>
-      validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+      validateRubricUpdate(SYNTHETIC_RUBRIC, {
         ...SYNTHETIC_RUBRIC,
         id: "other-id",
       }),
     ).toThrow(/identifier/i);
 
     expect(() =>
-      validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+      validateRubricUpdate(SYNTHETIC_RUBRIC, {
         ...SYNTHETIC_RUBRIC,
-        criteria: SYNTHETIC_RUBRIC.criteria.slice(0, 2),
+        criteria: [],
       }),
-    ).toThrow(/added or removed/i);
+    ).toThrow();
 
     expect(() =>
-      validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+      validateRubricUpdate(SYNTHETIC_RUBRIC, {
         ...SYNTHETIC_RUBRIC,
-        criteria: [...SYNTHETIC_RUBRIC.criteria].reverse(),
+        criteria: [firstCriterion, firstCriterion],
       }),
-    ).toThrow(/order and identifiers/i);
+    ).toThrow(/Duplicate criterion/i);
 
-    expect(() =>
-      validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
+    const sampleGrades: GradeRecord[] = [
+      {
+        id: "ITEM-1:judge1",
+        itemId: "ITEM-1",
+        judgeName: "Judge1",
+        scores: { c1: 25, c2: 30, c3: -2 },
+        totalScore: 53,
+        comment: "Solid",
+        criterionComments: { c1: "Good", c2: "Removed note" },
+        submittedAt: 1000,
+        updatedAt: 1000,
+      },
+    ];
+
+    const changed = detectCriterionBoundsChanges(
+      SYNTHETIC_RUBRIC,
+      updated,
+      sampleGrades,
+    );
+    expect(changed.map((criterion) => criterion.id)).toEqual(["c1", "c3"]);
+
+    const scaled = reconcileGradesForRubricUpdate(
+      sampleGrades,
+      SYNTHETIC_RUBRIC,
+      updated,
+      true,
+      "scale",
+    );
+    expect(scaled[0]?.scores).toEqual({ c1: 41.67, c3: -2 });
+    expect(scaled[0]?.totalScore).toBe(39.67);
+    expect(scaled[0]?.criterionComments).toEqual({ c1: "Good" });
+
+    const clamped = reconcileGradesForRubricUpdate(
+      sampleGrades,
+      SYNTHETIC_RUBRIC,
+      {
         ...SYNTHETIC_RUBRIC,
-        criteria: SYNTHETIC_RUBRIC.criteria.map((criterion, index) =>
-          index === 0 ? { ...criterion, maxScore: 99 } : criterion,
+        criteria: SYNTHETIC_RUBRIC.criteria.map((criterion) =>
+          criterion.id === "c1" ? { ...criterion, maxScore: 20 } : criterion,
         ),
-      }),
-    ).toThrow(/score bounds/i);
+      },
+      true,
+      "clamp",
+    );
+    expect(clamped[0]?.scores.c1).toBe(20);
+    expect(clamped[0]?.totalScore).toBe(48);
 
-    expect(() =>
-      validateRubricTextUpdate(SYNTHETIC_RUBRIC, {
-        ...SYNTHETIC_RUBRIC,
-        criteria: SYNTHETIC_RUBRIC.criteria.map((criterion, index) =>
-          index === 2 ? { ...criterion, minScore: 0 } : criterion,
-        ),
-      }),
-    ).toThrow(/score bounds/i);
+    const zeroSpanRubric: Rubric = {
+      id: "r-edge",
+      name: "Edge",
+      description: "",
+      criteria: [
+        {
+          id: "zero-span",
+          category: "A",
+          name: "Zero",
+          description: "",
+          notes: "",
+          minScore: 5,
+          maxScore: 5,
+        },
+        {
+          id: "penalty",
+          category: "A",
+          name: "Penalty",
+          description: "",
+          notes: "",
+          minScore: -5,
+          maxScore: 0,
+        },
+      ],
+    };
+    const zeroSpanCriterion = zeroSpanRubric.criteria[0];
+    const penaltyCriterion = zeroSpanRubric.criteria[1];
+    if (zeroSpanCriterion === undefined || penaltyCriterion === undefined) {
+      throw new Error("Expected edge criteria.");
+    }
+    const nextEdgeRubric: Rubric = {
+      ...zeroSpanRubric,
+      criteria: [
+        { ...zeroSpanCriterion, minScore: 0, maxScore: 10 },
+        { ...penaltyCriterion, minScore: 0, maxScore: 10 },
+      ],
+    };
+    const edgeGrades: GradeRecord[] = [
+      {
+        id: "ITEM-E:j1",
+        itemId: "ITEM-E",
+        judgeName: "J1",
+        scores: { "zero-span": 5, penalty: -3 },
+        totalScore: 2,
+        comment: "",
+        submittedAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    const edgeReconciled = reconcileGradesForRubricUpdate(
+      edgeGrades,
+      zeroSpanRubric,
+      nextEdgeRubric,
+      true,
+      "scale",
+    );
+    expect(edgeReconciled[0]?.scores["zero-span"]).toBe(5);
+    expect(edgeReconciled[0]?.scores.penalty).toBe(0);
+    expect(edgeReconciled[0]?.totalScore).toBe(5);
   });
 });

@@ -17,10 +17,11 @@ import {
 import {
   computeGradeTotal,
   hasRequiredComment,
+  reconcileGradesForRubricUpdate,
   resolveJudgeKey,
   sanitizeCriterionComments,
   validateGradeScores,
-  validateRubricTextUpdate,
+  validateRubricUpdate,
 } from "../src/controller/ScoringEngine";
 import {
   RoomConfigSchema,
@@ -36,6 +37,7 @@ import type {
   RoomSnapshot,
   RoomSummary,
   Rubric,
+  RubricRescaleMode,
   SubmissionItem,
 } from "../src/model/DomainTypes";
 import { constantTimeEqual } from "../src/util/CryptoHelper";
@@ -280,11 +282,15 @@ export class SqliteRoomRepository {
     const previous = this.requireSnapshot(roomId);
     const previousMode = previous.config.rules.itemLockMode ?? "single";
     const nextMode = validated.itemLockMode;
+    const lockedNow =
+      validated.gradingLocked && previous.config.rules.gradingLocked !== true;
+    const switchedToConcurrent =
+      previousMode !== "concurrent" && nextMode === "concurrent";
     this.runInTransaction(() => {
       this.db
         .prepare("UPDATE rooms SET rules_json = ? WHERE room_id = ?")
         .run(JSON.stringify(validated), roomId);
-      if (previousMode !== "concurrent" && nextMode === "concurrent") {
+      if (switchedToConcurrent || lockedNow) {
         this.db.prepare("DELETE FROM locks WHERE room_id = ?").run(roomId);
       }
     });
@@ -295,13 +301,40 @@ export class SqliteRoomRepository {
     return snapshot;
   }
 
-  public updateRubric(roomId: string, rubric: Rubric): RoomSnapshot {
+  public updateRubric(
+    roomId: string,
+    rubric: Rubric,
+    rescaleMode: RubricRescaleMode = "clamp",
+  ): RoomSnapshot {
     const existing = this.requireSnapshot(roomId);
-    const validated = validateRubricTextUpdate(existing.config.rubric, rubric);
+    if (existing.config.rules.gradingLocked !== true) {
+      throw new Error("Lock grading before editing the rubric.");
+    }
+    const validated = validateRubricUpdate(existing.config.rubric, rubric);
+    const updatedGrades = reconcileGradesForRubricUpdate(
+      existing.grades,
+      existing.config.rubric,
+      validated,
+      existing.config.rules.allowNegativeScores,
+      rescaleMode,
+    );
     this.runInTransaction(() => {
       this.db
         .prepare("UPDATE rooms SET rubric_json = ? WHERE room_id = ?")
         .run(JSON.stringify(validated), roomId);
+      const updateGrade = this.db.prepare(
+        "UPDATE grades SET scores_json = ?, total_score = ?, criterion_comments_json = ? WHERE room_id = ? AND item_id = ? AND grade_id = ?",
+      );
+      for (const grade of updatedGrades) {
+        updateGrade.run(
+          JSON.stringify(grade.scores),
+          grade.totalScore,
+          JSON.stringify(grade.criterionComments ?? {}),
+          roomId,
+          grade.itemId,
+          grade.id,
+        );
+      }
     });
     return this.requireSnapshot(roomId);
   }
@@ -326,6 +359,9 @@ export class SqliteRoomRepository {
 
   public deleteItem(roomId: string, itemId: string): RoomSnapshot {
     const snapshot = this.requireSnapshot(roomId);
+    if (snapshot.config.rules.gradingLocked !== true) {
+      throw new Error("Lock grading before deleting a submission.");
+    }
     if (!snapshot.items.some((item) => item.id === itemId)) {
       throw new Error(`Submission ${itemId} not found.`);
     }
@@ -558,6 +594,10 @@ export class SqliteRoomRepository {
     itemId: string,
     gradeId: string,
   ): RoomSnapshot {
+    const snapshot = this.requireSnapshot(roomId);
+    if (snapshot.config.rules.gradingLocked !== true) {
+      throw new Error("Lock grading before deleting a review.");
+    }
     this.db
       .prepare(
         "DELETE FROM grades WHERE room_id = ? AND item_id = ? AND grade_id = ?",

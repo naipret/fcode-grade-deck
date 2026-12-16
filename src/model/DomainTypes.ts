@@ -24,6 +24,11 @@ export type ItemLockMode = "single" | "concurrent";
 export type DiffWarningMode = "total_and_criterion" | "total_only";
 
 /**
+ * Defines how existing criterion scores are adjusted when rubric bounds change.
+ */
+export type RubricRescaleMode = "scale" | "clamp";
+
+/**
  * Defines supported media classification categories for submission items.
  */
 export type MediaKind = "pdf" | "image" | "video" | "link" | "binary" | "none";
