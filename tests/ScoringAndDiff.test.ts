@@ -33,8 +33,6 @@ import type {
 
 const SYNTHETIC_RUBRIC: Rubric = {
   id: "test-rubric",
-  name: "Test Rubric",
-  description: "Synthetic rubric for scoring and diff tests.",
   criteria: [
     {
       id: "c1",
@@ -384,13 +382,7 @@ describe("DiffEngine", () => {
     expect(splitDiff.totalDiff).toBe(0);
     expect(splitDiff.hasTotalDiffWarning).toBe(false);
     expect(splitDiff.hasCriterionDiffWarning).toBe(true);
-    expect(isItemDiffFlagged(splitDiff, rules)).toBe(true);
-    expect(
-      isItemDiffFlagged(splitDiff, {
-        ...rules,
-        diffWarningMode: "total_only",
-      }),
-    ).toBe(false);
+    expect(isItemDiffFlagged(splitDiff)).toBe(true);
 
     const disjointA: GradeRecord = {
       id: "ITEM-A:j1",
@@ -521,8 +513,6 @@ describe("DiffEngine", () => {
     }
     const updated = validateRubricUpdate(SYNTHETIC_RUBRIC, {
       ...SYNTHETIC_RUBRIC,
-      name: "  Updated Rubric Title  ",
-      description: "  Clarified instructions  ",
       criteria: [
         {
           ...firstCriterion,
@@ -548,8 +538,6 @@ describe("DiffEngine", () => {
         },
       ],
     });
-    expect(updated.name).toBe("Updated Rubric Title");
-    expect(updated.description).toBe("Clarified instructions");
     expect(updated.criteria[0]?.category).toBe("Core");
     expect(updated.criteria[0]?.name).toBe("Architecture");
     expect(updated.criteria).toHaveLength(3);
@@ -624,8 +612,6 @@ describe("DiffEngine", () => {
 
     const zeroSpanRubric: Rubric = {
       id: "r-edge",
-      name: "Edge",
-      description: "",
       criteria: [
         {
           id: "zero-span",
@@ -692,8 +678,6 @@ describe("DiffEngine", () => {
     };
     const baseRubric: Rubric = {
       id: "r-sum",
-      name: "Sum Rubric",
-      description: "",
       criteria: [
         {
           id: "c1",

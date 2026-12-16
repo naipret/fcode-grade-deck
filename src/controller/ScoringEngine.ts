@@ -513,10 +513,6 @@ export function validateRubricUpdate(
   if (parsed.id !== existing.id) {
     throw new Error("Rubric identifier cannot be changed mid-session.");
   }
-  const trimmedRubricName = parsed.name.trim();
-  if (trimmedRubricName.length === 0) {
-    throw new Error("Rubric name is required.");
-  }
   const seenIds = new Set<string>();
   const nextCriteria: Criterion[] = [];
   for (const candidate of parsed.criteria) {
@@ -555,8 +551,6 @@ export function validateRubricUpdate(
   }
   return {
     id: existing.id,
-    name: trimmedRubricName,
-    description: parsed.description.trim(),
     criteria: nextCriteria,
   };
 }

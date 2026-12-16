@@ -436,9 +436,6 @@ export function RoomWorkspacePage({
         onOpenItemDiff={(item) => {
           setSubView({ kind: "item_diff", itemId: item.id });
         }}
-        onOpenGlobalDiff={() => {
-          setSubView({ kind: "global_diff" });
-        }}
         onLeaveRoom={() => {
           setConfirmLeaveOpen(true);
         }}

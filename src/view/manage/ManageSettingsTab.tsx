@@ -8,8 +8,9 @@ import type { RoomController } from "../../controller/RoomController";
 import { computeRubricMaxTotal } from "../../controller/ScoringEngine";
 import type {
   AggregationMode,
+  AlertRowHighlightMode,
   AssignmentMode,
-  DiffWarningMode,
+  DiffRowHighlightMode,
   ItemLockMode,
   RoomRules,
   RoomSnapshot,
@@ -70,9 +71,10 @@ export function ManageSettingsTab({
   const [criterionDiffThreshold, setCriterionDiffThreshold] = useState(
     String(snapshot.config.rules.criterionDiffThreshold),
   );
-  const [diffWarningMode, setDiffWarningMode] = useState<DiffWarningMode>(
-    snapshot.config.rules.diffWarningMode ?? "total_and_criterion",
-  );
+  const [diffRowHighlight, setDiffRowHighlight] =
+    useState<DiffRowHighlightMode>(snapshot.config.rules.diffRowHighlight);
+  const [alertRowHighlight, setAlertRowHighlight] =
+    useState<AlertRowHighlightMode>(snapshot.config.rules.alertRowHighlight);
   const [allowRegrading, setAllowRegrading] = useState(
     snapshot.config.rules.allowRegrading,
   );
@@ -98,7 +100,8 @@ export function ManageSettingsTab({
       setAggregation(rules.aggregation);
       setTotalDiffThreshold(String(rules.totalDiffThreshold));
       setCriterionDiffThreshold(String(rules.criterionDiffThreshold));
-      setDiffWarningMode(rules.diffWarningMode ?? "total_and_criterion");
+      setDiffRowHighlight(rules.diffRowHighlight);
+      setAlertRowHighlight(rules.alertRowHighlight);
       setAllowRegrading(rules.allowRegrading);
       setAllowNegativeScores(rules.allowNegativeScores);
       setAllowBlankScores(rules.allowBlankScores ?? false);
@@ -159,7 +162,8 @@ export function ManageSettingsTab({
         aggregation: allowBlankScores ? "average" : aggregation,
         totalDiffThreshold: parsedTotalDiff,
         criterionDiffThreshold: parsedCriterionDiff,
-        diffWarningMode,
+        diffRowHighlight,
+        alertRowHighlight,
         allowRegrading,
         allowNegativeScores,
         allowBlankScores,
@@ -337,25 +341,52 @@ export function ManageSettingsTab({
         </div>
 
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-diff-warning">
+          <label
+            className="label py-1"
+            htmlFor="manage-rule-diff-row-highlight"
+          >
             <span className="label-text text-xs inline-flex items-center gap-1">
-              Flag items when
-              <HelpTooltip text={RULE_HELP_TEXT.diffWarningMode} />
+              Diff Row Highlight
+              <HelpTooltip text={RULE_HELP_TEXT.diffRowHighlight} />
             </span>
           </label>
           <select
-            id="manage-rule-diff-warning"
+            id="manage-rule-diff-row-highlight"
             className="select select-bordered select-sm w-full"
-            value={diffWarningMode}
+            value={diffRowHighlight}
             onChange={(event) => {
-              setDiffWarningMode(event.target.value as DiffWarningMode);
+              setDiffRowHighlight(event.target.value as DiffRowHighlightMode);
               setIsSettingsDirty(true);
             }}
           >
-            <option value="total_and_criterion">
-              Total score or any criterion
-            </option>
-            <option value="total_only">Total score only</option>
+            <option value="none">None</option>
+            <option value="total">Total spread</option>
+            <option value="any">Total or criterion</option>
+          </select>
+        </div>
+
+        <div className="form-control">
+          <label
+            className="label py-1"
+            htmlFor="manage-rule-alert-row-highlight"
+          >
+            <span className="label-text text-xs inline-flex items-center gap-1">
+              Alert Row Highlight
+              <HelpTooltip text={RULE_HELP_TEXT.alertRowHighlight} />
+            </span>
+          </label>
+          <select
+            id="manage-rule-alert-row-highlight"
+            className="select select-bordered select-sm w-full"
+            value={alertRowHighlight}
+            onChange={(event) => {
+              setAlertRowHighlight(event.target.value as AlertRowHighlightMode);
+              setIsSettingsDirty(true);
+            }}
+          >
+            <option value="none">None</option>
+            <option value="disqualified">Disqualified only</option>
+            <option value="fail_and_disqualified">Fail and Disqualified</option>
           </select>
         </div>
 

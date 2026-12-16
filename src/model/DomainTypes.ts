@@ -19,9 +19,15 @@ export type AssignmentMode = "random" | "manual";
 export type ItemLockMode = "single" | "concurrent";
 
 /**
- * Defines which score discrepancies trigger a warning flag on submissions.
+ * Defines which score spreads highlight a submission row in yellow on the dashboard.
  */
-export type DiffWarningMode = "total_and_criterion" | "total_only";
+export type DiffRowHighlightMode = "none" | "total" | "any";
+
+/**
+ * Defines which alert conditions highlight a submission row in red on the dashboard.
+ */
+export type AlertRowHighlightMode =
+  "none" | "disqualified" | "fail_and_disqualified";
 
 /**
  * Defines how existing criterion scores are adjusted when rubric bounds change.
@@ -70,8 +76,6 @@ export interface Criterion {
  */
 export interface Rubric {
   id: string;
-  name: string;
-  description: string;
   criteria: Criterion[];
 }
 
@@ -85,7 +89,8 @@ export interface RoomRules {
   allowRegrading: boolean;
   totalDiffThreshold: number;
   criterionDiffThreshold: number;
-  diffWarningMode?: DiffWarningMode;
+  diffRowHighlight: DiffRowHighlightMode;
+  alertRowHighlight: AlertRowHighlightMode;
   passCutoff: number;
   allowNegativeScores: boolean;
   allowBlankScores?: boolean;

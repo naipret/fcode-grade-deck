@@ -25,10 +25,10 @@ export interface ManageViewProps {
   readonly onBackToDashboard: () => void;
 }
 
-type ManageTab = "judges" | "settings" | "submissions" | "rubric";
+type ManageTab = "judges" | "rubric" | "submissions" | "rules";
 
 /**
- * Renders the host-only management workspace with Judges, Settings, Submissions, and Rubric tabs.
+ * Renders the host-only management workspace with Judges, Rubric, Submissions, and Rules tabs.
  */
 export function ManageView({
   controller,
@@ -307,27 +307,25 @@ export function ManageView({
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-b border-base-300 pb-3">
-        {(["judges", "settings", "submissions", "rubric"] as const).map(
-          (tab) => (
-            <button
-              key={tab}
-              type="button"
-              className={`btn btn-sm ${activeTab === tab ? "btn-primary" : "btn-ghost"}`}
-              onClick={() => {
-                clearFeedback();
-                setActiveTab(tab);
-              }}
-            >
-              {tab === "judges"
-                ? "Judges"
-                : tab === "settings"
-                  ? "Settings"
-                  : tab === "submissions"
-                    ? "Submissions"
-                    : "Rubric"}
-            </button>
-          ),
-        )}
+        {(["judges", "rubric", "submissions", "rules"] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            className={`btn btn-sm ${activeTab === tab ? "btn-primary" : "btn-ghost"}`}
+            onClick={() => {
+              clearFeedback();
+              setActiveTab(tab);
+            }}
+          >
+            {tab === "judges"
+              ? "Judges"
+              : tab === "rubric"
+                ? "Rubric"
+                : tab === "submissions"
+                  ? "Submissions"
+                  : "Rules"}
+          </button>
+        ))}
       </div>
 
       {statusMessage !== null && (
@@ -353,18 +351,16 @@ export function ManageView({
         />
       )}
 
-      {activeTab === "settings" && (
-        <div className="bg-base-100 rounded-xl border border-base-300 p-4">
-          <ManageSettingsTab
-            controller={controller}
-            snapshot={snapshot}
-            isBusy={isBusy}
-            onBusyChange={setIsBusy}
-            onStatusMessage={setStatusMessage}
-            onActionError={setActionError}
-            onClearFeedback={clearFeedback}
-          />
-        </div>
+      {activeTab === "rubric" && (
+        <ManageRubricTab
+          controller={controller}
+          snapshot={snapshot}
+          isBusy={isBusy}
+          onBusyChange={setIsBusy}
+          onStatusMessage={setStatusMessage}
+          onActionError={setActionError}
+          onClearFeedback={clearFeedback}
+        />
       )}
 
       {activeTab === "submissions" && (
@@ -380,9 +376,9 @@ export function ManageView({
         />
       )}
 
-      {activeTab === "rubric" && (
+      {activeTab === "rules" && (
         <div className="bg-base-100 rounded-xl border border-base-300 p-4">
-          <ManageRubricTab
+          <ManageSettingsTab
             controller={controller}
             snapshot={snapshot}
             isBusy={isBusy}

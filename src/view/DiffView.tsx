@@ -163,16 +163,12 @@ export function DiffView({
           factor
         );
       }
-      const leftFlag = isItemDiffFlagged(left.summary, snapshot.config.rules)
-        ? 1
-        : 0;
-      const rightFlag = isItemDiffFlagged(right.summary, snapshot.config.rules)
-        ? 1
-        : 0;
+      const leftFlag = isItemDiffFlagged(left.summary) ? 1 : 0;
+      const rightFlag = isItemDiffFlagged(right.summary) ? 1 : 0;
       return (leftFlag - rightFlag) * factor;
     });
     return rows;
-  }, [globalDiffs, itemIndexMap, snapshot.config.rules, sortDir, sortKey]);
+  }, [globalDiffs, itemIndexMap, sortDir, sortKey]);
 
   const handleSortToggle = (key: DiffSortKey): void => {
     if (sortKey !== key) {
@@ -307,10 +303,7 @@ export function DiffView({
                 </tr>
               )}
               {sortedDiffs.map(({ summary, originalIndex }) => {
-                const isFlagged = isItemDiffFlagged(
-                  summary,
-                  snapshot.config.rules,
-                );
+                const isFlagged = isItemDiffFlagged(summary);
                 return (
                   <tr
                     key={summary.item.id}

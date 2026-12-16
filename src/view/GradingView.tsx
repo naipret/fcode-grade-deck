@@ -704,9 +704,9 @@ export function GradingView({
             <div className="flex items-center justify-between gap-2">
               <h2
                 className="text-xs font-semibold opacity-75 truncate"
-                title={snapshot.config.rubric.name}
+                title={snapshot.config.title}
               >
-                {snapshot.config.rubric.name}
+                {snapshot.config.title}
               </h2>
               <div className="flex items-center gap-2.5 shrink-0">
                 <span className="badge badge-ghost badge-xs font-mono tabular-nums">

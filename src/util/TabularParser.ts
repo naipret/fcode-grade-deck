@@ -696,14 +696,12 @@ export function inferRubricColumnMapping(
  *
  * @param rows parsed spreadsheet row records
  * @param mapping selected rubric column mapping
- * @param rubricName optional display title for the imported rubric
  * @returns validated Rubric object
  * @throws Error when no criteria rows exist
  */
 export function buildRubricFromRows(
   rows: readonly Record<string, string>[],
   mapping: RubricColumnMapping,
-  rubricName = "Imported Rubric",
 ): Rubric {
   const criteria: Criterion[] = rows.map((row, index) =>
     buildCriterionFromRow(row, index, {
@@ -722,8 +720,6 @@ export function buildRubricFromRows(
 
   return {
     id: `imported-${String(Date.now())}`,
-    name: rubricName,
-    description: "Imported from tabular rubric definition.",
     criteria,
   };
 }
@@ -732,18 +728,14 @@ export function buildRubricFromRows(
  * Parses a rubric CSV file supporting category, name, description, notes, maxScore, and minScore.
  *
  * @param csvText raw CSV content
- * @param rubricName optional display title for the imported rubric
  * @returns validated Rubric object
  * @throws Error when no criteria rows exist
  */
-export function parseRubricCsv(
-  csvText: string,
-  rubricName = "Imported Rubric",
-): Rubric {
+export function parseRubricCsv(csvText: string): Rubric {
   const matrix = parseCsvText(csvText);
   const { headers, rows } = matrixToTabularData(matrix);
   const mapping = inferRubricColumnMapping(headers);
-  return buildRubricFromRows(rows, mapping, rubricName);
+  return buildRubricFromRows(rows, mapping);
 }
 
 interface RubricColumnNames {

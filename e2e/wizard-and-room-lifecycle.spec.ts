@@ -67,7 +67,7 @@ test.describe("Wizard and room lifecycle", () => {
       await page.locator("#host-room-title").fill("Validation Room");
       await page.getByRole("button", { name: "Next" }).click();
       await expect(
-        page.getByText("Enter both passwords in Step 1 before continuing."),
+        page.getByText("Enter both passwords before continuing."),
       ).toBeVisible();
 
       await page.locator("#host-room-password").fill("room-123");
@@ -78,8 +78,12 @@ test.describe("Wizard and room lifecycle", () => {
       ).toBeVisible();
 
       await page.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(
+        page.getByText("Criteria (1 criterion, 1 category)"),
+      ).toBeVisible();
       await page.getByLabel("Criterion 1", { exact: true }).fill("Design");
       await page.getByRole("button", { name: "Next" }).click();
+      await expect(page.locator("#host-room-title")).toBeVisible();
       await expect(
         page.getByRole("button", { name: "Files", exact: true }),
       ).toBeVisible();

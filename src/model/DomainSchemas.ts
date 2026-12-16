@@ -58,8 +58,6 @@ export const CriterionSchema = z
  */
 export const RubricSchema = z.object({
   id: z.string().min(1).max(MAX_ROOM_ID_LENGTH),
-  name: z.string().min(1).max(MAX_ROOM_TITLE_LENGTH),
-  description: z.string().max(MAX_CRITERION_TEXT_LENGTH),
   criteria: z.array(CriterionSchema).min(1),
 });
 
@@ -69,11 +67,17 @@ export const RubricSchema = z.object({
 export const RubricRescaleModeSchema = z.enum(["scale", "clamp"]);
 
 /**
- * Validates which score discrepancies trigger a warning flag on submissions.
+ * Validates which score spreads highlight a submission row in yellow on the dashboard.
  */
-export const DiffWarningModeSchema = z.enum([
-  "total_and_criterion",
-  "total_only",
+export const DiffRowHighlightModeSchema = z.enum(["none", "total", "any"]);
+
+/**
+ * Validates which alert conditions highlight a submission row in red on the dashboard.
+ */
+export const AlertRowHighlightModeSchema = z.enum([
+  "none",
+  "disqualified",
+  "fail_and_disqualified",
 ]);
 
 /**
@@ -91,7 +95,8 @@ export const RoomRulesSchema = z
     allowRegrading: z.boolean(),
     totalDiffThreshold: z.number().min(0),
     criterionDiffThreshold: z.number().min(0),
-    diffWarningMode: DiffWarningModeSchema.optional(),
+    diffRowHighlight: DiffRowHighlightModeSchema.default("any"),
+    alertRowHighlight: AlertRowHighlightModeSchema.default("disqualified"),
     passCutoff: z.number(),
     allowNegativeScores: z.boolean(),
     allowBlankScores: z.boolean().optional(),

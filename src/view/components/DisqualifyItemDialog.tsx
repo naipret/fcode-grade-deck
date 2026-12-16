@@ -4,8 +4,6 @@ import type { SubmissionItem } from "../../model/DomainTypes";
 import { CharacterCount } from "./CharacterCount";
 import { ModalDialog } from "./ModalDialog";
 
-const QUICK_REASONS = ["Absent", "Violation", "Duplicate"] as const;
-
 interface DisqualifyItemDialogProps {
   readonly item: SubmissionItem | null;
   readonly busy: boolean;
@@ -15,7 +13,7 @@ interface DisqualifyItemDialogProps {
 }
 
 /**
- * Renders a host modal for disqualifying a submission with a required short reason and quick chips.
+ * Renders a host modal for disqualifying a submission with a required short reason.
  *
  * @param props target item, busy state, error message, and action callbacks
  * @returns disqualification modal dialog
@@ -65,24 +63,6 @@ export function DisqualifyItemDialog({
             <span>{errorMessage}</span>
           </div>
         )}
-
-        <div className="flex flex-wrap gap-1.5">
-          {QUICK_REASONS.map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              className={`btn btn-xs ${
-                reason === chip ? "btn-error" : "btn-outline"
-              }`}
-              disabled={busy}
-              onClick={() => {
-                setReason(chip);
-              }}
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
 
         <div className="form-control">
           <label htmlFor="disqualify-reason-input" className="label py-1">

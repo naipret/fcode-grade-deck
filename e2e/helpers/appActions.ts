@@ -27,7 +27,8 @@ export interface CreateRoomWizardOptions {
   judgesPerItem?: number;
   totalDiffThreshold?: number;
   criterionDiffThreshold?: number;
-  diffWarningMode?: "total_and_criterion" | "total_only";
+  diffRowHighlight?: "none" | "total" | "any";
+  alertRowHighlight?: "none" | "disqualified" | "fail_and_disqualified";
   passCutoff?: number;
   visibility?: "public" | "blind";
   assignmentMode?: "random" | "manual";
@@ -220,12 +221,15 @@ export async function createRoomViaWizard(
       .locator("#rule-criterion-diff")
       .fill(String(options.criterionDiffThreshold));
   }
-  const diffWarningModeSelect = page.locator("#rule-diff-warning");
-  await expect(diffWarningModeSelect).toHaveValue("total_and_criterion");
-  if (options.diffWarningMode !== undefined) {
-    await page
-      .locator("#rule-diff-warning")
-      .selectOption(options.diffWarningMode);
+  const diffRowHighlightSelect = page.locator("#rule-diff-row-highlight");
+  await expect(diffRowHighlightSelect).toHaveValue("any");
+  if (options.diffRowHighlight !== undefined) {
+    await diffRowHighlightSelect.selectOption(options.diffRowHighlight);
+  }
+  const alertRowHighlightSelect = page.locator("#rule-alert-row-highlight");
+  await expect(alertRowHighlightSelect).toHaveValue("disqualified");
+  if (options.alertRowHighlight !== undefined) {
+    await alertRowHighlightSelect.selectOption(options.alertRowHighlight);
   }
   if (options.passCutoff !== undefined) {
     await page.locator("#rule-cutoff").fill(String(options.passCutoff));

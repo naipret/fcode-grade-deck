@@ -32,7 +32,7 @@ test.describe("Collaborative grading, diff, and host management", () => {
         judgesPerItem: 2,
         totalDiffThreshold: 15,
         criterionDiffThreshold: 5,
-        diffWarningMode: "total_only",
+        diffRowHighlight: "total",
         passCutoff: 6,
         assignmentMode: "random",
         manualItems: [
@@ -63,7 +63,7 @@ test.describe("Collaborative grading, diff, and host management", () => {
         judgePage.locator("header").getByText("Judge", { exact: true }),
       ).toBeVisible();
       await expect(
-        judgePage.getByRole("button", { name: "Settings" }),
+        judgePage.getByRole("button", { name: "Rules" }),
       ).toHaveCount(0);
       await expect(
         judgePage.getByRole("button", { name: "Export", exact: true }),
@@ -76,10 +76,13 @@ test.describe("Collaborative grading, diff, and host management", () => {
       ).toHaveCount(0);
 
       await hostPage.getByRole("button", { name: "Manage" }).click();
-      await hostPage.getByRole("button", { name: "Settings" }).click();
-      await expect(hostPage.locator("#manage-rule-diff-warning")).toHaveValue(
-        "total_only",
-      );
+      await hostPage.getByRole("button", { name: "Rules" }).click();
+      await expect(
+        hostPage.locator("#manage-rule-diff-row-highlight"),
+      ).toHaveValue("total");
+      await expect(
+        hostPage.locator("#manage-rule-alert-row-highlight"),
+      ).toHaveValue("disqualified");
       await expect(hostPage.locator("#manage-rule-judges")).toBeEnabled();
       await expect(hostPage.locator("#manage-rule-lock")).toBeDisabled();
       await expect(hostPage.locator("#manage-rule-heartbeat")).toBeDisabled();
@@ -87,8 +90,8 @@ test.describe("Collaborative grading, diff, and host management", () => {
       await expect(hostPage.locator("#manage-rule-ice")).toBeDisabled();
       await hostPage.locator("#manage-rule-assignment").selectOption("manual");
       await hostPage
-        .locator("#manage-rule-diff-warning")
-        .selectOption("total_and_criterion");
+        .locator("#manage-rule-diff-row-highlight")
+        .selectOption("any");
       await hostPage.getByRole("button", { name: "Save" }).click();
       await hostPage.getByRole("button", { name: "Dashboard" }).click();
 
@@ -142,6 +145,13 @@ test.describe("Collaborative grading, diff, and host management", () => {
       ).toBeVisible();
 
       await expect(hostPage.getByText("1 / 2")).toBeVisible();
+      await expect(
+        hostPage.getByText("Total ≥ 15 or Criterion ≥ 5"),
+      ).toBeVisible();
+      await hostPage.getByText("Disagreement").click();
+      await expect(
+        hostPage.getByRole("heading", { name: "Collab Grading Room" }),
+      ).toBeVisible();
       const flaggedItemRow = hostPage.locator("tbody tr", {
         hasText: "TEAM-1",
       });
@@ -153,21 +163,22 @@ test.describe("Collaborative grading, diff, and host management", () => {
       await hostPage.getByRole("button", { name: "All" }).click();
 
       await hostPage.getByRole("button", { name: "Manage" }).click();
-      await hostPage.getByRole("button", { name: "Settings" }).click();
+      await hostPage.getByRole("button", { name: "Rules" }).click();
       await hostPage
-        .locator("#manage-rule-diff-warning")
-        .selectOption("total_only");
+        .locator("#manage-rule-diff-row-highlight")
+        .selectOption("total");
       await hostPage.getByRole("button", { name: "Save" }).click();
       await hostPage.getByRole("button", { name: "Dashboard" }).click();
+      await expect(flaggedItemRow).not.toHaveClass(/bg-warning\/10/);
       await hostPage.getByRole("button", { name: "Flagged" }).click();
-      await expect(hostPage.getByText("Alpha Team")).toHaveCount(0);
+      await expect(hostPage.getByText("Alpha Team")).toBeVisible();
       await hostPage.getByRole("button", { name: "All" }).click();
 
       await hostPage.getByRole("button", { name: "Manage" }).click();
-      await hostPage.getByRole("button", { name: "Settings" }).click();
+      await hostPage.getByRole("button", { name: "Rules" }).click();
       await hostPage
-        .locator("#manage-rule-diff-warning")
-        .selectOption("total_and_criterion");
+        .locator("#manage-rule-diff-row-highlight")
+        .selectOption("any");
       await hostPage.getByRole("button", { name: "Save" }).click();
       await hostPage.getByRole("button", { name: "Dashboard" }).click();
 

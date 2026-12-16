@@ -8,8 +8,6 @@ import type { Rubric } from "../../src/model/DomainTypes";
 export function createSimpleTestRubric(): Rubric {
   return {
     id: "test-simple",
-    name: "Test Simple",
-    description: "Single criterion rubric fixture",
     criteria: [
       {
         id: "criterion-1",
@@ -32,8 +30,6 @@ export function createSimpleTestRubric(): Rubric {
 export function createPenaltyTestRubric(): Rubric {
   return {
     id: "test-penalty",
-    name: "Test Penalty",
-    description: "Rubric fixture with bounded and open-ended penalty criteria",
     criteria: [
       {
         id: "crit-quality",
@@ -65,8 +61,6 @@ export function createPenaltyTestRubric(): Rubric {
 export function createMultiCriteriaTestRubric(): Rubric {
   return {
     id: "test-multi",
-    name: "Test Multi Criteria",
-    description: "Five-criterion rubric fixture",
     criteria: [
       {
         id: "hack-problem",

@@ -233,18 +233,11 @@ function computeNumericSpread(values: readonly number[]): number {
 }
 
 /**
- * Evaluates whether a submission item should be flagged according to the room's diffWarningMode rule.
+ * Evaluates whether a submission item triggers a total or per-criterion disagreement warning.
  *
  * @param diff computed item diff summary
- * @param rules active room rules
- * @returns true when the item triggers the configured diff warning
+ * @returns true when the item exceeds either total or criterion disagreement thresholds
  */
-export function isItemDiffFlagged(
-  diff: ItemDiffSummary,
-  rules: RoomRules,
-): boolean {
-  if ((rules.diffWarningMode ?? "total_and_criterion") === "total_only") {
-    return diff.hasTotalDiffWarning;
-  }
+export function isItemDiffFlagged(diff: ItemDiffSummary): boolean {
   return diff.hasTotalDiffWarning || diff.hasCriterionDiffWarning;
 }

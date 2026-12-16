@@ -4,6 +4,7 @@ import { resolveJudgeKey } from "../../controller/ScoringEngine";
 import type { RoomSnapshot } from "../../model/DomainTypes";
 import { toErrorMessage } from "../../util/GuardHelper";
 import { SortableHeader } from "../components/SortableHeader";
+import { TablePaginationFooter } from "../components/TablePaginationFooter";
 
 type JudgeSortKey = "name" | "status" | "graded" | "average";
 type SortDir = "asc" | "desc";
@@ -54,8 +55,11 @@ export function ManageJudgesTab({
   onActionError,
   onClearFeedback,
 }: ManageJudgesTabProps): JSX.Element {
+  const [judgeSearch, setJudgeSearch] = useState("");
   const [judgeSortKey, setJudgeSortKey] = useState<JudgeSortKey>("status");
   const [judgeSortDir, setJudgeSortDir] = useState<SortDir>("asc");
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   const handleUnlockJudgeLock = async (row: JudgeSummaryRow): Promise<void> => {
     if (
@@ -82,6 +86,7 @@ export function ManageJudgesTab({
   };
 
   const handleJudgeSortToggle = (key: JudgeSortKey): void => {
+    setCurrentPage(1);
     if (judgeSortKey !== key) {
       setJudgeSortKey(key);
       setJudgeSortDir("asc");
@@ -96,8 +101,16 @@ export function ManageJudgesTab({
   };
 
   const judgeRows = buildJudgeSummaryRows(snapshot, judgeName, judgeId, isHost);
+  const normalizedQuery = judgeSearch.trim().toLowerCase();
+  const filteredJudgeRows = judgeRows.filter(
+    (row) =>
+      normalizedQuery.length === 0 ||
+      row.judgeName.toLowerCase().includes(normalizedQuery) ||
+      (row.isHost ? "host" : "judge").includes(normalizedQuery) ||
+      (row.activeLockItemId ?? "").toLowerCase().includes(normalizedQuery),
+  );
 
-  const sortedJudgeRows = [...judgeRows].sort((left, right) => {
+  const sortedJudgeRows = [...filteredJudgeRows].sort((left, right) => {
     const factor = judgeSortDir === "asc" ? 1 : -1;
     if (judgeSortKey === "name") {
       return left.judgeName.localeCompare(right.judgeName) * factor;
@@ -123,111 +136,151 @@ export function ManageJudgesTab({
     return (left.averageScore - right.averageScore) * factor;
   });
 
+  const pageCount = Math.max(1, Math.ceil(sortedJudgeRows.length / pageSize));
+  const safeCurrentPage = Math.min(currentPage, pageCount);
+  const visibleJudgeRows = sortedJudgeRows.slice(
+    (safeCurrentPage - 1) * pageSize,
+    safeCurrentPage * pageSize,
+  );
+
   return (
-    <div className="overflow-x-auto bg-base-100 rounded-xl border border-base-300">
-      <table className="table table-sm w-full">
-        <thead className="bg-base-200 text-xs uppercase tracking-wider">
-          <tr>
-            <SortableHeader
-              label="Name"
-              columnKey="name"
-              activeKey={judgeSortKey}
-              direction={judgeSortDir}
-              onToggle={handleJudgeSortToggle}
-            />
-            <SortableHeader
-              label="Status"
-              columnKey="status"
-              activeKey={judgeSortKey}
-              direction={judgeSortDir}
-              onToggle={handleJudgeSortToggle}
-            />
-            <th scope="col">Role</th>
-            <SortableHeader
-              label="Graded"
-              columnKey="graded"
-              activeKey={judgeSortKey}
-              direction={judgeSortDir}
-              onToggle={handleJudgeSortToggle}
-            />
-            <SortableHeader
-              label="Average"
-              columnKey="average"
-              activeKey={judgeSortKey}
-              direction={judgeSortDir}
-              onToggle={handleJudgeSortToggle}
-              {...(snapshot.config.rules.allowBlankScores === true
-                ? {
-                    helpText:
-                      "Mean of each judge's submitted partial or full total scores.",
-                  }
-                : {})}
-            />
-            {!isConcurrentMode && (
-              <>
-                <th scope="col">Active Lock</th>
-                <th scope="col" className="text-right">
-                  Action
-                </th>
-              </>
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {sortedJudgeRows.length === 0 && (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <input
+          type="search"
+          placeholder="Search..."
+          aria-label="Search judges"
+          className="input input-bordered input-xs w-56"
+          value={judgeSearch}
+          onChange={(event) => {
+            setJudgeSearch(event.target.value);
+            setCurrentPage(1);
+          }}
+        />
+      </div>
+
+      <div className="overflow-x-auto bg-base-100 rounded-xl border border-base-300">
+        <table className="table table-sm w-full">
+          <thead className="bg-base-200 text-xs uppercase tracking-wider">
             <tr>
-              <td
-                colSpan={isConcurrentMode ? 5 : 7}
-                className="text-center text-xs opacity-60 py-6"
-              >
-                No judges recorded yet.
-              </td>
-            </tr>
-          )}
-          {sortedJudgeRows.map((row) => (
-            <tr key={row.key} className="hover:bg-base-200/60">
-              <td className="font-medium">{row.judgeName}</td>
-              <td>
-                <span
-                  className={`badge badge-sm w-16 justify-center ${row.isOnline ? "badge-primary" : "badge-ghost"}`}
-                >
-                  {row.isOnline ? "Online" : "Offline"}
-                </span>
-              </td>
-              <td>
-                <span
-                  className={`badge badge-sm w-16 justify-center ${row.isHost ? "badge-secondary" : "badge-outline"}`}
-                >
-                  {row.isHost ? "Host" : "Judge"}
-                </span>
-              </td>
-              <td className="tabular-nums">{row.gradedCount}</td>
-              <td className="font-mono tabular-nums">
-                {row.averageScore !== null ? row.averageScore.toFixed(2) : "-"}
-              </td>
+              <SortableHeader
+                label="Name"
+                columnKey="name"
+                activeKey={judgeSortKey}
+                direction={judgeSortDir}
+                onToggle={handleJudgeSortToggle}
+              />
+              <SortableHeader
+                label="Status"
+                columnKey="status"
+                activeKey={judgeSortKey}
+                direction={judgeSortDir}
+                onToggle={handleJudgeSortToggle}
+              />
+              <th scope="col">Role</th>
+              <SortableHeader
+                label="Graded"
+                columnKey="graded"
+                activeKey={judgeSortKey}
+                direction={judgeSortDir}
+                onToggle={handleJudgeSortToggle}
+              />
+              <SortableHeader
+                label="Average"
+                columnKey="average"
+                activeKey={judgeSortKey}
+                direction={judgeSortDir}
+                onToggle={handleJudgeSortToggle}
+                {...(snapshot.config.rules.allowBlankScores === true
+                  ? {
+                      helpText:
+                        "Mean of each judge's submitted partial or full total scores.",
+                    }
+                  : {})}
+              />
               {!isConcurrentMode && (
                 <>
-                  <td className="font-mono text-xs">
-                    {row.activeLockItemId ?? "-"}
-                  </td>
-                  <td className="text-right">
-                    {row.activeLockItemId !== undefined && (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-outline"
-                        disabled={isBusy}
-                        onClick={() => void handleUnlockJudgeLock(row)}
-                      >
-                        Unlock
-                      </button>
-                    )}
-                  </td>
+                  <th scope="col">Active Lock</th>
+                  <th scope="col" className="text-right">
+                    Action
+                  </th>
                 </>
               )}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {sortedJudgeRows.length === 0 && (
+              <tr>
+                <td
+                  colSpan={isConcurrentMode ? 5 : 7}
+                  className="text-center text-xs opacity-60 py-6"
+                >
+                  {normalizedQuery.length > 0
+                    ? "No judges match the current search."
+                    : "No judges recorded yet."}
+                </td>
+              </tr>
+            )}
+            {visibleJudgeRows.map((row) => (
+              <tr key={row.key} className="hover:bg-base-200/60">
+                <td className="font-medium">{row.judgeName}</td>
+                <td>
+                  <span
+                    className={`badge badge-sm w-16 justify-center ${row.isOnline ? "badge-primary" : "badge-ghost"}`}
+                  >
+                    {row.isOnline ? "Online" : "Offline"}
+                  </span>
+                </td>
+                <td>
+                  <span
+                    className={`badge badge-sm w-16 justify-center ${row.isHost ? "badge-secondary" : "badge-outline"}`}
+                  >
+                    {row.isHost ? "Host" : "Judge"}
+                  </span>
+                </td>
+                <td className="tabular-nums">{row.gradedCount}</td>
+                <td className="font-mono tabular-nums">
+                  {row.averageScore !== null
+                    ? row.averageScore.toFixed(2)
+                    : "-"}
+                </td>
+                {!isConcurrentMode && (
+                  <>
+                    <td className="font-mono text-xs">
+                      {row.activeLockItemId ?? "-"}
+                    </td>
+                    <td className="text-right">
+                      {row.activeLockItemId !== undefined && (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          disabled={isBusy}
+                          onClick={() => void handleUnlockJudgeLock(row)}
+                        >
+                          Unlock
+                        </button>
+                      )}
+                    </td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <TablePaginationFooter
+        totalCount={sortedJudgeRows.length}
+        currentPage={safeCurrentPage}
+        pageSize={pageSize}
+        itemLabel="judges"
+        selectId="manage-judges-page-size"
+        onPageChange={setCurrentPage}
+        onPageSizeChange={(nextSize) => {
+          setPageSize(nextSize);
+          setCurrentPage(1);
+        }}
+      />
     </div>
   );
 }

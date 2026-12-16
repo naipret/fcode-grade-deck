@@ -1259,7 +1259,10 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     await expect(
       hostTransport.updateRubric({
         ...created.config.rubric,
-        name: "Should Fail Unlocked",
+        criteria: created.config.rubric.criteria.map((criterion) => ({
+          ...criterion,
+          name: "Should Fail Unlocked",
+        })),
       }),
     ).rejects.toThrow(/Lock grading/i);
 
@@ -1272,8 +1275,6 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     const updatedRubricSnapshot = await hostTransport.updateRubric(
       {
         ...created.config.rubric,
-        name: "Updated Rubric Name",
-        description: "Updated Rubric Description",
         criteria: created.config.rubric.criteria.map((criterion) => ({
           ...criterion,
           name: "Updated Criterion Name",
@@ -1283,8 +1284,8 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       },
       "scale",
     );
-    expect(updatedRubricSnapshot.config.rubric.name).toBe(
-      "Updated Rubric Name",
+    expect(updatedRubricSnapshot.config.rubric.criteria[0]?.name).toBe(
+      "Updated Criterion Name",
     );
     expect(updatedRubricSnapshot.grades[0]?.scores["criterion-1"]).toBe(1);
     expect(updatedRubricSnapshot.grades[0]?.totalScore).toBe(1);

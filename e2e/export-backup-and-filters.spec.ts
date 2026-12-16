@@ -53,15 +53,25 @@ test.describe("Dashboard filters, Excel export, and JSON backup", () => {
     await expect(page.getByText("Gamma Project")).toHaveCount(0);
 
     await page.getByRole("button", { name: "All" }).click();
-    await expect(page.getByText("100% of scored items")).toBeVisible();
+    await expect(
+      page.locator("div.rounded-xl", { hasText: "Final score ≥ 5" }),
+    ).toContainText("1 / 1");
 
     await page.getByRole("button", { name: "Manage" }).click();
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Rules" }).click();
     await page.locator("#manage-rule-cutoff").fill("9");
+    await page
+      .locator("#manage-rule-alert-row-highlight")
+      .selectOption("fail_and_disqualified");
     await page.getByRole("button", { name: "Save" }).click();
 
     await page.getByRole("button", { name: "Dashboard" }).click();
-    await expect(page.getByText("0% of scored items")).toBeVisible();
+    await expect(
+      page.locator("div.rounded-xl", { hasText: "Final score ≥ 9" }),
+    ).toContainText("0 / 1");
+    await expect(page.locator("tbody tr", { hasText: "EXP-1" })).toHaveClass(
+      /bg-error\/10/,
+    );
 
     await page.getByRole("button", { name: "Manage" }).click();
 

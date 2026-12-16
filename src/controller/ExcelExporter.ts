@@ -213,9 +213,7 @@ function buildSummaryRow(
   const passStatus = isCoverageIncomplete
     ? null
     : isPassScore(finalScore, snapshot.config.rules.passCutoff);
-  const warningLabel = isItemDiffFlagged(diff, snapshot.config.rules)
-    ? "Yes"
-    : "No";
+  const warningLabel = isItemDiffFlagged(diff) ? "Yes" : "No";
 
   row.push(
     finalScore ?? "",

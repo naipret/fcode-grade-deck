@@ -797,8 +797,6 @@ describe("P2PRoomTransport", () => {
     const updatedRubricSnapshot = await hostTransport.updateRubric(
       {
         ...created.config.rubric,
-        name: "Refined Rubric",
-        description: "Clarified wording",
         criteria: created.config.rubric.criteria.map((criterion) => ({
           ...criterion,
           name: "Clarified Criterion",
@@ -808,13 +806,17 @@ describe("P2PRoomTransport", () => {
       },
       "scale",
     );
-    expect(updatedRubricSnapshot.config.rubric.name).toBe("Refined Rubric");
+    expect(updatedRubricSnapshot.config.rubric.criteria[0]?.name).toBe(
+      "Clarified Criterion",
+    );
     expect(updatedRubricSnapshot.grades[0]?.scores["criterion-1"]).toBe(1);
 
     await new Promise((resolve) => setTimeout(resolve, 20));
     const peerSnapshot = await peerTransport.getSnapshot();
     expect(peerSnapshot.items.map((item) => item.id)).toEqual(["DEL-2"]);
-    expect(peerSnapshot.config.rubric.name).toBe("Refined Rubric");
+    expect(peerSnapshot.config.rubric.criteria[0]?.name).toBe(
+      "Clarified Criterion",
+    );
     expect(peerSnapshot.grades[0]?.scores["criterion-1"]).toBe(1);
 
     await hostTransport.leaveRoom();

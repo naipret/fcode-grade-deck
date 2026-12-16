@@ -19,6 +19,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DisqualifyItemDialog } from "../components/DisqualifyItemDialog";
 import { ModalDialog } from "../components/ModalDialog";
 import { SortableHeader } from "../components/SortableHeader";
+import { TablePaginationFooter } from "../components/TablePaginationFooter";
 
 type SubmissionSortKey = "index" | "id" | "name" | "tag";
 type SortDir = "asc" | "desc";
@@ -57,6 +58,8 @@ export function ManageSubmissionsTab({
   const [submissionSortKey, setSubmissionSortKey] =
     useState<SubmissionSortKey>("index");
   const [submissionSortDir, setSubmissionSortDir] = useState<SortDir>("asc");
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const addFileInputRef = useRef<HTMLInputElement | null>(null);
   const editFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -299,6 +302,7 @@ export function ManageSubmissionsTab({
   };
 
   const handleSubmissionSortToggle = (key: SubmissionSortKey): void => {
+    setCurrentPage(1);
     if (submissionSortKey !== key) {
       setSubmissionSortKey(key);
       setSubmissionSortDir("asc");
@@ -338,6 +342,16 @@ export function ManageSubmissionsTab({
     });
   }
 
+  const pageCount = Math.max(
+    1,
+    Math.ceil(sortedSubmissionRows.length / pageSize),
+  );
+  const safeCurrentPage = Math.min(currentPage, pageCount);
+  const visibleSubmissionRows = sortedSubmissionRows.slice(
+    (safeCurrentPage - 1) * pageSize,
+    safeCurrentPage * pageSize,
+  );
+
   const editingItemLocked =
     editingItem !== null &&
     snapshot.locks.some((lock) => lock.itemId === editingItem.id);
@@ -372,6 +386,7 @@ export function ManageSubmissionsTab({
           value={submissionSearch}
           onChange={(event) => {
             setSubmissionSearch(event.target.value);
+            setCurrentPage(1);
           }}
         />
         <button
@@ -436,7 +451,7 @@ export function ManageSubmissionsTab({
                 </td>
               </tr>
             )}
-            {sortedSubmissionRows.map(({ item, originalIndex }) => {
+            {visibleSubmissionRows.map(({ item, originalIndex }) => {
               const activeLock = snapshot.locks.find(
                 (lock) => lock.itemId === item.id,
               );
@@ -543,6 +558,19 @@ export function ManageSubmissionsTab({
           </tbody>
         </table>
       </div>
+
+      <TablePaginationFooter
+        totalCount={sortedSubmissionRows.length}
+        currentPage={safeCurrentPage}
+        pageSize={pageSize}
+        itemLabel="items"
+        selectId="manage-submissions-page-size"
+        onPageChange={setCurrentPage}
+        onPageSizeChange={(nextSize) => {
+          setPageSize(nextSize);
+          setCurrentPage(1);
+        }}
+      />
 
       <ModalDialog
         open={addDialogOpen}

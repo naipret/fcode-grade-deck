@@ -17,8 +17,10 @@ export const RULE_HELP_TEXT = {
     "Difference between the highest and lowest judge total scores. An item reaches this warning threshold at this value.",
   criterionDiffThreshold:
     "Difference between the highest and lowest scores on one rubric criterion. An item reaches this warning threshold when any criterion does.",
-  diffWarningMode:
-    "Choose whether an item is flagged by its total score spread alone or by its total score or any criterion spread.",
+  diffRowHighlight:
+    "Controls when submission rows receive a yellow background highlight based on score spread.",
+  alertRowHighlight:
+    "Controls when submission rows receive a red background highlight for disqualified or failing submissions.",
   lockTimeoutSeconds:
     "Seconds before an inactive grading lock expires automatically.",
   heartbeatIntervalSeconds:

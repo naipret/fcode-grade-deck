@@ -87,7 +87,7 @@ describe("TabularParser and Rules Config", () => {
   it("round-trips Rubric CSV and JSON including open-ended ? penalties", () => {
     const original = createPenaltyTestRubric();
     const csv = serializeRubricCsv(original);
-    const fromCsv = parseRubricCsv(csv, original.name);
+    const fromCsv = parseRubricCsv(csv);
     expect(fromCsv.criteria).toHaveLength(original.criteria.length);
     const openPenalty = fromCsv.criteria.find(
       (criterion) => criterion.minScore === null,
@@ -108,7 +108,7 @@ describe("TabularParser and Rules Config", () => {
     expect(mapping.maxScore).toBe("maxScore");
     expect(mapping.minScore).toBe("minScore");
 
-    const rebuilt = buildRubricFromRows(parsed.rows, mapping, original.name);
+    const rebuilt = buildRubricFromRows(parsed.rows, mapping);
     expect(rebuilt.criteria).toHaveLength(original.criteria.length);
     expect(
       rebuilt.criteria.find((criterion) => criterion.minScore === null),
@@ -134,7 +134,7 @@ describe("TabularParser and Rules Config", () => {
     const mapping = inferRubricColumnMapping(parsed.headers);
     expect(mapping.name).toBe("name");
 
-    const rubric = buildRubricFromRows(parsed.rows, mapping, "Edge Rubric");
+    const rubric = buildRubricFromRows(parsed.rows, mapping);
     expect(rubric.criteria[0]?.maxScore).toBe(10);
     expect(rubric.criteria[1]?.maxScore).toBe(10);
   });

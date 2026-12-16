@@ -46,7 +46,7 @@ test.describe("Wave 2 score typing, criterion notes, and multi-purpose rules", (
       });
 
       await page.getByRole("button", { name: "Manage" }).click();
-      await page.getByRole("button", { name: "Settings" }).click();
+      await page.getByRole("button", { name: "Rules" }).click();
 
       await expect(page.locator("#manage-rule-judges")).toBeEnabled();
       await page.locator("#manage-rule-judges").fill("1");
@@ -186,7 +186,7 @@ test.describe("Wave 2 score typing, criterion notes, and multi-purpose rules", (
       ).toBeVisible();
 
       await hostPage.getByRole("button", { name: "Manage" }).click();
-      await hostPage.getByRole("button", { name: "Settings" }).click();
+      await hostPage.getByRole("button", { name: "Rules" }).click();
       await hostPage
         .locator("#manage-rule-item-lock")
         .selectOption("concurrent");

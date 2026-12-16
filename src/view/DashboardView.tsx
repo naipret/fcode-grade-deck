@@ -16,6 +16,7 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { DisqualifyItemDialog } from "./components/DisqualifyItemDialog";
 import { SortableHeader } from "./components/SortableHeader";
 import { StatCard } from "./components/StatCard";
+import { TablePaginationFooter } from "./components/TablePaginationFooter";
 import { buildShareableRoomUrl } from "./RouterHelper";
 
 type FilterTab =
@@ -31,7 +32,6 @@ interface DashboardViewProps {
   isHost: boolean;
   onStartGradingItem: (item: SubmissionItem) => void;
   onOpenItemDiff: (item: SubmissionItem) => void;
-  onOpenGlobalDiff: () => void;
   onLeaveRoom?: () => void;
 }
 
@@ -49,7 +49,6 @@ export function DashboardView({
   isHost,
   onStartGradingItem,
   onOpenItemDiff,
-  onOpenGlobalDiff,
   onLeaveRoom,
 }: DashboardViewProps): ReactElement {
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
@@ -190,18 +189,10 @@ export function DashboardView({
   const passingCount = scoredRows.filter(
     (row) => row.passStatus === true,
   ).length;
-  const passPercent =
-    scoredRows.length > 0
-      ? Math.round((passingCount / scoredRows.length) * 100)
-      : 0;
   const highDiffCount = activeItemRows.filter((row) =>
-    isItemDiffFlagged(row.diff, snapshot.config.rules),
+    isItemDiffFlagged(row.diff),
   ).length;
-  const diffWarningDescription =
-    (snapshot.config.rules.diffWarningMode ?? "total_and_criterion") ===
-    "total_only"
-      ? `Total score spread ≥ ${String(snapshot.config.rules.totalDiffThreshold)}`
-      : `Total score spread ≥ ${String(snapshot.config.rules.totalDiffThreshold)} or criterion spread ≥ ${String(snapshot.config.rules.criterionDiffThreshold)}`;
+  const diffWarningDescription = `Total ≥ ${String(snapshot.config.rules.totalDiffThreshold)} or Criterion ≥ ${String(snapshot.config.rules.criterionDiffThreshold)}`;
 
   const filteredRows = useMemo(() => {
     const target = snapshot.config.rules.judgesPerItem;
@@ -232,10 +223,7 @@ export function DashboardView({
         return row.item.disqualified !== true && row.rawCount >= target;
       }
       if (filterTab === "high_diff") {
-        return (
-          row.item.disqualified !== true &&
-          isItemDiffFlagged(row.diff, snapshot.config.rules)
-        );
+        return row.item.disqualified !== true && isItemDiffFlagged(row.diff);
       }
       return true;
     });
@@ -314,9 +302,10 @@ export function DashboardView({
   };
 
   const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize));
+  const safeCurrentPage = Math.min(currentPage, pageCount);
   const visibleRows = sortedRows.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize,
+    (safeCurrentPage - 1) * pageSize,
+    safeCurrentPage * pageSize,
   );
 
   const handleStartRandom = (): void => {
@@ -472,7 +461,7 @@ export function DashboardView({
         <StatCard
           label="Pass"
           value={`${String(passingCount)} / ${String(scoredRows.length)}`}
-          sublabel={`${String(passPercent)}% of scored items`}
+          sublabel={`Final score ≥ ${String(passCutoff)}`}
           accentClass="text-primary"
         />
         <StatCard
@@ -480,7 +469,6 @@ export function DashboardView({
           value={String(highDiffCount)}
           sublabel={diffWarningDescription}
           accentClass={highDiffCount > 0 ? "text-secondary" : undefined}
-          onClick={onOpenGlobalDiff}
         />
       </div>
 
@@ -623,16 +611,34 @@ export function DashboardView({
                 (row.item.externalUrl.length > 0 ? "link" : "none");
               const isDisqualified = row.item.disqualified === true;
               const hasDiffWarning =
+                !isDisqualified && isItemDiffFlagged(row.diff);
+              const alertRowHighlight = snapshot.config.rules.alertRowHighlight;
+              const diffRowHighlight = snapshot.config.rules.diffRowHighlight;
+              const hasAlertHighlight =
+                alertRowHighlight === "disqualified"
+                  ? isDisqualified
+                  : alertRowHighlight === "fail_and_disqualified"
+                    ? isDisqualified || row.passStatus === false
+                    : false;
+              const hasDiffHighlight =
                 !isDisqualified &&
-                isItemDiffFlagged(row.diff, snapshot.config.rules);
+                (diffRowHighlight === "total"
+                  ? row.diff.hasTotalDiffWarning
+                  : diffRowHighlight === "any"
+                    ? row.diff.hasTotalDiffWarning ||
+                      row.diff.hasCriterionDiffWarning
+                    : false);
+              const disqualifiedTooltip = isDisqualified
+                ? "This submission has been disqualified."
+                : undefined;
 
               return (
                 <tr
                   key={row.item.id}
                   className={
-                    isDisqualified
+                    hasAlertHighlight
                       ? "bg-error/10 hover:bg-error/15"
-                      : hasDiffWarning
+                      : hasDiffHighlight
                         ? "bg-warning/10 hover:bg-warning/15"
                         : "hover:bg-base-200/60"
                   }
@@ -786,55 +792,6 @@ export function DashboardView({
                     )}
                   </td>
                   <td className="text-right space-x-1.5 whitespace-nowrap">
-                    {!isDisqualified &&
-                      (isHost ? (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-primary"
-                          onClick={() => {
-                            onStartGradingItem(row.item);
-                          }}
-                        >
-                          {row.hasViewerGraded ? "Edit" : "Grade"}
-                        </button>
-                      ) : row.hasViewerGraded ? (
-                        allowRegrading ? (
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-primary"
-                            disabled={gradingLocked}
-                            onClick={() => {
-                              onStartGradingItem(row.item);
-                            }}
-                          >
-                            Edit
-                          </button>
-                        ) : (
-                          <span className="text-xs text-base-content/60 px-2">
-                            Submitted
-                          </span>
-                        )
-                      ) : assignmentMode === "manual" ? (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-primary"
-                          disabled={gradingLocked}
-                          onClick={() => {
-                            onStartGradingItem(row.item);
-                          }}
-                        >
-                          Grade
-                        </button>
-                      ) : null)}
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline"
-                      onClick={() => {
-                        onOpenItemDiff(row.item);
-                      }}
-                    >
-                      Compare
-                    </button>
                     {isHost &&
                       (isDisqualified ? (
                         <button
@@ -858,6 +815,58 @@ export function DashboardView({
                           Disqualify
                         </button>
                       ))}
+                    {isHost ? (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        disabled={isDisqualified}
+                        title={disqualifiedTooltip}
+                        onClick={() => {
+                          onStartGradingItem(row.item);
+                        }}
+                      >
+                        {row.hasViewerGraded ? "Edit" : "Grade"}
+                      </button>
+                    ) : row.hasViewerGraded ? (
+                      allowRegrading ? (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-primary"
+                          disabled={gradingLocked || isDisqualified}
+                          title={disqualifiedTooltip}
+                          onClick={() => {
+                            onStartGradingItem(row.item);
+                          }}
+                        >
+                          Edit
+                        </button>
+                      ) : (
+                        <span className="text-xs text-base-content/60 px-2">
+                          Submitted
+                        </span>
+                      )
+                    ) : assignmentMode === "manual" ? (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        disabled={gradingLocked || isDisqualified}
+                        title={disqualifiedTooltip}
+                        onClick={() => {
+                          onStartGradingItem(row.item);
+                        }}
+                      >
+                        Grade
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline"
+                      onClick={() => {
+                        onOpenItemDiff(row.item);
+                      }}
+                    >
+                      Compare
+                    </button>
                   </td>
                 </tr>
               );
@@ -866,56 +875,18 @@ export function DashboardView({
         </table>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-        <span className="text-base-content/70">
-          {filteredRows.length === 0
-            ? "0 items"
-            : `${String((currentPage - 1) * pageSize + 1)} to ${String(Math.min(currentPage * pageSize, filteredRows.length))} of ${String(filteredRows.length)} items`}
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="dashboard-page-size" className="text-base-content/70">
-            Rows
-          </label>
-          <select
-            id="dashboard-page-size"
-            className="select select-bordered select-xs"
-            value={pageSize}
-            onChange={(event) => {
-              setPageSize(Number(event.target.value));
-              setCurrentPage(1);
-            }}
-          >
-            {[25, 50, 100].map((size) => (
-              <option key={size} value={size}>
-                {size}
-              </option>
-            ))}
-          </select>
-          <span className="tabular-nums">
-            Page {currentPage} of {pageCount}
-          </span>
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            disabled={currentPage <= 1}
-            onClick={() => {
-              setCurrentPage((page) => Math.max(1, page - 1));
-            }}
-          >
-            Prev
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            disabled={currentPage >= pageCount}
-            onClick={() => {
-              setCurrentPage((page) => Math.min(pageCount, page + 1));
-            }}
-          >
-            Next
-          </button>
-        </div>
-      </div>
+      <TablePaginationFooter
+        totalCount={filteredRows.length}
+        currentPage={safeCurrentPage}
+        pageSize={pageSize}
+        itemLabel="items"
+        selectId="dashboard-page-size"
+        onPageChange={setCurrentPage}
+        onPageSizeChange={(nextSize) => {
+          setPageSize(nextSize);
+          setCurrentPage(1);
+        }}
+      />
 
       <ConfirmDialog
         open={unlockTarget !== null}

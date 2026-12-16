@@ -23,10 +23,11 @@ import type { RoomController } from "../controller/RoomController";
 import { RoomBackupSchema } from "../model/DomainSchemas";
 import type {
   AggregationMode,
+  AlertRowHighlightMode,
   AssignmentMode,
   ColumnMapping,
   Criterion,
-  DiffWarningMode,
+  DiffRowHighlightMode,
   ItemLockMode,
   MediaUploadEntry,
   RoomRules,
@@ -91,8 +92,6 @@ function createSubmissionRowKey(): string {
 function createInitialRubric(): Rubric {
   return {
     id: `rubric-${String(Date.now())}`,
-    name: "Evaluation Rubric",
-    description: "",
     criteria: [],
   };
 }
@@ -171,6 +170,9 @@ export function HostSetupWizard({
 
   const [rubric, setRubric] = useState<Rubric>(() => createInitialRubric());
   const [minScoreDrafts, setMinScoreDrafts] = useState<Record<string, string>>(
+    {},
+  );
+  const [maxScoreDrafts, setMaxScoreDrafts] = useState<Record<string, string>>(
     {},
   );
   const [submissionRows, setSubmissionRows] = useState<EditableSubmissionRow[]>(
@@ -273,6 +275,16 @@ export function HostSetupWizard({
   const attachedCount = useMemo(
     () => submissionRows.filter((row) => row.attachedFile !== null).length,
     [submissionRows],
+  );
+
+  const uniqueCategoryCount = useMemo(
+    () =>
+      new Set(
+        rubric.criteria.map(
+          (criterion) => criterion.category.trim() || "General",
+        ),
+      ).size,
+    [rubric.criteria],
   );
 
   const folderMatchPreview = useMemo(() => {
@@ -509,15 +521,13 @@ export function HostSetupWizard({
     }
     setErrorMessage(null);
     try {
-      const rubricTitle =
-        pendingRubricFileName.replace(/\.(csv|xlsx)$/i, "").trim() ||
-        "Imported Rubric";
       const imported = buildRubricFromRows(
         pendingRubricRows,
         pendingRubricMapping,
-        rubricTitle,
       );
       setRubric(imported);
+      setMinScoreDrafts({});
+      setMaxScoreDrafts({});
       setRubricMappingOpen(false);
       setPendingRubricModalError(null);
       setStatusMessage(
@@ -999,11 +1009,7 @@ export function HostSetupWizard({
   };
 
   const stepOneHasFieldErrors = useMemo(() => {
-    if (
-      title.length > MAX_ROOM_TITLE_LENGTH ||
-      rubric.name.length > MAX_ROOM_TITLE_LENGTH ||
-      rubric.description.length > MAX_CRITERION_TEXT_LENGTH
-    ) {
+    if (title.length > MAX_ROOM_TITLE_LENGTH) {
       return true;
     }
     for (const criterion of rubric.criteria) {
@@ -1015,10 +1021,23 @@ export function HostSetupWizard({
       ) {
         return true;
       }
-      const draft = minScoreDrafts[criterion.id];
+      const minDraft = minScoreDrafts[criterion.id];
       if (
-        draft !== undefined &&
-        (draft === "-" || draft === "." || draft === "-." || draft === "")
+        minDraft !== undefined &&
+        (minDraft === "-" ||
+          minDraft === "." ||
+          minDraft === "-." ||
+          minDraft === "")
+      ) {
+        return true;
+      }
+      const maxDraft = maxScoreDrafts[criterion.id];
+      if (
+        maxDraft !== undefined &&
+        (maxDraft === "-" ||
+          maxDraft === "." ||
+          maxDraft === "-." ||
+          maxDraft === "")
       ) {
         return true;
       }
@@ -1030,7 +1049,7 @@ export function HostSetupWizard({
       }
     }
     return false;
-  }, [minScoreDrafts, rubric, title]);
+  }, [maxScoreDrafts, minScoreDrafts, rubric, title]);
 
   const stepTwoHasFieldErrors = useMemo(() => {
     return submissionRows.some(
@@ -1045,13 +1064,10 @@ export function HostSetupWizard({
   const validateWizardStep = (targetStep: WizardStep): string | null => {
     if (targetStep === 1) {
       if (title.trim().length === 0) {
-        return "Enter a room title in Step 1 before continuing.";
-      }
-      if (rubric.name.trim().length === 0) {
-        return "Enter a rubric name in Step 1 before continuing.";
+        return "Enter a room title before continuing.";
       }
       if (password.trim().length === 0 || hostPassword.trim().length === 0) {
-        return "Enter both passwords in Step 1 before continuing.";
+        return "Enter both passwords before continuing.";
       }
       if (
         password.trim().length < MIN_PASSWORD_LENGTH ||
@@ -1141,53 +1157,133 @@ export function HostSetupWizard({
         }}
       />
 
-      <div className="bg-base-100 border border-base-300 rounded-xl p-2 grid grid-cols-3 gap-2">
-        {(
-          [
-            [1, "1. Rubric"],
-            [2, "2. Submissions"],
-            [3, "3. Rules"],
-          ] as const
-        ).map(([stepNumber, label]) => (
-          <button
-            key={stepNumber}
-            type="button"
-            onClick={() => {
-              handleStepChange(stepNumber);
-            }}
-            className={`text-left px-3.5 py-2 rounded-lg border text-xs font-semibold transition-colors ${
-              step === stepNumber
-                ? "border-primary bg-primary/15 text-primary"
-                : "border-base-300 opacity-75 hover:opacity-100"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {statusMessage !== null && (
-        <div
-          role="status"
-          className="bg-primary/10 border border-primary/30 text-base-content rounded-xl px-4 py-2.5 text-xs"
-        >
-          <span>{statusMessage}</span>
-        </div>
-      )}
-
-      {errorMessage !== null && (
-        <div role="alert" className="alert alert-error text-xs py-2.5">
-          <span>{errorMessage}</span>
-        </div>
-      )}
-
       <form
         onSubmit={(event) => {
           void handleLaunchRoom(event);
         }}
+        className="space-y-4"
       >
+        <div className="bg-base-100 border border-base-300 rounded-xl p-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="form-control">
+              <label htmlFor="host-room-title" className="label py-0.5">
+                <span className="label-text text-xs font-medium">
+                  Title{" "}
+                  <span className="text-error" aria-hidden="true">
+                    *
+                  </span>
+                </span>
+                <CharacterCount
+                  current={title.length}
+                  max={MAX_ROOM_TITLE_LENGTH}
+                />
+              </label>
+              <input
+                id="host-room-title"
+                type="text"
+                className={`input input-bordered input-sm w-full ${
+                  title.length > MAX_ROOM_TITLE_LENGTH ? "input-error" : ""
+                }`}
+                required
+                value={title}
+                onChange={(event) => {
+                  setTitle(event.target.value);
+                }}
+              />
+            </div>
+
+            <div className="form-control">
+              <label htmlFor="host-room-password" className="label py-0.5">
+                <span className="label-text text-xs font-medium">
+                  Room Password{" "}
+                  <span className="text-error" aria-hidden="true">
+                    *
+                  </span>
+                </span>
+              </label>
+              <PasswordInput
+                id="host-room-password"
+                autoComplete="new-password"
+                minLength={MIN_PASSWORD_LENGTH}
+                maxLength={MAX_PASSWORD_LENGTH}
+                className="input input-bordered input-sm w-full"
+                placeholder="Required"
+                required
+                value={password}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                }}
+              />
+            </div>
+
+            <div className="form-control">
+              <label htmlFor="host-host-password" className="label py-0.5">
+                <span className="label-text text-xs font-medium">
+                  Host Password{" "}
+                  <span className="text-error" aria-hidden="true">
+                    *
+                  </span>
+                </span>
+              </label>
+              <PasswordInput
+                id="host-host-password"
+                autoComplete="new-password"
+                minLength={MIN_PASSWORD_LENGTH}
+                maxLength={MAX_PASSWORD_LENGTH}
+                className="input input-bordered input-sm w-full"
+                placeholder="Required"
+                required
+                value={hostPassword}
+                onChange={(event) => {
+                  setHostPassword(event.target.value);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-base-100 border border-base-300 rounded-xl p-2 grid grid-cols-3 gap-2">
+          {(
+            [
+              [1, "1. Rubric"],
+              [2, "2. Submissions"],
+              [3, "3. Rules"],
+            ] as const
+          ).map(([stepNumber, label]) => (
+            <button
+              key={stepNumber}
+              type="button"
+              onClick={() => {
+                handleStepChange(stepNumber);
+              }}
+              className={`text-left px-3.5 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                step === stepNumber
+                  ? "border-primary bg-primary/15 text-primary"
+                  : "border-base-300 opacity-75 hover:opacity-100"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {statusMessage !== null && (
+          <div
+            role="status"
+            className="bg-primary/10 border border-primary/30 text-base-content rounded-xl px-4 py-2.5 text-xs"
+          >
+            <span>{statusMessage}</span>
+          </div>
+        )}
+
+        {errorMessage !== null && (
+          <div role="alert" className="alert alert-error text-xs py-2.5">
+            <span>{errorMessage}</span>
+          </div>
+        )}
+
         {step === 1 && (
-          <div className="bg-base-100 border border-base-300 rounded-xl p-5 space-y-5">
+          <div className="bg-base-100 border border-base-300 rounded-xl p-5 space-y-4">
             <input
               ref={rubricInputRef}
               type="file"
@@ -1197,148 +1293,13 @@ export function HostSetupWizard({
                 void handleImportRubricFile(event);
               }}
             />
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="form-control">
-                <label htmlFor="host-room-title" className="label py-1">
-                  <span className="label-text text-xs font-medium">
-                    Title{" "}
-                    <span className="text-error" aria-hidden="true">
-                      *
-                    </span>
-                  </span>
-                  <CharacterCount
-                    current={title.length}
-                    max={MAX_ROOM_TITLE_LENGTH}
-                  />
-                </label>
-                <input
-                  id="host-room-title"
-                  type="text"
-                  className={`input input-bordered w-full ${
-                    title.length > MAX_ROOM_TITLE_LENGTH ? "input-error" : ""
-                  }`}
-                  required
-                  value={title}
-                  onChange={(event) => {
-                    setTitle(event.target.value);
-                  }}
-                />
-              </div>
 
-              <div className="form-control">
-                <label htmlFor="host-room-password" className="label py-1">
-                  <span className="label-text text-xs font-medium">
-                    Room Password{" "}
-                    <span className="text-error" aria-hidden="true">
-                      *
-                    </span>
-                  </span>
-                </label>
-                <PasswordInput
-                  id="host-room-password"
-                  autoComplete="new-password"
-                  minLength={MIN_PASSWORD_LENGTH}
-                  maxLength={MAX_PASSWORD_LENGTH}
-                  className="input input-bordered w-full"
-                  placeholder="Required"
-                  required
-                  value={password}
-                  onChange={(event) => {
-                    setPassword(event.target.value);
-                  }}
-                />
-              </div>
-
-              <div className="form-control">
-                <label htmlFor="host-host-password" className="label py-1">
-                  <span className="label-text text-xs font-medium">
-                    Host Password{" "}
-                    <span className="text-error" aria-hidden="true">
-                      *
-                    </span>
-                  </span>
-                </label>
-                <PasswordInput
-                  id="host-host-password"
-                  autoComplete="new-password"
-                  minLength={MIN_PASSWORD_LENGTH}
-                  maxLength={MAX_PASSWORD_LENGTH}
-                  className="input input-bordered w-full"
-                  placeholder="Required"
-                  required
-                  value={hostPassword}
-                  onChange={(event) => {
-                    setHostPassword(event.target.value);
-                  }}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-base-300 pt-4">
-              <div className="form-control">
-                <label htmlFor="host-rubric-name" className="label py-1">
-                  <span className="label-text text-xs font-medium">
-                    Rubric Name{" "}
-                    <span className="text-error" aria-hidden="true">
-                      *
-                    </span>
-                  </span>
-                  <CharacterCount
-                    current={rubric.name.length}
-                    max={MAX_ROOM_TITLE_LENGTH}
-                  />
-                </label>
-                <input
-                  id="host-rubric-name"
-                  type="text"
-                  className={`input input-bordered input-sm w-full ${
-                    rubric.name.length > MAX_ROOM_TITLE_LENGTH
-                      ? "input-error"
-                      : ""
-                  }`}
-                  required
-                  value={rubric.name}
-                  onChange={(event) => {
-                    setRubric((prev) => ({
-                      ...prev,
-                      name: event.target.value,
-                    }));
-                  }}
-                />
-              </div>
-              <div className="form-control">
-                <label htmlFor="host-rubric-description" className="label py-1">
-                  <span className="label-text text-xs font-medium">
-                    Rubric Description
-                  </span>
-                  <CharacterCount
-                    current={rubric.description.length}
-                    max={MAX_CRITERION_TEXT_LENGTH}
-                  />
-                </label>
-                <input
-                  id="host-rubric-description"
-                  type="text"
-                  className={`input input-bordered input-sm w-full ${
-                    rubric.description.length > MAX_CRITERION_TEXT_LENGTH
-                      ? "input-error"
-                      : ""
-                  }`}
-                  placeholder="Optional rubric overview..."
-                  value={rubric.description}
-                  onChange={(event) => {
-                    setRubric((prev) => ({
-                      ...prev,
-                      description: event.target.value,
-                    }));
-                  }}
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-base-300 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-semibold">
-                Criteria ({rubric.criteria.length})
+                Criteria ({rubric.criteria.length}{" "}
+                {rubric.criteria.length === 1 ? "criterion" : "criteria"},{" "}
+                {uniqueCategoryCount}{" "}
+                {uniqueCategoryCount === 1 ? "category" : "categories"})
               </span>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -1380,246 +1341,326 @@ export function HostSetupWizard({
               </div>
             </div>
 
-            <div className="space-y-3">
-              {rubric.criteria.map((criterion, index) => {
-                const minDraft = minScoreDrafts[criterion.id];
-                const minDisplay =
-                  minDraft ??
-                  (criterion.minScore === null
-                    ? "?"
-                    : String(criterion.minScore));
-                const minInvalid =
-                  (minDraft !== undefined &&
-                    (minDraft === "-" ||
-                      minDraft === "." ||
-                      minDraft === "-." ||
-                      minDraft === "")) ||
-                  (criterion.minScore !== null &&
-                    criterion.minScore > criterion.maxScore);
-                return (
-                  <div
-                    key={criterion.id}
-                    className="bg-base-200 border border-base-300 rounded-xl p-4 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-end gap-2.5">
-                      <div className="form-control flex-1 min-w-44">
-                        <label className="label py-0.5">
-                          <span className="label-text text-xs opacity-70">
-                            Name
-                          </span>
-                          <CharacterCount
-                            current={criterion.name.length}
-                            max={MAX_CRITERION_NAME_LENGTH}
-                          />
-                        </label>
-                        <input
-                          type="text"
-                          className={`input input-bordered input-sm w-full font-semibold ${
-                            criterion.name.length > MAX_CRITERION_NAME_LENGTH
-                              ? "input-error"
-                              : ""
-                          }`}
-                          placeholder="Criterion"
-                          aria-label={`Criterion ${String(index + 1)}`}
-                          value={criterion.name}
-                          onChange={(event) => {
-                            handleCriterionUpdate(index, {
-                              name: event.target.value,
-                            });
-                          }}
-                        />
-                      </div>
-                      <div className="form-control w-40">
-                        <label className="label py-0.5">
-                          <span className="label-text text-xs opacity-70">
-                            Category
-                          </span>
-                          <CharacterCount
-                            current={criterion.category.length}
-                            max={MAX_CRITERION_CATEGORY_LENGTH}
-                          />
-                        </label>
-                        <input
-                          type="text"
-                          className={`input input-bordered input-sm w-full ${
-                            criterion.category.length >
-                            MAX_CRITERION_CATEGORY_LENGTH
-                              ? "input-error"
-                              : ""
-                          }`}
-                          placeholder="General"
-                          aria-label={`Category for criterion ${String(index + 1)}`}
-                          value={criterion.category}
-                          onChange={(event) => {
-                            handleCriterionUpdate(index, {
-                              category: event.target.value,
-                            });
-                          }}
-                        />
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs opacity-70">Min</span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          className={`input input-bordered input-sm w-20 font-mono text-right ${
-                            minInvalid ? "input-error" : ""
-                          }`}
-                          aria-label={`Minimum score for criterion ${String(index + 1)}`}
-                          value={minDisplay}
-                          onChange={(event) => {
-                            const raw = event.target.value.trim();
-                            if (raw === "?") {
-                              setMinScoreDrafts((prev) =>
-                                Object.fromEntries(
-                                  Object.entries(prev).filter(
-                                    ([key]) => key !== criterion.id,
-                                  ),
-                                ),
-                              );
-                              handleCriterionUpdate(index, { minScore: null });
-                              return;
-                            }
-                            if (
-                              raw !== "" &&
-                              raw !== "-" &&
-                              raw !== "." &&
-                              raw !== "-." &&
-                              !/^-?\d*\.?\d*$/.test(raw)
-                            ) {
-                              return;
-                            }
-                            setMinScoreDrafts((prev) => ({
-                              ...prev,
-                              [criterion.id]: raw,
-                            }));
-                            if (
-                              raw !== "" &&
-                              raw !== "-" &&
-                              raw !== "." &&
-                              raw !== "-."
-                            ) {
-                              const parsed = Number(raw);
-                              if (Number.isFinite(parsed)) {
-                                handleCriterionUpdate(index, {
-                                  minScore: parsed,
-                                });
-                              }
-                            }
-                          }}
-                          onBlur={() => {
-                            setMinScoreDrafts((prev) => {
-                              const currentDraft = prev[criterion.id];
-                              if (
-                                currentDraft !== undefined &&
-                                (currentDraft === "-" ||
-                                  currentDraft === "." ||
-                                  currentDraft === "-." ||
-                                  currentDraft === "")
-                              ) {
-                                return prev;
-                              }
-                              return Object.fromEntries(
-                                Object.entries(prev).filter(
-                                  ([key]) => key !== criterion.id,
-                                ),
-                              );
-                            });
-                          }}
-                        />
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs opacity-70">Max</span>
-                        <input
-                          type="number"
-                          step="any"
-                          min={0}
-                          className={`input input-bordered input-sm w-20 font-mono text-right ${
-                            criterion.minScore !== null &&
-                            criterion.minScore > criterion.maxScore
-                              ? "input-error"
-                              : ""
-                          }`}
-                          aria-label={`Maximum score for criterion ${String(index + 1)}`}
-                          value={criterion.maxScore}
-                          onChange={(event) => {
-                            const parsed = Number(event.target.value);
-                            if (Number.isFinite(parsed) && parsed >= 0) {
-                              handleCriterionUpdate(index, {
-                                maxScore: parsed,
-                              });
-                            }
-                          }}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-outline btn-error"
-                        onClick={() => {
-                          handleRemoveCriterion(index);
-                        }}
-                      >
+            {rubric.criteria.length === 0 ? (
+              <div className="bg-base-200 border border-dashed border-base-300 rounded-xl p-8 text-center text-xs opacity-75">
+                <p>
+                  Import an Excel or CSV rubric, or add a criterion manually.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto bg-base-100 rounded-xl border border-base-300">
+                <table className="table table-xs w-full align-top">
+                  <thead className="bg-base-200 text-xs uppercase tracking-wider">
+                    <tr>
+                      <th scope="col" className="w-8">
+                        #
+                      </th>
+                      <th scope="col" className="min-w-40">
+                        Name
+                      </th>
+                      <th scope="col" className="min-w-32">
+                        Category
+                      </th>
+                      <th scope="col" className="w-20 text-right">
+                        Min
+                      </th>
+                      <th scope="col" className="w-20 text-right">
+                        Max
+                      </th>
+                      <th scope="col" className="min-w-44">
+                        Description
+                      </th>
+                      <th scope="col" className="min-w-44">
+                        Notes
+                      </th>
+                      <th scope="col" className="w-20 text-right">
                         Remove
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <label className="text-xs opacity-70">
-                            Description
-                          </label>
-                          <CharacterCount
-                            current={criterion.description.length}
-                            max={MAX_CRITERION_TEXT_LENGTH}
-                          />
-                        </div>
-                        <textarea
-                          rows={3}
-                          className={`textarea textarea-bordered w-full text-xs resize-y leading-relaxed ${
-                            criterion.description.length >
-                            MAX_CRITERION_TEXT_LENGTH
-                              ? "textarea-error"
-                              : ""
-                          }`}
-                          placeholder="Criterion description..."
-                          value={criterion.description}
-                          onChange={(event) => {
-                            handleCriterionUpdate(index, {
-                              description: event.target.value,
-                            });
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <label className="text-xs opacity-70">Notes</label>
-                          <CharacterCount
-                            current={criterion.notes.length}
-                            max={MAX_CRITERION_TEXT_LENGTH}
-                          />
-                        </div>
-                        <textarea
-                          rows={3}
-                          className={`textarea textarea-bordered w-full text-xs resize-y leading-relaxed ${
-                            criterion.notes.length > MAX_CRITERION_TEXT_LENGTH
-                              ? "textarea-error"
-                              : ""
-                          }`}
-                          placeholder="Scoring notes or penalties..."
-                          value={criterion.notes}
-                          onChange={(event) => {
-                            handleCriterionUpdate(index, {
-                              notes: event.target.value,
-                            });
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rubric.criteria.map((criterion, index) => {
+                      const minDraft = minScoreDrafts[criterion.id];
+                      const minDisplay =
+                        minDraft ??
+                        (criterion.minScore === null
+                          ? "?"
+                          : String(criterion.minScore));
+                      const maxDraft = maxScoreDrafts[criterion.id];
+                      const maxDisplay = maxDraft ?? String(criterion.maxScore);
+                      const minInvalid =
+                        (minDraft !== undefined &&
+                          (minDraft === "-" ||
+                            minDraft === "." ||
+                            minDraft === "-." ||
+                            minDraft === "")) ||
+                        (criterion.minScore !== null &&
+                          criterion.minScore > criterion.maxScore);
+                      const maxInvalid =
+                        (maxDraft !== undefined &&
+                          (maxDraft === "-" ||
+                            maxDraft === "." ||
+                            maxDraft === "-." ||
+                            maxDraft === "")) ||
+                        (criterion.minScore !== null &&
+                          criterion.minScore > criterion.maxScore);
+                      return (
+                        <tr
+                          key={criterion.id}
+                          className="hover:bg-base-200/40 align-top"
+                        >
+                          <td className="font-mono text-xs opacity-70 tabular-nums pt-2.5">
+                            {index + 1}
+                          </td>
+                          <td className="space-y-0.5">
+                            <input
+                              type="text"
+                              className={`input input-bordered input-xs w-full font-semibold ${
+                                criterion.name.length >
+                                MAX_CRITERION_NAME_LENGTH
+                                  ? "input-error"
+                                  : ""
+                              }`}
+                              placeholder="Criterion"
+                              aria-label={`Criterion ${String(index + 1)}`}
+                              value={criterion.name}
+                              onChange={(event) => {
+                                handleCriterionUpdate(index, {
+                                  name: event.target.value,
+                                });
+                              }}
+                            />
+                            <div className="flex justify-end">
+                              <CharacterCount
+                                current={criterion.name.length}
+                                max={MAX_CRITERION_NAME_LENGTH}
+                              />
+                            </div>
+                          </td>
+                          <td className="space-y-0.5">
+                            <input
+                              type="text"
+                              className={`input input-bordered input-xs w-full ${
+                                criterion.category.length >
+                                MAX_CRITERION_CATEGORY_LENGTH
+                                  ? "input-error"
+                                  : ""
+                              }`}
+                              placeholder="General"
+                              aria-label={`Category for criterion ${String(index + 1)}`}
+                              value={criterion.category}
+                              onChange={(event) => {
+                                handleCriterionUpdate(index, {
+                                  category: event.target.value,
+                                });
+                              }}
+                            />
+                            <div className="flex justify-end">
+                              <CharacterCount
+                                current={criterion.category.length}
+                                max={MAX_CRITERION_CATEGORY_LENGTH}
+                              />
+                            </div>
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              className={`input input-bordered input-xs w-16 font-mono text-right ${
+                                minInvalid ? "input-error" : ""
+                              }`}
+                              aria-label={`Minimum score for criterion ${String(index + 1)}`}
+                              value={minDisplay}
+                              onChange={(event) => {
+                                const raw = event.target.value.trim();
+                                if (raw === "?") {
+                                  setMinScoreDrafts((prev) =>
+                                    Object.fromEntries(
+                                      Object.entries(prev).filter(
+                                        ([key]) => key !== criterion.id,
+                                      ),
+                                    ),
+                                  );
+                                  handleCriterionUpdate(index, {
+                                    minScore: null,
+                                  });
+                                  return;
+                                }
+                                if (
+                                  raw !== "" &&
+                                  raw !== "-" &&
+                                  raw !== "." &&
+                                  raw !== "-." &&
+                                  !/^-?\d*\.?\d*$/.test(raw)
+                                ) {
+                                  return;
+                                }
+                                setMinScoreDrafts((prev) => ({
+                                  ...prev,
+                                  [criterion.id]: raw,
+                                }));
+                                if (
+                                  raw !== "" &&
+                                  raw !== "-" &&
+                                  raw !== "." &&
+                                  raw !== "-."
+                                ) {
+                                  const parsed = Number(raw);
+                                  if (Number.isFinite(parsed)) {
+                                    handleCriterionUpdate(index, {
+                                      minScore: parsed,
+                                    });
+                                  }
+                                }
+                              }}
+                              onBlur={() => {
+                                setMinScoreDrafts((prev) => {
+                                  const currentDraft = prev[criterion.id];
+                                  if (
+                                    currentDraft !== undefined &&
+                                    (currentDraft === "-" ||
+                                      currentDraft === "." ||
+                                      currentDraft === "-." ||
+                                      currentDraft === "")
+                                  ) {
+                                    return prev;
+                                  }
+                                  return Object.fromEntries(
+                                    Object.entries(prev).filter(
+                                      ([key]) => key !== criterion.id,
+                                    ),
+                                  );
+                                });
+                              }}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              className={`input input-bordered input-xs w-16 font-mono text-right ${
+                                maxInvalid ? "input-error" : ""
+                              }`}
+                              aria-label={`Maximum score for criterion ${String(index + 1)}`}
+                              value={maxDisplay}
+                              onChange={(event) => {
+                                const raw = event.target.value.trim();
+                                if (
+                                  raw !== "" &&
+                                  raw !== "-" &&
+                                  raw !== "." &&
+                                  raw !== "-." &&
+                                  !/^-?\d*\.?\d*$/.test(raw)
+                                ) {
+                                  return;
+                                }
+                                setMaxScoreDrafts((prev) => ({
+                                  ...prev,
+                                  [criterion.id]: raw,
+                                }));
+                                if (
+                                  raw !== "" &&
+                                  raw !== "-" &&
+                                  raw !== "." &&
+                                  raw !== "-."
+                                ) {
+                                  const parsed = Number(raw);
+                                  if (Number.isFinite(parsed)) {
+                                    handleCriterionUpdate(index, {
+                                      maxScore: parsed,
+                                    });
+                                  }
+                                }
+                              }}
+                              onBlur={() => {
+                                setMaxScoreDrafts((prev) => {
+                                  const currentDraft = prev[criterion.id];
+                                  if (
+                                    currentDraft !== undefined &&
+                                    (currentDraft === "-" ||
+                                      currentDraft === "." ||
+                                      currentDraft === "-." ||
+                                      currentDraft === "")
+                                  ) {
+                                    return prev;
+                                  }
+                                  return Object.fromEntries(
+                                    Object.entries(prev).filter(
+                                      ([key]) => key !== criterion.id,
+                                    ),
+                                  );
+                                });
+                              }}
+                            />
+                          </td>
+                          <td className="space-y-0.5">
+                            <textarea
+                              rows={2}
+                              aria-label={`Description for criterion ${String(index + 1)}`}
+                              className={`textarea textarea-bordered textarea-xs w-full text-xs resize-y leading-snug ${
+                                criterion.description.length >
+                                MAX_CRITERION_TEXT_LENGTH
+                                  ? "textarea-error"
+                                  : ""
+                              }`}
+                              placeholder="Criterion description..."
+                              value={criterion.description}
+                              onChange={(event) => {
+                                handleCriterionUpdate(index, {
+                                  description: event.target.value,
+                                });
+                              }}
+                            />
+                            <div className="flex justify-end">
+                              <CharacterCount
+                                current={criterion.description.length}
+                                max={MAX_CRITERION_TEXT_LENGTH}
+                              />
+                            </div>
+                          </td>
+                          <td className="space-y-0.5">
+                            <textarea
+                              rows={2}
+                              aria-label={`Notes for criterion ${String(index + 1)}`}
+                              className={`textarea textarea-bordered textarea-xs w-full text-xs resize-y leading-snug ${
+                                criterion.notes.length >
+                                MAX_CRITERION_TEXT_LENGTH
+                                  ? "textarea-error"
+                                  : ""
+                              }`}
+                              placeholder="Scoring notes or penalties..."
+                              value={criterion.notes}
+                              onChange={(event) => {
+                                handleCriterionUpdate(index, {
+                                  notes: event.target.value,
+                                });
+                              }}
+                            />
+                            <div className="flex justify-end">
+                              <CharacterCount
+                                current={criterion.notes.length}
+                                max={MAX_CRITERION_TEXT_LENGTH}
+                              />
+                            </div>
+                          </td>
+                          <td className="text-right">
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-outline btn-error"
+                              onClick={() => {
+                                handleRemoveCriterion(index);
+                              }}
+                            >
+                              Remove
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
             <div className="flex justify-end pt-1">
               <button
@@ -2107,27 +2148,57 @@ export function HostSetupWizard({
               </div>
 
               <div className="form-control">
-                <label htmlFor="rule-diff-warning" className="label py-1">
+                <label htmlFor="rule-diff-row-highlight" className="label py-1">
                   <span className="label-text text-xs inline-flex items-center gap-1">
-                    Flag items when
-                    <HelpTooltip text={RULE_HELP_TEXT.diffWarningMode} />
+                    Diff Row Highlight
+                    <HelpTooltip text={RULE_HELP_TEXT.diffRowHighlight} />
                   </span>
                 </label>
                 <select
-                  id="rule-diff-warning"
+                  id="rule-diff-row-highlight"
                   className="select select-bordered select-sm w-full"
-                  value={rules.diffWarningMode ?? "total_and_criterion"}
+                  value={rules.diffRowHighlight}
                   onChange={(event) => {
                     setRules((prev) => ({
                       ...prev,
-                      diffWarningMode: event.target.value as DiffWarningMode,
+                      diffRowHighlight: event.target
+                        .value as DiffRowHighlightMode,
                     }));
                   }}
                 >
-                  <option value="total_and_criterion">
-                    Total score or any criterion
+                  <option value="none">None</option>
+                  <option value="total">Total spread</option>
+                  <option value="any">Total or criterion</option>
+                </select>
+              </div>
+
+              <div className="form-control">
+                <label
+                  htmlFor="rule-alert-row-highlight"
+                  className="label py-1"
+                >
+                  <span className="label-text text-xs inline-flex items-center gap-1">
+                    Alert Row Highlight
+                    <HelpTooltip text={RULE_HELP_TEXT.alertRowHighlight} />
+                  </span>
+                </label>
+                <select
+                  id="rule-alert-row-highlight"
+                  className="select select-bordered select-sm w-full"
+                  value={rules.alertRowHighlight}
+                  onChange={(event) => {
+                    setRules((prev) => ({
+                      ...prev,
+                      alertRowHighlight: event.target
+                        .value as AlertRowHighlightMode,
+                    }));
+                  }}
+                >
+                  <option value="none">None</option>
+                  <option value="disqualified">Disqualified only</option>
+                  <option value="fail_and_disqualified">
+                    Fail and Disqualified
                   </option>
-                  <option value="total_only">Total score only</option>
                 </select>
               </div>
 

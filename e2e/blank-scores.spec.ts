@@ -63,7 +63,7 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
     expect(roomId).not.toBe("");
 
     await page.getByRole("button", { name: "Manage" }).click();
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Rules" }).click();
     await expect(
       page.locator('#manage-rule-aggregation option[value="trimmed_mean"]'),
     ).toHaveCount(0);
@@ -205,7 +205,7 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
     });
 
     await page.getByRole("button", { name: "Manage" }).click();
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Rules" }).click();
     await page.locator("#manage-rule-item-lock").selectOption("concurrent");
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Room settings saved.")).toBeVisible();
