@@ -8,6 +8,7 @@ import { z } from "zod";
 import {
   MAX_COMMENT_LENGTH,
   MAX_CRITERION_COMMENT_LENGTH,
+  MAX_DISQUALIFY_REASON_LENGTH,
   MAX_JSON_BODY_BYTES,
   MAX_JUDGE_NAME_LENGTH,
   MAX_MEDIA_BODY_BYTES,
@@ -94,6 +95,11 @@ const UpdateRubricBodySchema = z.object({
 
 const UpdateItemsBodySchema = z.object({
   items: z.array(SubmissionItemSchema),
+});
+
+const DisqualifyItemBodySchema = z.object({
+  disqualified: z.boolean(),
+  reason: z.string().max(MAX_DISQUALIFY_REASON_LENGTH).optional(),
 });
 
 const LockBodySchema = z.object({
@@ -238,7 +244,10 @@ export class LocalServer {
       if (error instanceof BodyLimitError) {
         return c.json({ error: message }, 413);
       }
-      if (message === "Grading is locked by the host.") {
+      if (
+        message === "Grading is locked by the host." ||
+        message === "This submission has been disqualified."
+      ) {
         return c.json({ error: message }, 423);
       }
       if (message === "Regrading is disabled for this room.") {
@@ -532,6 +541,35 @@ export class LocalServer {
         this.broadcastRoomUpdate(roomId, "items_update", {
           items: snapshot.items,
         });
+        return c.json({
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
+
+    app.put(
+      "/api/rooms/:roomId/items/:itemId/disqualification",
+      requireSession,
+      requireHost,
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const itemId = c.req.param("itemId");
+        const session = c.get("session");
+        const body = DisqualifyItemBodySchema.parse(await readBoundedJson(c));
+        const snapshot = this.repository.setItemDisqualification(
+          roomId,
+          itemId,
+          body.disqualified,
+          body.reason,
+          session.judgeName,
+        );
+        this.broadcastRoomUpdate(roomId, "items_update", {
+          items: snapshot.items,
+        });
+        this.broadcastRoomUpdate(roomId, "locks_delta", {
+          locks: snapshot.locks,
+        });
+        this.broadcastSnapshotSync(roomId, snapshot);
         return c.json({
           snapshot: this.decorateSnapshot(roomId, snapshot, session),
         });

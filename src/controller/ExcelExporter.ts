@@ -142,7 +142,13 @@ function buildSummaryTable(
       `Judge${String(index)}_Comment`,
     );
   }
-  headers.push("FinalScore", "MaxDiff", "DiffWarning", "Result");
+  headers.push(
+    "FinalScore",
+    "MaxDiff",
+    "DiffWarning",
+    "Result",
+    "DisqualifyReason",
+  );
 
   const rows = snapshot.items.map((item) =>
     buildSummaryRow(
@@ -185,6 +191,11 @@ function buildSummaryRow(
     }
   }
 
+  if (item.disqualified === true) {
+    row.push("", "", "No", "Disqualified", item.disqualifiedReason ?? "");
+    return row;
+  }
+
   const finalScore = computeAggregatedItemScore(
     itemGrades,
     snapshot.config.rubric,
@@ -211,6 +222,7 @@ function buildSummaryRow(
     itemGrades.length >= 2 && diff.totalDiff !== null ? diff.totalDiff : "",
     warningLabel,
     formatResultLabel(passStatus),
+    "",
   );
 
   return row;
@@ -233,6 +245,7 @@ function buildCriteriaDetailTable(
     "ItemID",
     "ItemName",
     "Tag",
+    "Status",
     "JudgeName",
     "SubmittedAt",
     "TotalScore",
@@ -246,6 +259,7 @@ function buildCriteriaDetailTable(
   const rows: (string | number)[][] = [];
   for (const item of snapshot.items) {
     const itemGrades = gradesByItem.get(item.id) ?? [];
+    const itemStatus = item.disqualified === true ? "Disqualified" : "Active";
     for (const grade of itemGrades) {
       const criterionValues = criteria.map((criterion) => {
         const score = grade.scores[criterion.id];
@@ -261,6 +275,7 @@ function buildCriteriaDetailTable(
         item.id,
         item.name,
         item.tag,
+        itemStatus,
         judgeLabels.get(grade.id) ?? grade.judgeName,
         new Date(grade.submittedAt).toISOString(),
         grade.totalScore,

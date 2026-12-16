@@ -591,4 +591,74 @@ describe("ExcelExporter", () => {
     expect(detailMatrix[2]?.[problemCol]).toBe("");
     expect(detailMatrix[2]?.[techCol]).toBe("25");
   });
+
+  it("exports Disqualified result, reason, blank FinalScore and MaxDiff, and Status in CriteriaDetail", async () => {
+    const rubric = createMultiCriteriaTestRubric();
+    const rules = createDefaultRoomRules();
+    const snapshot: RoomSnapshot = {
+      config: {
+        roomId: "room-dq-xlsx",
+        title: "DQ Export",
+        hostName: "HostUser",
+        createdAt: 1000,
+        rules,
+        rubric,
+      },
+      items: [
+        {
+          id: "TEAM-DQ",
+          name: "Absent Team",
+          email: "absent@example.test",
+          tag: "AI",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+          disqualified: true,
+          disqualifiedReason: "Absent",
+          disqualifiedAt: 4000,
+          disqualifiedBy: "HostUser",
+        },
+      ],
+      grades: [
+        {
+          id: "TEAM-DQ:j1",
+          itemId: "TEAM-DQ",
+          judgeName: "Judge1",
+          scores: {
+            "hack-problem": 10,
+            "hack-tech": 10,
+            "hack-innovation": 10,
+            "hack-ux": 10,
+            "hack-pitch": 10,
+          },
+          totalScore: 50,
+          comment: "Before DQ",
+          submittedAt: 2000,
+          updatedAt: 2000,
+        },
+      ],
+      locks: [],
+      connectedPeers: 1,
+      hostOnline: true,
+    };
+
+    const zipBytes = await buildResultsCsvZipBytes(snapshot);
+    const zip = await JSZip.loadAsync(zipBytes);
+    const summaryCsv = await zip.file("summary.csv")?.async("string");
+    const detailCsv = await zip.file("criteria-detail.csv")?.async("string");
+    const summaryMatrix = parseCsvText(summaryCsv ?? "");
+    const detailMatrix = parseCsvText(detailCsv ?? "");
+
+    const headers = summaryMatrix[0] ?? [];
+    const row = summaryMatrix[1] ?? [];
+    expect(row[headers.indexOf("Result")]).toBe("Disqualified");
+    expect(row[headers.indexOf("DisqualifyReason")]).toBe("Absent");
+    expect(row[headers.indexOf("FinalScore")]).toBe("");
+    expect(row[headers.indexOf("MaxDiff")]).toBe("");
+
+    const detailHeaders = detailMatrix[0] ?? [];
+    const detailRow = detailMatrix[1] ?? [];
+    expect(detailRow[detailHeaders.indexOf("Status")]).toBe("Disqualified");
+  });
 });

@@ -104,6 +104,14 @@ export class RoomController {
     return this.transport.deleteItem(itemId);
   }
 
+  public setItemDisqualification(
+    itemId: string,
+    disqualified: boolean,
+    reason?: string,
+  ): Promise<RoomSnapshot> {
+    return this.transport.setItemDisqualification(itemId, disqualified, reason);
+  }
+
   public acquireLock(
     itemId: string,
     judgeName: string,

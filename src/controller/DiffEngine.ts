@@ -188,6 +188,9 @@ export function computeGlobalDiff(
 
   const summaries: ItemDiffSummary[] = [];
   for (const item of items) {
+    if (item.disqualified === true) {
+      continue;
+    }
     const itemGrades = gradesByItem.get(item.id) ?? [];
     if (itemGrades.length < 2) {
       continue;

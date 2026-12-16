@@ -127,6 +127,12 @@ export interface IRoomTransport {
 
   deleteItem(itemId: string): Promise<RoomSnapshot>;
 
+  setItemDisqualification(
+    itemId: string,
+    disqualified: boolean,
+    reason?: string,
+  ): Promise<RoomSnapshot>;
+
   acquireLock(
     itemId: string,
     judgeName: string,

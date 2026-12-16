@@ -54,6 +54,15 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       await expect(page.getByText("SUB-2")).toBeVisible();
 
       await page.getByRole("button", { name: "Manage" }).click();
+      await page.getByRole("button", { name: "Lock Grading" }).click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Lock Grading" })
+        .click();
+      await expect(
+        page.getByText("Grading is now locked for judges."),
+      ).toBeVisible();
+
       await page.getByRole("button", { name: "Submissions" }).click();
 
       const sub1Row = page.locator("tr", { hasText: "SUB-1" });
@@ -89,10 +98,35 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
         .first()
         .fill("Updated evaluator note");
       await page.getByRole("button", { name: "Save Rubric" }).click();
-      await expect(page.getByText("Rubric text updated.")).toBeVisible();
+      await expect(page.getByText("Rubric updated.")).toBeVisible();
+
+      await page.getByRole("button", { name: "Unlock Grading" }).click();
+      await expect(
+        page.getByText("Grading is now unlocked for judges."),
+      ).toBeVisible();
 
       await page.getByRole("button", { name: "Dashboard" }).click();
       await expect(page.locator("tr", { hasText: "SUB-1" })).toHaveCount(0);
+
+      const sub2Row = page.locator("tr", { hasText: "SUB-2" });
+      await sub2Row.getByRole("button", { name: "Disqualify" }).click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Absent" })
+        .click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Disqualify" })
+        .click();
+      await expect(sub2Row.getByText("Disqualified")).toBeVisible();
+
+      await sub2Row.getByRole("button", { name: "Restore" }).click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Restore" })
+        .click();
+      await expect(sub2Row.getByText("Disqualified")).toHaveCount(0);
+
       await openItemGrading(page, "SUB-2");
       await expect(page.getByText("Clarified Criterion")).toBeVisible();
       await expect(page.getByText("Updated evaluator note")).toBeVisible();

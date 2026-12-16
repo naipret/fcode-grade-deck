@@ -1,3 +1,4 @@
+import { MAX_DISQUALIFY_REASON_LENGTH } from "../config/AppLimits";
 import {
   DEFAULT_ICE_SERVERS,
   DEFAULT_P2P_RELAYS,
@@ -461,13 +462,35 @@ export class P2PRoomTransport implements IRoomTransport {
         throw new Error("Existing submissions cannot be deleted mid-session.");
       }
     }
-    current.items = items;
+    const existingById = new Map(
+      current.items.map((existing) => [existing.id, existing]),
+    );
+    const mergedItems: SubmissionItem[] = items.map((item) => {
+      const prior = existingById.get(item.id);
+      if (prior?.disqualified !== true) {
+        return item;
+      }
+      return {
+        ...item,
+        disqualified: true,
+        ...(prior.disqualifiedReason !== undefined
+          ? { disqualifiedReason: prior.disqualifiedReason }
+          : {}),
+        ...(prior.disqualifiedAt !== undefined
+          ? { disqualifiedAt: prior.disqualifiedAt }
+          : {}),
+        ...(prior.disqualifiedBy !== undefined
+          ? { disqualifiedBy: prior.disqualifiedBy }
+          : {}),
+      };
+    });
+    current.items = mergedItems;
     await this.store.saveMediaEntries(current.config.roomId, mediaEntries);
     for (const entry of mediaEntries) {
       this.mediaCache.delete(entry.itemId);
     }
     await this.persistHostSnapshot();
-    this.broadcastDelta({ type: "items_update", items });
+    this.broadcastDelta({ type: "items_update", items: mergedItems });
     this.emitSnapshot();
     return this.getSnapshot();
   }
@@ -494,6 +517,78 @@ export class P2PRoomTransport implements IRoomTransport {
     await this.store.deleteMediaEntry(current.config.roomId, itemId);
     await this.persistHostSnapshot();
     this.broadcastDelta({ type: "item_delete", itemId });
+    this.broadcastFilteredSnapshots(current);
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
+  public async setItemDisqualification(
+    itemId: string,
+    disqualified: boolean,
+    reason?: string,
+  ): Promise<RoomSnapshot> {
+    const current = this.requireHostSnapshot();
+    const target = current.items.find((item) => item.id === itemId);
+    if (target === undefined) {
+      throw new Error(`Submission ${itemId} not found.`);
+    }
+    const trimmedReason = reason?.trim() ?? "";
+    if (disqualified) {
+      if (trimmedReason.length === 0) {
+        throw new Error("Enter a reason to disqualify this submission.");
+      }
+      if (trimmedReason.length > MAX_DISQUALIFY_REASON_LENGTH) {
+        throw new Error(
+          `Disqualification reason cannot exceed ${String(MAX_DISQUALIFY_REASON_LENGTH)} characters.`,
+        );
+      }
+    }
+    const now = this.nowProvider();
+    const actor = current.config.hostName;
+    current.items = current.items.map((item) => {
+      if (item.id !== itemId) {
+        return item;
+      }
+      if (disqualified) {
+        return {
+          ...item,
+          disqualified: true,
+          disqualifiedReason: trimmedReason,
+          disqualifiedAt: now,
+          disqualifiedBy: actor,
+        };
+      }
+      return {
+        id: item.id,
+        name: item.name,
+        email: item.email,
+        tag: item.tag,
+        externalUrl: item.externalUrl,
+        fileReference: item.fileReference,
+        metadata: item.metadata,
+        media: item.media,
+      };
+    });
+    const hadLock = current.locks.some((lock) => lock.itemId === itemId);
+    if (disqualified && hadLock) {
+      current.locks = current.locks.filter((lock) => lock.itemId !== itemId);
+    }
+    await this.persistHostSnapshot();
+    this.broadcastDelta({
+      type: "item_disqualify",
+      itemId,
+      disqualified,
+      ...(disqualified
+        ? {
+            reason: trimmedReason,
+            disqualifiedAt: now,
+            disqualifiedBy: actor,
+          }
+        : {}),
+    });
+    if (disqualified && hadLock) {
+      this.broadcastDelta({ type: "locks_delta", locks: current.locks });
+    }
     this.broadcastFilteredSnapshots(current);
     this.emitSnapshot();
     return this.getSnapshot();
@@ -1276,6 +1371,45 @@ export class P2PRoomTransport implements IRoomTransport {
       this.emitSnapshot();
       return;
     }
+    if (message.type === "item_disqualify" && this.snapshot !== null) {
+      this.snapshot.items = this.snapshot.items.map((item) => {
+        if (item.id !== message.itemId) {
+          return item;
+        }
+        if (message.disqualified) {
+          return {
+            ...item,
+            disqualified: true,
+            ...(message.reason !== undefined
+              ? { disqualifiedReason: message.reason }
+              : {}),
+            ...(message.disqualifiedAt !== undefined
+              ? { disqualifiedAt: message.disqualifiedAt }
+              : {}),
+            ...(message.disqualifiedBy !== undefined
+              ? { disqualifiedBy: message.disqualifiedBy }
+              : {}),
+          };
+        }
+        return {
+          id: item.id,
+          name: item.name,
+          email: item.email,
+          tag: item.tag,
+          externalUrl: item.externalUrl,
+          fileReference: item.fileReference,
+          metadata: item.metadata,
+          media: item.media,
+        };
+      });
+      if (message.disqualified) {
+        this.snapshot.locks = this.snapshot.locks.filter(
+          (lock) => lock.itemId !== message.itemId,
+        );
+      }
+      this.emitSnapshot();
+      return;
+    }
     if (message.type === "peers_update" && this.snapshot !== null) {
       this.snapshot.connectedPeers = message.connectedPeers;
       if (message.onlineJudges !== undefined) {
@@ -1355,6 +1489,10 @@ export class P2PRoomTransport implements IRoomTransport {
     judgeId?: string,
   ): LockActionResponse {
     const current = this.requireHostSnapshot();
+    const targetItem = current.items.find((item) => item.id === itemId);
+    if (targetItem?.disqualified === true) {
+      throw new Error("This submission has been disqualified.");
+    }
     if ((current.config.rules.itemLockMode ?? "single") === "concurrent") {
       return {
         acquired: true,
@@ -1385,6 +1523,10 @@ export class P2PRoomTransport implements IRoomTransport {
     judgeId?: string,
   ): LockActionResponse {
     const current = this.requireHostSnapshot();
+    const targetItem = current.items.find((item) => item.id === itemId);
+    if (targetItem?.disqualified === true) {
+      throw new Error("This submission has been disqualified.");
+    }
     if ((current.config.rules.itemLockMode ?? "single") === "concurrent") {
       return {
         acquired: true,
@@ -1413,8 +1555,12 @@ export class P2PRoomTransport implements IRoomTransport {
     fromPeer = false,
   ): Promise<void> {
     const current = this.requireHostSnapshot();
-    if (!current.items.some((item) => item.id === request.itemId)) {
+    const targetItem = current.items.find((item) => item.id === request.itemId);
+    if (targetItem === undefined) {
       throw new Error(`Submission ${request.itemId} not found.`);
+    }
+    if (targetItem.disqualified === true) {
+      throw new Error("This submission has been disqualified.");
     }
     if (fromPeer && current.config.rules.gradingLocked === true) {
       throw new Error("Grading is locked by the host.");
@@ -1705,6 +1851,7 @@ export class P2PRoomTransport implements IRoomTransport {
           | "rubric_update"
           | "items_update"
           | "item_delete"
+          | "item_disqualify"
           | "peers_update";
       }
     >,

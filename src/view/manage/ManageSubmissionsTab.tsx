@@ -16,6 +16,7 @@ import { toErrorMessage } from "../../util/GuardHelper";
 import { detectMediaKind, resolveMimeType } from "../../util/MediaHelper";
 import { CharacterCount } from "../components/CharacterCount";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { DisqualifyItemDialog } from "../components/DisqualifyItemDialog";
 import { ModalDialog } from "../components/ModalDialog";
 import { SortableHeader } from "../components/SortableHeader";
 
@@ -74,6 +75,11 @@ export function ManageSubmissionsTab({
   const [editFile, setEditFile] = useState<File | null>(null);
 
   const [deletingItem, setDeletingItem] = useState<SubmissionItem | null>(null);
+  const [disqualifyItem, setDisqualifyItem] = useState<SubmissionItem | null>(
+    null,
+  );
+  const [disqualifyError, setDisqualifyError] = useState<string | null>(null);
+  const [restoreItem, setRestoreItem] = useState<SubmissionItem | null>(null);
 
   const handleAddSubmission = async (
     event: SyntheticEvent<HTMLFormElement>,
@@ -254,6 +260,44 @@ export function ManageSubmissionsTab({
     }
   };
 
+  const handleConfirmDisqualify = async (reason: string): Promise<void> => {
+    if (disqualifyItem === null) {
+      return;
+    }
+    const target = disqualifyItem;
+    onClearFeedback();
+    setDisqualifyError(null);
+    onBusyChange(true);
+    try {
+      await controller.setItemDisqualification(target.id, true, reason);
+      setDisqualifyItem(null);
+      onStatusMessage(`Disqualified submission ${target.id}.`);
+    } catch (error: unknown) {
+      setDisqualifyError(toErrorMessage(error));
+    } finally {
+      onBusyChange(false);
+    }
+  };
+
+  const handleConfirmRestore = async (): Promise<void> => {
+    if (restoreItem === null) {
+      return;
+    }
+    const target = restoreItem;
+    onClearFeedback();
+    onBusyChange(true);
+    try {
+      await controller.setItemDisqualification(target.id, false);
+      setRestoreItem(null);
+      onStatusMessage(`Restored submission ${target.id}.`);
+    } catch (error: unknown) {
+      setRestoreItem(null);
+      onActionError(toErrorMessage(error));
+    } finally {
+      onBusyChange(false);
+    }
+  };
+
   const handleSubmissionSortToggle = (key: SubmissionSortKey): void => {
     if (submissionSortKey !== key) {
       setSubmissionSortKey(key);
@@ -396,6 +440,7 @@ export function ManageSubmissionsTab({
               const activeLock = snapshot.locks.find(
                 (lock) => lock.itemId === item.id,
               );
+              const isDisqualified = item.disqualified === true;
               const isGradingLocked =
                 snapshot.config.rules.gradingLocked === true;
               const deleteBlocked =
@@ -407,12 +452,31 @@ export function ManageSubmissionsTab({
                   ? "Unlock this submission before deleting it."
                   : undefined;
               return (
-                <tr key={item.id} className="hover:bg-base-200/60">
+                <tr
+                  key={item.id}
+                  className={
+                    isDisqualified
+                      ? "bg-error/10 hover:bg-error/15"
+                      : "hover:bg-base-200/60"
+                  }
+                >
                   <td className="font-mono text-xs opacity-70 tabular-nums">
                     {originalIndex}
                   </td>
                   <td className="font-mono text-xs">{item.id}</td>
-                  <td className="font-medium">{item.name}</td>
+                  <td className="font-medium">
+                    <div className="flex items-center gap-1.5">
+                      <span>{item.name}</span>
+                      {isDisqualified && (
+                        <span
+                          className="badge badge-error badge-xs"
+                          title={item.disqualifiedReason}
+                        >
+                          Disqualified
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td>{item.tag || "-"}</td>
                   <td className="text-xs font-mono">
                     {item.media?.fileName ??
@@ -433,6 +497,32 @@ export function ManageSubmissionsTab({
                       >
                         Edit
                       </button>
+                      {isDisqualified ? (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          disabled={isBusy}
+                          onClick={() => {
+                            onClearFeedback();
+                            setRestoreItem(item);
+                          }}
+                        >
+                          Restore
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline btn-error"
+                          disabled={isBusy}
+                          onClick={() => {
+                            onClearFeedback();
+                            setDisqualifyError(null);
+                            setDisqualifyItem(item);
+                          }}
+                        >
+                          Disqualify
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-xs btn-outline btn-error"
@@ -804,6 +894,37 @@ export function ManageSubmissionsTab({
         }}
         onCancel={() => {
           setDeletingItem(null);
+        }}
+      />
+
+      <DisqualifyItemDialog
+        item={disqualifyItem}
+        busy={isBusy}
+        errorMessage={disqualifyError}
+        onConfirm={(reason) => {
+          void handleConfirmDisqualify(reason);
+        }}
+        onClose={() => {
+          setDisqualifyItem(null);
+          setDisqualifyError(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={restoreItem !== null}
+        title="Restore Submission"
+        message={
+          restoreItem !== null
+            ? `Restore "${restoreItem.name}" (${restoreItem.id}) to active grading? Existing reviews will be preserved.`
+            : ""
+        }
+        confirmLabel="Restore"
+        busy={isBusy}
+        onConfirm={() => {
+          void handleConfirmRestore();
+        }}
+        onCancel={() => {
+          setRestoreItem(null);
         }}
       />
     </div>

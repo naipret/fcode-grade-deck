@@ -113,6 +113,14 @@ export type P2PControlMessage =
   | { type: "items_update"; items: RoomSnapshot["items"] }
   | { type: "item_delete"; itemId: string }
   | {
+      type: "item_disqualify";
+      itemId: string;
+      disqualified: boolean;
+      reason?: string;
+      disqualifiedAt?: number;
+      disqualifiedBy?: string;
+    }
+  | {
       type: "peers_update";
       connectedPeers: number;
       onlineJudges?: OnlineJudgePresence[];
@@ -220,6 +228,14 @@ export const P2PControlMessageSchema = z.discriminatedUnion("type", [
     items: z.array(SubmissionItemSchema),
   }),
   z.object({ type: z.literal("item_delete"), itemId: z.string().min(1) }),
+  z.object({
+    type: z.literal("item_disqualify"),
+    itemId: z.string().min(1),
+    disqualified: z.boolean(),
+    reason: z.string().optional(),
+    disqualifiedAt: z.number().int().nonnegative().optional(),
+    disqualifiedBy: z.string().optional(),
+  }),
   z.object({
     type: z.literal("peers_update"),
     connectedPeers: z.number().int().nonnegative(),

@@ -74,12 +74,14 @@ test.describe("Wave 2 score typing, criterion notes, and multi-purpose rules", (
       await expect(page.getByText("Systems")).toBeVisible();
       await page.getByRole("button", { name: "Hide Metadata" }).click();
 
-      await page.getByRole("button", { name: "Expand" }).click();
+      await page.getByRole("button", { name: "Expand", exact: true }).click();
       await expect(
         page.getByRole("button", { name: "Show Preview" }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Show Preview" }).click();
-      await expect(page.getByRole("button", { name: "Expand" })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Expand", exact: true }),
+      ).toBeVisible();
 
       const scoreInput = page.getByLabel("Execution", { exact: true });
       await scoreInput.focus();

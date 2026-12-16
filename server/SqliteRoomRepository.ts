@@ -8,6 +8,7 @@ import {
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { MAX_DISQUALIFY_REASON_LENGTH } from "../src/config/AppLimits";
 import {
   acquireItemLock,
   heartbeatItemLock,
@@ -347,14 +348,86 @@ export class SqliteRoomRepository {
         throw new Error("Existing submissions cannot be deleted mid-session.");
       }
     }
+    const existingById = new Map(existing.items.map((item) => [item.id, item]));
+    const mergedItems: SubmissionItem[] = items.map((item) => {
+      const prior = existingById.get(item.id);
+      if (prior?.disqualified !== true) {
+        return item;
+      }
+      return {
+        ...item,
+        disqualified: true,
+        ...(prior.disqualifiedReason !== undefined
+          ? { disqualifiedReason: prior.disqualifiedReason }
+          : {}),
+        ...(prior.disqualifiedAt !== undefined
+          ? { disqualifiedAt: prior.disqualifiedAt }
+          : {}),
+        ...(prior.disqualifiedBy !== undefined
+          ? { disqualifiedBy: prior.disqualifiedBy }
+          : {}),
+      };
+    });
     this.runInTransaction(() => {
-      this.replaceItemsInternal(roomId, items);
+      this.replaceItemsInternal(roomId, mergedItems);
     });
     const snapshot = this.getSnapshot(roomId);
     if (snapshot === null) {
       throw new Error(`Room ${roomId} not found.`);
     }
     return snapshot;
+  }
+
+  public setItemDisqualification(
+    roomId: string,
+    itemId: string,
+    disqualified: boolean,
+    reason?: string,
+    actorName?: string,
+  ): RoomSnapshot {
+    const snapshot = this.requireSnapshot(roomId);
+    const target = snapshot.items.find((item) => item.id === itemId);
+    if (target === undefined) {
+      throw new Error(`Submission ${itemId} not found.`);
+    }
+    const trimmedReason = reason?.trim() ?? "";
+    if (disqualified) {
+      if (trimmedReason.length === 0) {
+        throw new Error("Enter a reason to disqualify this submission.");
+      }
+      if (trimmedReason.length > MAX_DISQUALIFY_REASON_LENGTH) {
+        throw new Error(
+          `Disqualification reason cannot exceed ${String(MAX_DISQUALIFY_REASON_LENGTH)} characters.`,
+        );
+      }
+    }
+    const now = this.nowProvider();
+    const trimmedActor = actorName?.trim() ?? "";
+    const actor =
+      trimmedActor.length > 0 ? trimmedActor : snapshot.config.hostName;
+    const nextItem: SubmissionItem = disqualified
+      ? {
+          ...target,
+          disqualified: true,
+          disqualifiedReason: trimmedReason,
+          disqualifiedAt: now,
+          disqualifiedBy: actor,
+        }
+      : stripDisqualification(target);
+
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          "UPDATE items SET payload_json = ? WHERE room_id = ? AND item_id = ?",
+        )
+        .run(JSON.stringify(nextItem), roomId, itemId);
+      if (disqualified) {
+        this.db
+          .prepare("DELETE FROM locks WHERE room_id = ? AND item_id = ?")
+          .run(roomId, itemId);
+      }
+    });
+    return this.requireSnapshot(roomId);
   }
 
   public deleteItem(roomId: string, itemId: string): RoomSnapshot {
@@ -411,6 +484,10 @@ export class SqliteRoomRepository {
     isHost = false,
   ): { acquired: boolean; holder?: string; snapshot: RoomSnapshot } {
     const snapshot = this.requireSnapshot(roomId);
+    const targetItem = snapshot.items.find((item) => item.id === itemId);
+    if (targetItem?.disqualified === true) {
+      throw new Error("This submission has been disqualified.");
+    }
     if (!isHost && snapshot.config.rules.gradingLocked === true) {
       throw new Error("Grading is locked by the host.");
     }
@@ -445,6 +522,10 @@ export class SqliteRoomRepository {
     isHost = false,
   ): { acquired: boolean; holder?: string; snapshot: RoomSnapshot } {
     const snapshot = this.requireSnapshot(roomId);
+    const targetItem = snapshot.items.find((item) => item.id === itemId);
+    if (targetItem?.disqualified === true) {
+      throw new Error("This submission has been disqualified.");
+    }
     if (!isHost && snapshot.config.rules.gradingLocked === true) {
       throw new Error("Grading is locked by the host.");
     }
@@ -509,8 +590,12 @@ export class SqliteRoomRepository {
     criterionComments?: Record<string, string>,
   ): RoomSnapshot {
     const snapshot = this.requireSnapshot(roomId);
-    if (!snapshot.items.some((item) => item.id === itemId)) {
+    const targetItem = snapshot.items.find((item) => item.id === itemId);
+    if (targetItem === undefined) {
       throw new Error(`Submission ${itemId} not found.`);
+    }
+    if (targetItem.disqualified === true) {
+      throw new Error("This submission has been disqualified.");
     }
     if (!isHost && snapshot.config.rules.gradingLocked === true) {
       throw new Error("Grading is locked by the host.");
@@ -1000,6 +1085,19 @@ export class SqliteRoomRepository {
     }
     return resolved;
   }
+}
+
+function stripDisqualification(item: SubmissionItem): SubmissionItem {
+  return {
+    id: item.id,
+    name: item.name,
+    email: item.email,
+    tag: item.tag,
+    externalUrl: item.externalUrl,
+    fileReference: item.fileReference,
+    metadata: item.metadata,
+    media: item.media,
+  };
 }
 
 function normalizeRoomRules(rules: RoomRules): RoomRules {

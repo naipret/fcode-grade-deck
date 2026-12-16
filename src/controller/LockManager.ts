@@ -202,6 +202,9 @@ export function selectNextRandomItem(
 
   const eligible: { item: SubmissionItem; count: number }[] = [];
   for (const item of items) {
+    if (item.disqualified === true) {
+      continue;
+    }
     if (lockedByOtherIds.has(item.id)) {
       continue;
     }

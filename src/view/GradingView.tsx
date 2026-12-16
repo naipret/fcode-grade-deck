@@ -233,6 +233,7 @@ export function GradingView({
 
   const isSessionLockedForJudge =
     snapshot.config.rules.gradingLocked === true && !isHost;
+  const isItemDisqualified = item.disqualified === true;
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const isDraggingRef = useRef<boolean>(false);
@@ -263,7 +264,7 @@ export function GradingView({
   useEffect(() => {
     let active = true;
 
-    if (!isConcurrentMode) {
+    if (!isConcurrentMode && !isItemDisqualified) {
       void controller
         .acquireLock(item.id, judgeName, judgeId)
         .then((result) => {
@@ -295,27 +296,29 @@ export function GradingView({
       5000,
       snapshot.config.rules.heartbeatIntervalSeconds * 1000,
     );
-    const heartbeatTimer = isConcurrentMode
-      ? null
-      : setInterval(() => {
-          void controller
-            .heartbeatLock(item.id, judgeName, judgeId)
-            .catch((error: unknown) => {
-              if (!active) {
-                return;
-              }
-              const message = toErrorMessage(error);
-              if (
-                message.includes("423") ||
-                message.toLowerCase().includes("lock")
-              ) {
-                setLockState({
-                  status: "conflict",
-                  message,
-                });
-              }
-            });
-        }, intervalMs);
+    const heartbeatTimer =
+      isConcurrentMode || isItemDisqualified
+        ? null
+        : setInterval(() => {
+            void controller
+              .heartbeatLock(item.id, judgeName, judgeId)
+              .catch((error: unknown) => {
+                if (!active) {
+                  return;
+                }
+                const message = toErrorMessage(error);
+                if (
+                  message.includes("423") ||
+                  message.toLowerCase().includes("lock") ||
+                  message.toLowerCase().includes("disqualified")
+                ) {
+                  setLockState({
+                    status: "conflict",
+                    message,
+                  });
+                }
+              });
+          }, intervalMs);
 
     const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
       if (hasUnsavedChangesRef.current) {
@@ -344,6 +347,7 @@ export function GradingView({
   }, [
     controller,
     isConcurrentMode,
+    isItemDisqualified,
     item.id,
     judgeName,
     judgeId,
@@ -453,6 +457,7 @@ export function GradingView({
     requireComment && !hasRequiredComment(comment, criterionComments);
   const canSubmit =
     !isSaving &&
+    !isItemDisqualified &&
     (isConcurrentMode || lockState.status !== "conflict") &&
     !isSessionLockedForJudge &&
     !hasScoreErrors &&
@@ -461,6 +466,10 @@ export function GradingView({
     !hasNoScoredCriteria;
 
   const submitEvaluation = async (): Promise<void> => {
+    if (isItemDisqualified) {
+      setSaveError("This submission has been disqualified.");
+      return;
+    }
     if (isSessionLockedForJudge) {
       setSaveError("Grading is locked by the host.");
       return;
@@ -559,9 +568,15 @@ export function GradingView({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3">
-      {!isConcurrentMode && lockState.status === "conflict" && (
-        <div role="alert" className="alert alert-warning text-xs shrink-0">
-          <span>{lockState.message ?? "Locked by another judge."}</span>
+      {isItemDisqualified && (
+        <div role="alert" className="alert alert-error text-xs shrink-0">
+          <span>
+            This submission has been disqualified.
+            {item.disqualifiedReason !== undefined &&
+            item.disqualifiedReason.length > 0
+              ? ` Reason: ${item.disqualifiedReason}`
+              : ""}
+          </span>
           <button
             type="button"
             className="btn btn-xs btn-outline"
@@ -571,6 +586,21 @@ export function GradingView({
           </button>
         </div>
       )}
+
+      {!isItemDisqualified &&
+        !isConcurrentMode &&
+        lockState.status === "conflict" && (
+          <div role="alert" className="alert alert-warning text-xs shrink-0">
+            <span>{lockState.message ?? "Locked by another judge."}</span>
+            <button
+              type="button"
+              className="btn btn-xs btn-outline"
+              onClick={onCancel}
+            >
+              Back
+            </button>
+          </div>
+        )}
 
       {saveError !== null && (
         <div role="alert" className="alert alert-error text-xs shrink-0">
@@ -706,7 +736,7 @@ export function GradingView({
                       }}
                     >
                       {metadataPopoverOpen
-                        ? "Hide Fields"
+                        ? "Hide Metadata"
                         : `Fields (${String(nonEmptyMetadataEntries.length)})`}
                     </button>
                   )}

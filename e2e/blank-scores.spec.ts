@@ -134,7 +134,10 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
     const hostRow = page.locator("tbody tr", { hasText: "SPLIT-1" });
     await expect(hostRow).toContainText("2 / 2");
     await expect(hostRow).toContainText("Pending");
-    await expect(hostRow).toContainText("1/2 criteria");
+    await expect(hostRow.getByText("Pending")).toHaveAttribute(
+      "title",
+      "1 of 2 criteria scored",
+    );
 
     await submitJudgePartial("Judge3", { code: "30" });
     await submitJudgePartial("Judge4", { code: "40" });

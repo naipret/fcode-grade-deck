@@ -264,6 +264,7 @@ describe("DraftStorage and Retry Banner Flow", () => {
       updateRubric: () => Promise.resolve(snapshot),
       updateItems: () => Promise.resolve(snapshot),
       deleteItem: () => Promise.resolve(snapshot),
+      setItemDisqualification: () => Promise.resolve(snapshot),
       acquireLock: () => Promise.resolve({ acquired: true, snapshot }),
       heartbeatLock: () => Promise.resolve({ acquired: true, snapshot }),
       releaseLock: () => Promise.resolve(snapshot),
@@ -376,5 +377,41 @@ describe("IndexedDBStore migration and media handling", () => {
     const media = await store.loadMediaEntry("legacy-room", "ITEM-1");
     expect(media?.bytes).toBeInstanceOf(Uint8Array);
     expect(new TextDecoder().decode(media?.bytes)).toBe("%PDF-1.7");
+  });
+
+  it("excludes disqualified items from selectNextRandomItem auto-assignment", () => {
+    const picked = selectNextRandomItem(
+      [
+        {
+          id: "DQ-1",
+          name: "Disqualified Candidate",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+          disqualified: true,
+          disqualifiedReason: "Absent",
+        },
+        {
+          id: "ACTIVE-1",
+          name: "Active Candidate",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      [],
+      [],
+      "Judge",
+      createDefaultRoomRules(),
+      1000,
+      () => 0,
+    );
+    expect(picked?.id).toBe("ACTIVE-1");
   });
 });

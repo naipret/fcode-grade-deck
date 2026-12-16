@@ -122,6 +122,10 @@ export interface SubmissionItem {
   fileReference: string;
   metadata: Record<string, string>;
   media: ItemMediaMeta | null;
+  disqualified?: boolean;
+  disqualifiedReason?: string;
+  disqualifiedAt?: number;
+  disqualifiedBy?: string;
 }
 
 /**

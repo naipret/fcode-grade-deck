@@ -5,6 +5,7 @@ import {
   MAX_CRITERION_COMMENT_LENGTH,
   MAX_CRITERION_NAME_LENGTH,
   MAX_CRITERION_TEXT_LENGTH,
+  MAX_DISQUALIFY_REASON_LENGTH,
   MAX_EXTERNAL_URL_LENGTH,
   MAX_HEARTBEAT_INTERVAL_SECONDS,
   MAX_ITEM_EMAIL_LENGTH,
@@ -143,6 +144,10 @@ export const SubmissionItemSchema = z.object({
   fileReference: z.string(),
   metadata: z.record(z.string(), z.string()),
   media: ItemMediaMetaSchema.nullable(),
+  disqualified: z.boolean().optional(),
+  disqualifiedReason: z.string().max(MAX_DISQUALIFY_REASON_LENGTH).optional(),
+  disqualifiedAt: z.number().int().nonnegative().optional(),
+  disqualifiedBy: z.string().max(MAX_JUDGE_NAME_LENGTH).optional(),
 });
 
 /**

@@ -13,11 +13,13 @@ import {
 import type { RoomSnapshot, SubmissionItem } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { DisqualifyItemDialog } from "./components/DisqualifyItemDialog";
 import { SortableHeader } from "./components/SortableHeader";
 import { StatCard } from "./components/StatCard";
 import { buildShareableRoomUrl } from "./RouterHelper";
 
-type FilterTab = "all" | "ungraded" | "partial" | "complete" | "high_diff";
+type FilterTab =
+  "all" | "ungraded" | "partial" | "complete" | "high_diff" | "disqualified";
 type SortKey = "index" | "submission" | "status" | "final" | "diff" | "result";
 type SortDir = "asc" | "desc";
 
@@ -64,6 +66,14 @@ export function DashboardView({
     holderName: string;
     holderId?: string;
   } | null>(null);
+  const [disqualifyTarget, setDisqualifyTarget] =
+    useState<SubmissionItem | null>(null);
+  const [disqualifyError, setDisqualifyError] = useState<string | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<SubmissionItem | null>(
+    null,
+  );
+  const [isMutatingDisqualification, setIsMutatingDisqualification] =
+    useState<boolean>(false);
 
   const gradingLocked = snapshot.config.rules.gradingLocked === true;
   const isConcurrentMode =
@@ -170,10 +180,13 @@ export function DashboardView({
     viewerKey,
   ]);
 
-  const completedCount = itemRows.filter(
+  const activeItemRows = itemRows.filter(
+    (row) => row.item.disqualified !== true,
+  );
+  const completedCount = activeItemRows.filter(
     (row) => row.rawCount >= snapshot.config.rules.judgesPerItem,
   ).length;
-  const scoredRows = itemRows.filter((row) => row.passStatus !== null);
+  const scoredRows = activeItemRows.filter((row) => row.passStatus !== null);
   const passingCount = scoredRows.filter(
     (row) => row.passStatus === true,
   ).length;
@@ -181,7 +194,7 @@ export function DashboardView({
     scoredRows.length > 0
       ? Math.round((passingCount / scoredRows.length) * 100)
       : 0;
-  const highDiffCount = itemRows.filter((row) =>
+  const highDiffCount = activeItemRows.filter((row) =>
     isItemDiffFlagged(row.diff, snapshot.config.rules),
   ).length;
   const diffWarningDescription =
@@ -202,17 +215,27 @@ export function DashboardView({
       if (!matchesQuery) {
         return false;
       }
+      if (filterTab === "disqualified") {
+        return row.item.disqualified === true;
+      }
       if (filterTab === "ungraded") {
-        return row.rawCount === 0;
+        return row.item.disqualified !== true && row.rawCount === 0;
       }
       if (filterTab === "partial") {
-        return row.rawCount > 0 && row.rawCount < target;
+        return (
+          row.item.disqualified !== true &&
+          row.rawCount > 0 &&
+          row.rawCount < target
+        );
       }
       if (filterTab === "complete") {
-        return row.rawCount >= target;
+        return row.item.disqualified !== true && row.rawCount >= target;
       }
       if (filterTab === "high_diff") {
-        return isItemDiffFlagged(row.diff, snapshot.config.rules);
+        return (
+          row.item.disqualified !== true &&
+          isItemDiffFlagged(row.diff, snapshot.config.rules)
+        );
       }
       return true;
     });
@@ -347,9 +370,46 @@ export function DashboardView({
     }, 2000);
   };
 
+  const handleConfirmDisqualify = async (reason: string): Promise<void> => {
+    if (disqualifyTarget === null) {
+      return;
+    }
+    setDisqualifyError(null);
+    setErrorMessage(null);
+    setIsMutatingDisqualification(true);
+    try {
+      await controller.setItemDisqualification(
+        disqualifyTarget.id,
+        true,
+        reason,
+      );
+      setDisqualifyTarget(null);
+    } catch (error: unknown) {
+      setDisqualifyError(toErrorMessage(error));
+    } finally {
+      setIsMutatingDisqualification(false);
+    }
+  };
+
+  const handleConfirmRestore = async (): Promise<void> => {
+    if (restoreTarget === null) {
+      return;
+    }
+    setErrorMessage(null);
+    setIsMutatingDisqualification(true);
+    try {
+      await controller.setItemDisqualification(restoreTarget.id, false);
+      setRestoreTarget(null);
+    } catch (error: unknown) {
+      setErrorMessage(toErrorMessage(error));
+    } finally {
+      setIsMutatingDisqualification(false);
+    }
+  };
+
   const progressPercent =
-    snapshot.items.length > 0
-      ? Math.round((completedCount / snapshot.items.length) * 100)
+    activeItemRows.length > 0
+      ? Math.round((completedCount / activeItemRows.length) * 100)
       : 0;
 
   return (
@@ -400,7 +460,7 @@ export function DashboardView({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <StatCard
           label="Progress"
-          value={`${String(completedCount)} / ${String(snapshot.items.length)}`}
+          value={`${String(completedCount)} / ${String(activeItemRows.length)}`}
           footer={
             <progress
               className="progress progress-primary w-full"
@@ -445,6 +505,7 @@ export function DashboardView({
               ["partial", "Partial"],
               ["complete", "Complete"],
               ["high_diff", "Flagged"],
+              ["disqualified", "Disqualified"],
             ] as const
           ).map(([tabKey, label]) => (
             <button
@@ -560,18 +621,20 @@ export function DashboardView({
               const formatLabel =
                 row.item.media?.kind ??
                 (row.item.externalUrl.length > 0 ? "link" : "none");
-              const hasDiffWarning = isItemDiffFlagged(
-                row.diff,
-                snapshot.config.rules,
-              );
+              const isDisqualified = row.item.disqualified === true;
+              const hasDiffWarning =
+                !isDisqualified &&
+                isItemDiffFlagged(row.diff, snapshot.config.rules);
 
               return (
                 <tr
                   key={row.item.id}
                   className={
-                    hasDiffWarning
-                      ? "bg-warning/10 hover:bg-warning/15"
-                      : "hover:bg-base-200/60"
+                    isDisqualified
+                      ? "bg-error/10 hover:bg-error/15"
+                      : hasDiffWarning
+                        ? "bg-warning/10 hover:bg-warning/15"
+                        : "hover:bg-base-200/60"
                   }
                 >
                   <td className="font-mono text-xs opacity-70 tabular-nums">
@@ -688,42 +751,70 @@ export function DashboardView({
                     )}
                   </td>
                   <td>
-                    {row.passStatus === null && (
+                    {isDisqualified ? (
                       <span
-                        className="badge badge-ghost badge-sm w-16 justify-center"
-                        title={
-                          row.isCoverageIncomplete
-                            ? `${String(row.coveredCriteria)} of ${String(row.totalCriteria)} criteria scored`
-                            : undefined
-                        }
+                        className="badge badge-error badge-sm justify-center"
+                        title={row.item.disqualifiedReason}
                       >
-                        Pending
+                        Disqualified
                       </span>
-                    )}
-                    {row.passStatus === true && (
-                      <span className="badge badge-primary badge-sm w-16 justify-center">
-                        Pass
-                      </span>
-                    )}
-                    {row.passStatus === false && (
-                      <span className="badge badge-error badge-sm w-16 justify-center">
-                        Fail
-                      </span>
+                    ) : (
+                      <>
+                        {row.passStatus === null && (
+                          <span
+                            className="badge badge-ghost badge-sm w-16 justify-center"
+                            title={
+                              row.isCoverageIncomplete
+                                ? `${String(row.coveredCriteria)} of ${String(row.totalCriteria)} criteria scored`
+                                : undefined
+                            }
+                          >
+                            Pending
+                          </span>
+                        )}
+                        {row.passStatus === true && (
+                          <span className="badge badge-primary badge-sm w-16 justify-center">
+                            Pass
+                          </span>
+                        )}
+                        {row.passStatus === false && (
+                          <span className="badge badge-error badge-sm w-16 justify-center">
+                            Fail
+                          </span>
+                        )}
+                      </>
                     )}
                   </td>
                   <td className="text-right space-x-1.5 whitespace-nowrap">
-                    {isHost ? (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-primary"
-                        onClick={() => {
-                          onStartGradingItem(row.item);
-                        }}
-                      >
-                        {row.hasViewerGraded ? "Edit" : "Grade"}
-                      </button>
-                    ) : row.hasViewerGraded ? (
-                      allowRegrading ? (
+                    {!isDisqualified &&
+                      (isHost ? (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-primary"
+                          onClick={() => {
+                            onStartGradingItem(row.item);
+                          }}
+                        >
+                          {row.hasViewerGraded ? "Edit" : "Grade"}
+                        </button>
+                      ) : row.hasViewerGraded ? (
+                        allowRegrading ? (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary"
+                            disabled={gradingLocked}
+                            onClick={() => {
+                              onStartGradingItem(row.item);
+                            }}
+                          >
+                            Edit
+                          </button>
+                        ) : (
+                          <span className="text-xs text-base-content/60 px-2">
+                            Submitted
+                          </span>
+                        )
+                      ) : assignmentMode === "manual" ? (
                         <button
                           type="button"
                           className="btn btn-xs btn-primary"
@@ -732,25 +823,9 @@ export function DashboardView({
                             onStartGradingItem(row.item);
                           }}
                         >
-                          Edit
+                          Grade
                         </button>
-                      ) : (
-                        <span className="text-xs text-base-content/60 px-2">
-                          Submitted
-                        </span>
-                      )
-                    ) : assignmentMode === "manual" ? (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-primary"
-                        disabled={gradingLocked}
-                        onClick={() => {
-                          onStartGradingItem(row.item);
-                        }}
-                      >
-                        Grade
-                      </button>
-                    ) : null}
+                      ) : null)}
                     <button
                       type="button"
                       className="btn btn-xs btn-outline"
@@ -760,6 +835,29 @@ export function DashboardView({
                     >
                       Compare
                     </button>
+                    {isHost &&
+                      (isDisqualified ? (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          onClick={() => {
+                            setRestoreTarget(row.item);
+                          }}
+                        >
+                          Restore
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline btn-error"
+                          onClick={() => {
+                            setDisqualifyError(null);
+                            setDisqualifyTarget(row.item);
+                          }}
+                        >
+                          Disqualify
+                        </button>
+                      ))}
                   </td>
                 </tr>
               );
@@ -838,6 +936,37 @@ export function DashboardView({
         }}
         onCancel={() => {
           setUnlockTarget(null);
+        }}
+      />
+
+      <DisqualifyItemDialog
+        item={disqualifyTarget}
+        busy={isMutatingDisqualification}
+        errorMessage={disqualifyError}
+        onConfirm={(reason) => {
+          void handleConfirmDisqualify(reason);
+        }}
+        onClose={() => {
+          setDisqualifyTarget(null);
+          setDisqualifyError(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={restoreTarget !== null}
+        title="Restore Submission"
+        message={
+          restoreTarget !== null
+            ? `Restore "${restoreTarget.name}" (${restoreTarget.id}) to active grading? Existing reviews will be preserved.`
+            : ""
+        }
+        confirmLabel="Restore"
+        busy={isMutatingDisqualification}
+        onConfirm={() => {
+          void handleConfirmRestore();
+        }}
+        onCancel={() => {
+          setRestoreTarget(null);
         }}
       />
     </div>

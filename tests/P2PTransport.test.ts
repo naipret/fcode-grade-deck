@@ -900,4 +900,91 @@ describe("P2PRoomTransport", () => {
     await peerTransport.leaveRoom();
     await hostTransport.leaveRoom();
   });
+
+  it("supports host disqualify and restore over P2P while blocking peer grading and preserving grades", async () => {
+    const provider = new InMemoryP2PNetworkProvider();
+    const hostTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+      requestTimeoutMs: 2000,
+    });
+    const peerTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+      requestTimeoutMs: 2000,
+    });
+
+    await hostTransport.createRoom({
+      roomId: "p2p-dq-room",
+      title: "P2P DQ Room",
+      hostName: "HostDQ",
+      hostId: "host-dq",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: createDefaultRoomRules(),
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "P2P-DQ-1",
+          name: "Candidate P2P",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+
+    await peerTransport.joinRoom({
+      roomId: "p2p-dq-room",
+      judgeName: "PeerDQ",
+      judgeId: "peer-dq",
+      password: "room-password",
+    });
+
+    await peerTransport.submitGrade({
+      itemId: "P2P-DQ-1",
+      judgeName: "PeerDQ",
+      judgeId: "peer-dq",
+      scores: { "criterion-1": 85 },
+      comment: "Good work",
+    });
+
+    await peerTransport.acquireLock("P2P-DQ-1", "PeerDQ", "peer-dq");
+    const dqSnapshot = await hostTransport.setItemDisqualification(
+      "P2P-DQ-1",
+      true,
+      "Violation",
+    );
+    expect(dqSnapshot.items[0]?.disqualified).toBe(true);
+    expect(dqSnapshot.locks).toHaveLength(0);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const peerAfterDq = await peerTransport.getSnapshot();
+    expect(peerAfterDq.items[0]?.disqualified).toBe(true);
+    expect(peerAfterDq.items[0]?.disqualifiedReason).toBe("Violation");
+
+    await expect(
+      peerTransport.submitGrade({
+        itemId: "P2P-DQ-1",
+        judgeName: "PeerDQ",
+        judgeId: "peer-dq",
+        scores: { "criterion-1": 50 },
+        comment: "Blocked",
+      }),
+    ).rejects.toThrow(/disqualified/i);
+
+    const restored = await hostTransport.setItemDisqualification(
+      "P2P-DQ-1",
+      false,
+    );
+    expect(restored.items[0]?.disqualified).toBeUndefined();
+    expect(restored.grades).toHaveLength(1);
+
+    await peerTransport.leaveRoom();
+    await hostTransport.leaveRoom();
+  });
 });

@@ -321,6 +321,28 @@ export class HttpRoomTransport implements IRoomTransport {
     return structuredClone(this.snapshot);
   }
 
+  public async setItemDisqualification(
+    itemId: string,
+    disqualified: boolean,
+    reason?: string,
+  ): Promise<RoomSnapshot> {
+    const { roomId, token } = this.requireSession();
+    const response = await this.fetchJson<{ snapshot: RoomSnapshot }>(
+      `/api/rooms/${encodeURIComponent(roomId)}/items/${encodeURIComponent(itemId)}/disqualification`,
+      {
+        method: "PUT",
+        headers: this.buildBearerHeaders(token, "application/json"),
+        body: JSON.stringify({
+          disqualified,
+          ...(reason !== undefined ? { reason } : {}),
+        }),
+      },
+    );
+    this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
+    this.emitSnapshot();
+    return structuredClone(this.snapshot);
+  }
+
   public async acquireLock(
     itemId: string,
     judgeName: string,

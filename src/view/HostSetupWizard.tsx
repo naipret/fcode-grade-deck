@@ -885,7 +885,16 @@ export function HostSetupWizard({
       setSubmissionRows(
         backup.items.map((item) => ({
           rowKey: createSubmissionRowKey(),
-          item,
+          item: {
+            id: item.id,
+            name: item.name,
+            email: item.email,
+            tag: item.tag,
+            externalUrl: item.externalUrl,
+            fileReference: item.fileReference,
+            metadata: item.metadata,
+            media: item.media,
+          },
           attachedFile: null,
         })),
       );

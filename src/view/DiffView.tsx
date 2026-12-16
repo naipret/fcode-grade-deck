@@ -616,8 +616,8 @@ export function DiffView({
                   >
                     <span className="truncate">
                       {judgeLabels.get(grade.id) ?? grade.judgeName}
-                    </span>
-                    <span className="shrink-0 tabular-nums ml-1">
+                    </span>{" "}
+                    <span className="shrink-0 tabular-nums">
                       ({grade.totalScore})
                     </span>
                   </span>

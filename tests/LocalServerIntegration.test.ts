@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalServer } from "../server/LocalServer";
+import { SqliteRoomRepository } from "../server/SqliteRoomRepository";
 import { createDefaultRoomRules } from "../src/config/DefaultRules";
 import {
   createMultiCriteriaTestRubric,
@@ -1428,5 +1429,139 @@ describe("LocalServer and HttpRoomTransport integration", () => {
 
     await judgeTransport.leaveRoom();
     await hostTransport.leaveRoom();
+  });
+
+  it("supports host disqualify and restore, blocks grading disqualified items, and loads legacy SQLite rows cleanly", async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "grade-deck-dq-srv-"));
+    tempDirs.push(dataDir);
+
+    const server = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+
+    const hostTransport = new HttpRoomTransport({ baseUrl });
+    const judgeTransport = new HttpRoomTransport({ baseUrl });
+
+    const created = await hostTransport.createRoom({
+      roomId: "http-dq-room",
+      title: "DQ Room",
+      hostName: "HostAdmin",
+      hostId: "host-dq",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: createDefaultRoomRules(),
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "DQ-1",
+          name: "Candidate One",
+          email: "one@example.test",
+          tag: "A",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+
+    await judgeTransport.joinRoom({
+      roomId: "http-dq-room",
+      judgeName: "JudgeDQ",
+      judgeId: "judge-dq",
+      password: "room-password",
+    });
+
+    await judgeTransport.submitGrade({
+      itemId: "DQ-1",
+      judgeName: "JudgeDQ",
+      judgeId: "judge-dq",
+      scores: { "criterion-1": 80 },
+      comment: "Initial score",
+    });
+
+    await judgeTransport.acquireLock("DQ-1", "JudgeDQ", "judge-dq");
+
+    await expect(
+      hostTransport.setItemDisqualification("DQ-1", true, "   "),
+    ).rejects.toThrow(/reason/i);
+
+    const dqSnapshot = await hostTransport.setItemDisqualification(
+      "DQ-1",
+      true,
+      "Absent",
+    );
+    expect(dqSnapshot.items[0]?.disqualified).toBe(true);
+    expect(dqSnapshot.items[0]?.disqualifiedReason).toBe("Absent");
+    expect(dqSnapshot.locks).toHaveLength(0);
+
+    await expect(
+      judgeTransport.acquireLock("DQ-1", "JudgeDQ", "judge-dq"),
+    ).rejects.toThrow(/disqualified/i);
+
+    await expect(
+      judgeTransport.submitGrade({
+        itemId: "DQ-1",
+        judgeName: "JudgeDQ",
+        judgeId: "judge-dq",
+        scores: { "criterion-1": 70 },
+        comment: "Blocked",
+      }),
+    ).rejects.toThrow(/disqualified/i);
+
+    const firstCreatedItem = created.items[0];
+    if (firstCreatedItem === undefined) {
+      throw new Error("Expected created item.");
+    }
+    const editedSnapshot = await hostTransport.updateItems(
+      [
+        {
+          ...firstCreatedItem,
+          name: "Candidate One Edited",
+        },
+      ],
+      [],
+    );
+    expect(editedSnapshot.items[0]?.name).toBe("Candidate One Edited");
+    expect(editedSnapshot.items[0]?.disqualified).toBe(true);
+    expect(editedSnapshot.items[0]?.disqualifiedReason).toBe("Absent");
+
+    const restoredSnapshot = await hostTransport.setItemDisqualification(
+      "DQ-1",
+      false,
+    );
+    expect(restoredSnapshot.items[0]?.disqualified).toBeUndefined();
+    expect(restoredSnapshot.items[0]?.disqualifiedReason).toBeUndefined();
+    expect(restoredSnapshot.grades).toHaveLength(1);
+
+    await judgeTransport.leaveRoom();
+    await hostTransport.leaveRoom();
+    await server.stop();
+
+    const legacyDb = new DatabaseSync(path.join(dataDir, "rubric-grader.db"));
+    const legacyPayload = JSON.stringify({
+      id: "LEGACY-1",
+      name: "Legacy Row",
+      email: "legacy@example.test",
+      tag: "Legacy",
+      externalUrl: "",
+      fileReference: "",
+      metadata: {},
+      media: null,
+    });
+    legacyDb
+      .prepare(
+        "INSERT INTO items (room_id, item_id, sort_order, payload_json) VALUES (?, ?, ?, ?)",
+      )
+      .run("http-dq-room", "LEGACY-1", 1, legacyPayload);
+    legacyDb.close();
+
+    const repo = new SqliteRoomRepository(dataDir);
+    const loaded = repo.getSnapshot("http-dq-room");
+    repo.close();
+    expect(loaded).not.toBeNull();
+    expect(loaded?.items.map((item) => item.id)).toEqual(["DQ-1", "LEGACY-1"]);
+    expect(loaded?.items[1]?.disqualified).toBeUndefined();
   });
 });
