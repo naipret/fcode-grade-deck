@@ -440,11 +440,13 @@ export function DiffView({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={gradingLocked || selectedItem.disqualified === true}
+              disabled={
+                (!isHost && gradingLocked) || selectedItem.disqualified === true
+              }
               title={
                 selectedItem.disqualified === true
                   ? "This submission has been disqualified."
-                  : gradingLocked
+                  : !isHost && gradingLocked
                     ? "Grading is locked by the host."
                     : undefined
               }

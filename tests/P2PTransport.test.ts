@@ -987,4 +987,70 @@ describe("P2PRoomTransport", () => {
     await peerTransport.leaveRoom();
     await hostTransport.leaveRoom();
   });
+
+  it("rejects peer acquireLock and heartbeatLock cleanly when item is disqualified", async () => {
+    const provider = new InMemoryP2PNetworkProvider();
+    const hostTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+      requestTimeoutMs: 2000,
+    });
+    const peerTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+      requestTimeoutMs: 2000,
+    });
+
+    await hostTransport.createRoom({
+      roomId: "p2p-dq-lock-room",
+      title: "P2P DQ Lock Room",
+      hostName: "HostLockDQ",
+      hostId: "host-lock-dq",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules: createDefaultRoomRules(),
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "P2P-DQ-LOCK-1",
+          name: "Disqualified Lock Item",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+
+    await peerTransport.joinRoom({
+      roomId: "p2p-dq-lock-room",
+      judgeName: "PeerLockDQ",
+      judgeId: "peer-lock-dq",
+      password: "room-password",
+    });
+
+    await hostTransport.setItemDisqualification(
+      "P2P-DQ-LOCK-1",
+      true,
+      "Rule breach",
+    );
+
+    await expect(
+      peerTransport.acquireLock("P2P-DQ-LOCK-1", "PeerLockDQ", "peer-lock-dq"),
+    ).rejects.toThrow("This submission has been disqualified.");
+
+    await expect(
+      peerTransport.heartbeatLock(
+        "P2P-DQ-LOCK-1",
+        "PeerLockDQ",
+        "peer-lock-dq",
+      ),
+    ).rejects.toThrow("This submission has been disqualified.");
+
+    await peerTransport.leaveRoom();
+    await hostTransport.leaveRoom();
+  });
 });

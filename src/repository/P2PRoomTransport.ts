@@ -1139,17 +1139,25 @@ export class P2PRoomTransport implements IRoomTransport {
       if (verifiedJudgeId === null) {
         return;
       }
-      const result = this.applyHostAcquireLock(
-        message.itemId,
-        message.judgeName,
-        verifiedJudgeId,
-      );
-      await this.sendControlToPeer(peerId, {
-        type: "lock_res",
-        requestId: message.requestId,
-        acquired: result.acquired,
-        ...(result.holder !== undefined ? { holder: result.holder } : {}),
-      });
+      try {
+        const result = this.applyHostAcquireLock(
+          message.itemId,
+          message.judgeName,
+          verifiedJudgeId,
+        );
+        await this.sendControlToPeer(peerId, {
+          type: "lock_res",
+          requestId: message.requestId,
+          acquired: result.acquired,
+          ...(result.holder !== undefined ? { holder: result.holder } : {}),
+        });
+      } catch (error: unknown) {
+        await this.sendControlToPeer(peerId, {
+          type: "action_err",
+          requestId: message.requestId,
+          message: toErrorMessage(error),
+        });
+      }
       return;
     }
     if (message.type === "heartbeat_req") {
@@ -1169,17 +1177,25 @@ export class P2PRoomTransport implements IRoomTransport {
       if (verifiedJudgeId === null) {
         return;
       }
-      const result = this.applyHostHeartbeatLock(
-        message.itemId,
-        message.judgeName,
-        verifiedJudgeId,
-      );
-      await this.sendControlToPeer(peerId, {
-        type: "lock_res",
-        requestId: message.requestId,
-        acquired: result.acquired,
-        ...(result.holder !== undefined ? { holder: result.holder } : {}),
-      });
+      try {
+        const result = this.applyHostHeartbeatLock(
+          message.itemId,
+          message.judgeName,
+          verifiedJudgeId,
+        );
+        await this.sendControlToPeer(peerId, {
+          type: "lock_res",
+          requestId: message.requestId,
+          acquired: result.acquired,
+          ...(result.holder !== undefined ? { holder: result.holder } : {}),
+        });
+      } catch (error: unknown) {
+        await this.sendControlToPeer(peerId, {
+          type: "action_err",
+          requestId: message.requestId,
+          message: toErrorMessage(error),
+        });
+      }
       return;
     }
     if (message.type === "unlock_req") {

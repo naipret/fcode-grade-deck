@@ -264,7 +264,7 @@ export function GradingView({
   useEffect(() => {
     let active = true;
 
-    if (!isConcurrentMode && !isItemDisqualified) {
+    if (!isConcurrentMode && !isItemDisqualified && !isSessionLockedForJudge) {
       void controller
         .acquireLock(item.id, judgeName, judgeId)
         .then((result) => {
@@ -297,7 +297,7 @@ export function GradingView({
       snapshot.config.rules.heartbeatIntervalSeconds * 1000,
     );
     const heartbeatTimer =
-      isConcurrentMode || isItemDisqualified
+      isConcurrentMode || isItemDisqualified || isSessionLockedForJudge
         ? null
         : setInterval(() => {
             void controller
@@ -348,6 +348,7 @@ export function GradingView({
     controller,
     isConcurrentMode,
     isItemDisqualified,
+    isSessionLockedForJudge,
     item.id,
     judgeName,
     judgeId,
