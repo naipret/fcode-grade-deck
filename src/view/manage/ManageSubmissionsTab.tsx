@@ -538,18 +538,20 @@ export function ManageSubmissionsTab({
                           Disqualify
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-outline btn-error"
-                        disabled={isBusy || deleteBlocked}
-                        title={deleteTitle}
-                        onClick={() => {
-                          onClearFeedback();
-                          setDeletingItem(item);
-                        }}
-                      >
-                        Delete
-                      </button>
+                      <span className="inline-block" title={deleteTitle}>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline btn-error"
+                          disabled={isBusy || deleteBlocked}
+                          title={deleteTitle}
+                          onClick={() => {
+                            onClearFeedback();
+                            setDeletingItem(item);
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </span>
                     </div>
                   </td>
                 </tr>

@@ -430,12 +430,8 @@ export function DiffView({
             {showMediaPreview ? "Hide" : "Preview"}
           </button>
           {snapshot.config.rules.allowRegrading && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={
-                (!isHost && gradingLocked) || selectedItem.disqualified === true
-              }
+            <span
+              className="inline-block"
               title={
                 selectedItem.disqualified === true
                   ? "This submission has been disqualified."
@@ -443,12 +439,28 @@ export function DiffView({
                     ? "Grading is locked by the host."
                     : undefined
               }
-              onClick={() => {
-                onRegradeItem(selectedItem);
-              }}
             >
-              Regrade
-            </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={
+                  (!isHost && gradingLocked) ||
+                  selectedItem.disqualified === true
+                }
+                title={
+                  selectedItem.disqualified === true
+                    ? "This submission has been disqualified."
+                    : !isHost && gradingLocked
+                      ? "Grading is locked by the host."
+                      : undefined
+                }
+                onClick={() => {
+                  onRegradeItem(selectedItem);
+                }}
+              >
+                Regrade
+              </button>
+            </span>
           )}
           <button
             type="button"
@@ -567,21 +579,30 @@ export function DiffView({
                 </td>
                 {itemGrades.map((grade) => (
                   <td key={grade.id}>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-error btn-outline"
-                      disabled={!gradingLocked}
+                    <span
+                      className="inline-block"
                       title={
                         !gradingLocked
                           ? "Lock grading before deleting a review."
                           : undefined
                       }
-                      onClick={() => {
-                        openDeleteDialog(grade);
-                      }}
                     >
-                      Delete
-                    </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-error btn-outline"
+                        disabled={!gradingLocked}
+                        title={
+                          !gradingLocked
+                            ? "Lock grading before deleting a review."
+                            : undefined
+                        }
+                        onClick={() => {
+                          openDeleteDialog(grade);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </span>
                   </td>
                 ))}
                 <td />

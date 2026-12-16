@@ -900,6 +900,8 @@ export function HostSetupWizard({
       setRoomId(backup.config.roomId);
       setTitle(backup.config.title);
       setRubric(backup.config.rubric);
+      setMinScoreDrafts({});
+      setMaxScoreDrafts({});
       setRules(backup.config.rules);
       setRelaysText(backup.config.rules.p2pRelays.join(", "));
       setIceServersJson(

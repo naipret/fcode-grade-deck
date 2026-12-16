@@ -631,6 +631,11 @@ export function DashboardView({
               const disqualifiedTooltip = isDisqualified
                 ? "This submission has been disqualified."
                 : undefined;
+              const judgeActionTooltip = isDisqualified
+                ? "This submission has been disqualified."
+                : gradingLocked
+                  ? "Grading is locked by the host."
+                  : undefined;
 
               return (
                 <tr
@@ -816,47 +821,59 @@ export function DashboardView({
                         </button>
                       ))}
                     {isHost ? (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-primary"
-                        disabled={isDisqualified}
+                      <span
+                        className="inline-block"
                         title={disqualifiedTooltip}
-                        onClick={() => {
-                          onStartGradingItem(row.item);
-                        }}
                       >
-                        {row.hasViewerGraded ? "Edit" : "Grade"}
-                      </button>
-                    ) : row.hasViewerGraded ? (
-                      allowRegrading ? (
                         <button
                           type="button"
                           className="btn btn-xs btn-primary"
-                          disabled={gradingLocked || isDisqualified}
+                          disabled={isDisqualified}
                           title={disqualifiedTooltip}
                           onClick={() => {
                             onStartGradingItem(row.item);
                           }}
                         >
-                          Edit
+                          {row.hasViewerGraded ? "Edit" : "Grade"}
                         </button>
+                      </span>
+                    ) : row.hasViewerGraded ? (
+                      allowRegrading ? (
+                        <span
+                          className="inline-block"
+                          title={judgeActionTooltip}
+                        >
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary"
+                            disabled={gradingLocked || isDisqualified}
+                            title={judgeActionTooltip}
+                            onClick={() => {
+                              onStartGradingItem(row.item);
+                            }}
+                          >
+                            Edit
+                          </button>
+                        </span>
                       ) : (
                         <span className="text-xs text-base-content/60 px-2">
                           Submitted
                         </span>
                       )
                     ) : assignmentMode === "manual" ? (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-primary"
-                        disabled={gradingLocked || isDisqualified}
-                        title={disqualifiedTooltip}
-                        onClick={() => {
-                          onStartGradingItem(row.item);
-                        }}
-                      >
-                        Grade
-                      </button>
+                      <span className="inline-block" title={judgeActionTooltip}>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-primary"
+                          disabled={gradingLocked || isDisqualified}
+                          title={judgeActionTooltip}
+                          onClick={() => {
+                            onStartGradingItem(row.item);
+                          }}
+                        >
+                          Grade
+                        </button>
+                      </span>
                     ) : null}
                     <button
                       type="button"

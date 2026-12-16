@@ -323,35 +323,41 @@ export function ManageRubricTab({
           }}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            disabled={controlsDisabled || !isDirty}
-            title={lockTitle}
-            onClick={handleDiscard}
-          >
-            Discard
-          </button>
-          <button
-            type="button"
-            className={`btn btn-xs ${isDirty ? "btn-primary" : "btn-outline"}`}
-            disabled={controlsDisabled || !isDirty}
-            title={lockTitle}
-            onClick={() => {
-              void handleSaveRubric();
-            }}
-          >
-            {isBusy ? "Saving..." : "Save"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs btn-primary"
-            disabled={controlsDisabled}
-            title={lockTitle}
-            onClick={openAddModal}
-          >
-            Add
-          </button>
+          <span className="inline-block" title={lockTitle}>
+            <button
+              type="button"
+              className="btn btn-xs btn-outline"
+              disabled={controlsDisabled || !isDirty}
+              title={lockTitle}
+              onClick={handleDiscard}
+            >
+              Discard
+            </button>
+          </span>
+          <span className="inline-block" title={lockTitle}>
+            <button
+              type="button"
+              className={`btn btn-xs ${isDirty ? "btn-primary" : "btn-outline"}`}
+              disabled={controlsDisabled || !isDirty}
+              title={lockTitle}
+              onClick={() => {
+                void handleSaveRubric();
+              }}
+            >
+              {isBusy ? "Saving..." : "Save"}
+            </button>
+          </span>
+          <span className="inline-block" title={lockTitle}>
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              disabled={controlsDisabled}
+              title={lockTitle}
+              onClick={openAddModal}
+            >
+              Add
+            </button>
+          </span>
         </div>
       </div>
 
@@ -400,63 +406,81 @@ export function ManageRubricTab({
                   </td>
                   <td className="text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-outline"
-                        aria-label={`Move ${criterion.name} up`}
-                        disabled={
-                          controlsDisabled || isSearchActive || index === 0
-                        }
+                      <span
+                        className="inline-block"
                         title={
                           lockTitle ??
                           (isSearchActive
                             ? "Clear search to reorder criteria."
                             : undefined)
                         }
-                        onClick={() => {
-                          handleMoveCriterion(index, -1);
-                        }}
                       >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-outline"
-                        aria-label={`Move ${criterion.name} down`}
-                        disabled={
-                          controlsDisabled ||
-                          isSearchActive ||
-                          index === criteriaDrafts.length - 1
-                        }
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          aria-label={`Move ${criterion.name} up`}
+                          disabled={
+                            controlsDisabled || isSearchActive || index === 0
+                          }
+                          title={
+                            lockTitle ??
+                            (isSearchActive
+                              ? "Clear search to reorder criteria."
+                              : undefined)
+                          }
+                          onClick={() => {
+                            handleMoveCriterion(index, -1);
+                          }}
+                        >
+                          ↑
+                        </button>
+                      </span>
+                      <span
+                        className="inline-block"
                         title={
                           lockTitle ??
                           (isSearchActive
                             ? "Clear search to reorder criteria."
                             : undefined)
                         }
-                        onClick={() => {
-                          handleMoveCriterion(index, 1);
-                        }}
                       >
-                        ↓
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-outline"
-                        disabled={controlsDisabled}
-                        title={lockTitle}
-                        onClick={() => {
-                          openEditModal(criterion);
-                        }}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-outline btn-error"
-                        disabled={
-                          controlsDisabled || criteriaDrafts.length <= 1
-                        }
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          aria-label={`Move ${criterion.name} down`}
+                          disabled={
+                            controlsDisabled ||
+                            isSearchActive ||
+                            index === criteriaDrafts.length - 1
+                          }
+                          title={
+                            lockTitle ??
+                            (isSearchActive
+                              ? "Clear search to reorder criteria."
+                              : undefined)
+                          }
+                          onClick={() => {
+                            handleMoveCriterion(index, 1);
+                          }}
+                        >
+                          ↓
+                        </button>
+                      </span>
+                      <span className="inline-block" title={lockTitle}>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          disabled={controlsDisabled}
+                          title={lockTitle}
+                          onClick={() => {
+                            openEditModal(criterion);
+                          }}
+                        >
+                          Edit
+                        </button>
+                      </span>
+                      <span
+                        className="inline-block"
                         title={
                           !isGradingLocked
                             ? LOCKED_TOOLTIP
@@ -464,12 +488,27 @@ export function ManageRubricTab({
                               ? "A rubric must keep at least one criterion."
                               : undefined
                         }
-                        onClick={() => {
-                          handleRemoveCriterion(criterion.id);
-                        }}
                       >
-                        Remove
-                      </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline btn-error"
+                          disabled={
+                            controlsDisabled || criteriaDrafts.length <= 1
+                          }
+                          title={
+                            !isGradingLocked
+                              ? LOCKED_TOOLTIP
+                              : criteriaDrafts.length <= 1
+                                ? "A rubric must keep at least one criterion."
+                                : undefined
+                          }
+                          onClick={() => {
+                            handleRemoveCriterion(criterion.id);
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </span>
                     </div>
                   </td>
                 </tr>
