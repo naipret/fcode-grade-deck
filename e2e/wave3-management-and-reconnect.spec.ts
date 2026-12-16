@@ -171,4 +171,131 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  test("rescales existing scores via the rubric bounds modal and handles live disqualification in a second tab", async ({
+    browser,
+  }) => {
+    const tempDir = mkdtempSync(
+      path.join(os.tmpdir(), "grade-deck-wave3-live-e2e-"),
+    );
+    const csvPath = path.join(tempDir, "candidates.csv");
+    writeFileSync(
+      csvPath,
+      [
+        "ID,Name,Email,Tag",
+        "LIVE-1,Alpha Team,alpha@example.test,Track A",
+        "LIVE-2,Beta Team,beta@example.test,Track B",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const hostContext = await browser.newContext();
+    const judgeContext = await browser.newContext();
+    const hostPage = await hostContext.newPage();
+    const judgePage = await judgeContext.newPage();
+    const hostErrors = attachErrorCollectors(hostPage);
+    const judgeErrors = attachErrorCollectors(judgePage);
+
+    try {
+      await hostPage.goto("/");
+      await completeJudgeNameModal(hostPage, "Live Host");
+
+      const { roomId } = await createRoomViaWizard(hostPage, {
+        title: "Live Rescale and Disqualify Room",
+        roomPassword: "live-room-pw",
+        hostPassword: "live-host-pw",
+        criterionName: "Execution",
+        criterionMaxScore: 20,
+        criterionMinScore: 0,
+        judgesPerItem: 2,
+        passCutoff: 10,
+        assignmentMode: "manual",
+        allowNegativeScores: false,
+        rosterCsvPath: csvPath,
+      });
+
+      await openItemGrading(hostPage, "LIVE-1");
+      await hostPage.getByLabel("Execution", { exact: true }).fill("10");
+      await hostPage.getByRole("button", { name: "Save" }).click();
+      await expect(
+        hostPage.locator("tbody tr", { hasText: "LIVE-1" }),
+      ).toContainText("10");
+
+      await hostPage.getByRole("button", { name: "Manage" }).click();
+      await hostPage.getByRole("button", { name: "Lock Grading" }).click();
+      await hostPage
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Lock Grading" })
+        .click();
+      await expect(
+        hostPage.getByRole("button", { name: "Unlock Grading" }),
+      ).toBeVisible();
+
+      await hostPage
+        .getByRole("button", { name: "Rubric", exact: true })
+        .click();
+      const maxInput = hostPage.getByLabel(/Maximum score for/i).first();
+      await maxInput.fill("");
+      await maxInput.fill("40");
+      await hostPage.getByRole("button", { name: "Save Rubric" }).click();
+
+      const rescaleDialog = hostPage.locator("dialog[open]");
+      await expect(rescaleDialog).toContainText("Adjust Existing Scores");
+      await expect(
+        rescaleDialog.getByLabel("Scale proportionally", { exact: false }),
+      ).toBeChecked();
+      await rescaleDialog.getByRole("button", { name: "Apply" }).click();
+      await expect(hostPage.getByText("Rubric updated.")).toBeVisible();
+
+      await hostPage.getByRole("button", { name: "Unlock Grading" }).click();
+      await hostPage.getByRole("button", { name: "Dashboard" }).click();
+      await expect(
+        hostPage.locator("tbody tr", { hasText: "LIVE-1" }),
+      ).toContainText("20");
+
+      await judgePage.goto(`/#/room/${encodeURIComponent(roomId)}`);
+      await completeJudgeNameModal(judgePage, "Live Judge");
+      await judgePage.locator("#direct-room-password").fill("live-room-pw");
+      await judgePage.getByRole("button", { name: "Join" }).click();
+      await expect(
+        judgePage.locator("tbody tr", { hasText: "LIVE-2" }),
+      ).toBeVisible();
+
+      await openItemGrading(judgePage, "LIVE-2");
+      await expect(
+        judgePage.getByRole("button", { name: "Save" }),
+      ).toBeEnabled();
+
+      const live2HostRow = hostPage.locator("tbody tr", { hasText: "LIVE-2" });
+      await expect(live2HostRow).toContainText("Live Judge");
+      await live2HostRow.getByRole("button", { name: "Disqualify" }).click();
+      await hostPage
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Violation" })
+        .click();
+      await hostPage
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Disqualify" })
+        .click();
+      await expect(live2HostRow.getByText("Disqualified")).toBeVisible();
+
+      await expect(
+        judgePage.getByText(
+          "This submission has been disqualified. Reason: Violation",
+        ),
+      ).toBeVisible();
+      await expect(
+        judgePage.getByRole("button", { name: "Save" }),
+      ).toBeDisabled();
+
+      expect(hostErrors.consoleErrors).toEqual([]);
+      expect(hostErrors.pageErrors).toEqual([]);
+      expect(judgeErrors.consoleErrors).toEqual([]);
+      expect(judgeErrors.pageErrors).toEqual([]);
+    } finally {
+      await hostContext.close();
+      await judgeContext.close();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

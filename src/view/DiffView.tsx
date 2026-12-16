@@ -440,9 +440,13 @@ export function DiffView({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={gradingLocked}
+              disabled={gradingLocked || selectedItem.disqualified === true}
               title={
-                gradingLocked ? "Grading is locked by the host." : undefined
+                selectedItem.disqualified === true
+                  ? "This submission has been disqualified."
+                  : gradingLocked
+                    ? "Grading is locked by the host."
+                    : undefined
               }
               onClick={() => {
                 onRegradeItem(selectedItem);
@@ -611,7 +615,7 @@ export function DiffView({
               <div className="card-body p-4 gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span
-                    className="font-semibold text-sm flex items-center min-w-0"
+                    className="font-semibold text-sm flex items-center gap-1 min-w-0"
                     title={`${judgeLabels.get(grade.id) ?? grade.judgeName} (${String(grade.totalScore)})`}
                   >
                     <span className="truncate">

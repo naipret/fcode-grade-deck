@@ -682,4 +682,112 @@ describe("DiffEngine", () => {
     expect(edgeReconciled[0]?.scores.penalty).toBe(0);
     expect(edgeReconciled[0]?.totalScore).toBe(5);
   });
+
+  it("preserves sum aggregation when a new criterion is added mid-session and respects allowNegativeScores during rescale", () => {
+    const sumRules = {
+      ...createDefaultRoomRules(),
+      aggregation: "sum" as const,
+      allowNegativeScores: false,
+      allowBlankScores: false,
+    };
+    const baseRubric: Rubric = {
+      id: "r-sum",
+      name: "Sum Rubric",
+      description: "",
+      criteria: [
+        {
+          id: "c1",
+          category: "Core",
+          name: "Code",
+          description: "",
+          notes: "",
+          minScore: 0,
+          maxScore: 10,
+        },
+      ],
+    };
+    const expandedRubric: Rubric = {
+      ...baseRubric,
+      criteria: [
+        ...baseRubric.criteria,
+        {
+          id: "c2",
+          category: "Core",
+          name: "Docs",
+          description: "",
+          notes: "",
+          minScore: 0,
+          maxScore: 10,
+        },
+      ],
+    };
+    const existingGrades: GradeRecord[] = [
+      {
+        id: "ITEM-1:j1",
+        itemId: "ITEM-1",
+        judgeName: "Judge1",
+        scores: { c1: 10 },
+        totalScore: 10,
+        comment: "",
+        submittedAt: 1000,
+        updatedAt: 1000,
+      },
+      {
+        id: "ITEM-1:j2",
+        itemId: "ITEM-1",
+        judgeName: "Judge2",
+        scores: { c1: 8 },
+        totalScore: 8,
+        comment: "",
+        submittedAt: 2000,
+        updatedAt: 2000,
+      },
+    ];
+
+    expect(
+      computeAggregatedItemScore(existingGrades, expandedRubric, sumRules),
+    ).toBe(18);
+    expect(
+      computeAggregatedItemScore(existingGrades, expandedRubric, {
+        ...sumRules,
+        aggregation: "average",
+      }),
+    ).toBe(9);
+
+    const negativeMinRubric: Rubric = {
+      ...baseRubric,
+      criteria: [
+        {
+          id: "c1",
+          category: "Core",
+          name: "Code",
+          description: "",
+          notes: "",
+          minScore: -10,
+          maxScore: 10,
+        },
+      ],
+    };
+    const zeroGrade: GradeRecord[] = [
+      {
+        id: "ITEM-1:j1",
+        itemId: "ITEM-1",
+        judgeName: "Judge1",
+        scores: { c1: 0 },
+        totalScore: 0,
+        comment: "",
+        submittedAt: 1000,
+        updatedAt: 1000,
+      },
+    ];
+    const nonNegativeReconciled = reconcileGradesForRubricUpdate(
+      zeroGrade,
+      baseRubric,
+      negativeMinRubric,
+      false,
+      "scale",
+    );
+    expect(nonNegativeReconciled[0]?.scores.c1).toBe(0);
+    expect(nonNegativeReconciled[0]?.totalScore).toBe(0);
+  });
 });

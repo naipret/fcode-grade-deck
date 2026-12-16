@@ -157,7 +157,10 @@ export function computeAggregatedItemScore(
     }
     if (criterionCount > 0) {
       hasAnyScoredCriterion = true;
-      rawSum += criterionSum / criterionCount;
+      rawSum +=
+        rules.aggregation === "sum"
+          ? criterionSum
+          : criterionSum / criterionCount;
     }
   }
   if (!hasAnyScoredCriterion) {
@@ -620,10 +623,24 @@ function isRangeSignFlip(
   return false;
 }
 
+function toEffectiveCriterion(
+  criterion: Criterion,
+  allowNegativeScores: boolean,
+): Criterion {
+  if (allowNegativeScores) {
+    return criterion;
+  }
+  return {
+    ...criterion,
+    minScore: Math.max(0, criterion.minScore ?? 0),
+  };
+}
+
 function adjustScoreForBoundChange(
   score: number,
   oldCriterion: Criterion,
   nextCriterion: Criterion,
+  allowNegativeScores: boolean,
   rescaleMode: RubricRescaleMode,
 ): number {
   const boundsUnchanged =
@@ -632,21 +649,28 @@ function adjustScoreForBoundChange(
   if (boundsUnchanged) {
     return score;
   }
+  const effectiveOld = toEffectiveCriterion(oldCriterion, allowNegativeScores);
+  const effectiveNext = toEffectiveCriterion(
+    nextCriterion,
+    allowNegativeScores,
+  );
   if (rescaleMode === "clamp") {
-    return roundTwoDecimals(clampCriterionScore(score, nextCriterion));
+    return roundTwoDecimals(clampCriterionScore(score, effectiveNext));
   }
   if (oldCriterion.minScore === null || nextCriterion.minScore === null) {
-    return roundTwoDecimals(clampCriterionScore(score, nextCriterion));
+    return roundTwoDecimals(clampCriterionScore(score, effectiveNext));
   }
-  const oldSpan = oldCriterion.maxScore - oldCriterion.minScore;
-  if (oldSpan <= 0 || isRangeSignFlip(oldCriterion, nextCriterion)) {
-    return roundTwoDecimals(clampCriterionScore(score, nextCriterion));
+  const effectiveOldMin = effectiveOld.minScore ?? 0;
+  const effectiveNextMin = effectiveNext.minScore ?? 0;
+  const oldSpan = effectiveOld.maxScore - effectiveOldMin;
+  if (oldSpan <= 0 || isRangeSignFlip(effectiveOld, effectiveNext)) {
+    return roundTwoDecimals(clampCriterionScore(score, effectiveNext));
   }
-  const newSpan = nextCriterion.maxScore - nextCriterion.minScore;
-  const ratio = (score - oldCriterion.minScore) / oldSpan;
-  const scaled = nextCriterion.minScore + ratio * newSpan;
+  const newSpan = effectiveNext.maxScore - effectiveNextMin;
+  const ratio = (score - effectiveOldMin) / oldSpan;
+  const scaled = effectiveNextMin + ratio * newSpan;
   const rounded = roundTwoDecimals(scaled);
-  return roundTwoDecimals(clampCriterionScore(rounded, nextCriterion));
+  return roundTwoDecimals(clampCriterionScore(rounded, effectiveNext));
 }
 
 /**
@@ -686,9 +710,15 @@ export function reconcileGradesForRubricUpdate(
               rawScore,
               oldCriterion,
               nextCriterion,
+              allowNegativeScores,
               rescaleMode,
             )
-          : roundTwoDecimals(clampCriterionScore(rawScore, nextCriterion));
+          : roundTwoDecimals(
+              clampCriterionScore(
+                rawScore,
+                toEffectiveCriterion(nextCriterion, allowNegativeScores),
+              ),
+            );
     }
     const nextCriterionComments: Record<string, string> = {};
     if (grade.criterionComments !== undefined) {

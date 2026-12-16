@@ -64,6 +64,9 @@ export function ManageRubricTab({
   const [minScoreDrafts, setMinScoreDrafts] = useState<Record<string, string>>(
     {},
   );
+  const [maxScoreDrafts, setMaxScoreDrafts] = useState<Record<string, string>>(
+    {},
+  );
   const [isDirty, setIsDirty] = useState(false);
   const [syncedRubric, setSyncedRubric] = useState(snapshot.config.rubric);
   const [pendingRubricSave, setPendingRubricSave] = useState<Rubric | null>(
@@ -85,6 +88,7 @@ export function ManageRubricTab({
       setRubricDescription(snapshot.config.rubric.description);
       setCriteriaDrafts(toCriterionDrafts(snapshot.config.rubric.criteria));
       setMinScoreDrafts({});
+      setMaxScoreDrafts({});
     }
   }
 
@@ -129,6 +133,11 @@ export function ManageRubricTab({
         Object.entries(prev).filter(([key]) => key !== criterionId),
       ),
     );
+    setMaxScoreDrafts((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).filter(([key]) => key !== criterionId),
+      ),
+    );
   };
 
   const handleMoveCriterion = (index: number, direction: -1 | 1): void => {
@@ -156,6 +165,7 @@ export function ManageRubricTab({
     setRubricDescription(snapshot.config.rubric.description);
     setCriteriaDrafts(toCriterionDrafts(snapshot.config.rubric.criteria));
     setMinScoreDrafts({});
+    setMaxScoreDrafts({});
     setIsDirty(false);
   };
 
@@ -165,12 +175,18 @@ export function ManageRubricTab({
     rubricDescription.length > MAX_CRITERION_TEXT_LENGTH ||
     criteriaDrafts.some((entry) => {
       const minDraft = minScoreDrafts[entry.id];
+      const maxDraft = maxScoreDrafts[entry.id];
       const invalidDraft =
-        minDraft !== undefined &&
-        (minDraft === "-" ||
-          minDraft === "." ||
-          minDraft === "-." ||
-          minDraft === "");
+        (minDraft !== undefined &&
+          (minDraft === "-" ||
+            minDraft === "." ||
+            minDraft === "-." ||
+            minDraft === "")) ||
+        (maxDraft !== undefined &&
+          (maxDraft === "-" ||
+            maxDraft === "." ||
+            maxDraft === "-." ||
+            maxDraft === ""));
       const invertedBounds =
         entry.minScore !== null && entry.minScore > entry.maxScore;
       return (
@@ -192,6 +208,7 @@ export function ManageRubricTab({
       await controller.updateRubric(nextRubric, mode);
       setIsDirty(false);
       setMinScoreDrafts({});
+      setMaxScoreDrafts({});
       setPendingRubricSave(null);
       setChangedCriteriaNames([]);
       onStatusMessage("Rubric updated.");
@@ -337,12 +354,22 @@ export function ManageRubricTab({
             const minDisplay =
               minDraft ??
               (criterion.minScore === null ? "?" : String(criterion.minScore));
+            const maxDraft = maxScoreDrafts[criterion.id];
+            const maxDisplay = maxDraft ?? String(criterion.maxScore);
             const minInvalid =
               (minDraft !== undefined &&
                 (minDraft === "-" ||
                   minDraft === "." ||
                   minDraft === "-." ||
                   minDraft === "")) ||
+              (criterion.minScore !== null &&
+                criterion.minScore > criterion.maxScore);
+            const maxInvalid =
+              (maxDraft !== undefined &&
+                (maxDraft === "-" ||
+                  maxDraft === "." ||
+                  maxDraft === "-." ||
+                  maxDraft === "")) ||
               (criterion.minScore !== null &&
                 criterion.minScore > criterion.maxScore);
             return (
@@ -432,23 +459,63 @@ export function ManageRubricTab({
                     <div className="flex items-center gap-1">
                       <span className="text-xs opacity-70">Max</span>
                       <input
-                        type="number"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
                         aria-label={`Maximum score for ${criterion.id}`}
                         className={`input input-bordered input-xs w-16 font-mono text-right ${
-                          criterion.minScore !== null &&
-                          criterion.minScore > criterion.maxScore
-                            ? "input-error"
-                            : ""
+                          maxInvalid ? "input-error" : ""
                         }`}
-                        value={criterion.maxScore}
+                        value={maxDisplay}
                         disabled={controlsDisabled}
                         title={lockTitle}
                         onChange={(event) => {
-                          const parsed = Number(event.target.value);
-                          if (Number.isFinite(parsed)) {
-                            updateCriterion(criterion.id, { maxScore: parsed });
+                          const raw = event.target.value.trim();
+                          if (
+                            raw !== "" &&
+                            raw !== "-" &&
+                            raw !== "." &&
+                            raw !== "-." &&
+                            !/^-?\d*\.?\d*$/.test(raw)
+                          ) {
+                            return;
                           }
+                          setIsDirty(true);
+                          setMaxScoreDrafts((prev) => ({
+                            ...prev,
+                            [criterion.id]: raw,
+                          }));
+                          if (
+                            raw !== "" &&
+                            raw !== "-" &&
+                            raw !== "." &&
+                            raw !== "-."
+                          ) {
+                            const parsed = Number(raw);
+                            if (Number.isFinite(parsed)) {
+                              updateCriterion(criterion.id, {
+                                maxScore: parsed,
+                              });
+                            }
+                          }
+                        }}
+                        onBlur={() => {
+                          setMaxScoreDrafts((prev) => {
+                            const currentDraft = prev[criterion.id];
+                            if (
+                              currentDraft !== undefined &&
+                              (currentDraft === "-" ||
+                                currentDraft === "." ||
+                                currentDraft === "-." ||
+                                currentDraft === "")
+                            ) {
+                              return prev;
+                            }
+                            return Object.fromEntries(
+                              Object.entries(prev).filter(
+                                ([key]) => key !== criterion.id,
+                              ),
+                            );
+                          });
                         }}
                       />
                     </div>
