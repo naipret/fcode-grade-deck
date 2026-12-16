@@ -79,6 +79,7 @@ test.describe("Media preview matrix", () => {
 
     await openItemGrading(page, "ITEM-01");
     await expect(page.getByText("Page 1 of 2")).toBeVisible();
+    await expect(page.locator("canvas")).toHaveCount(2);
     const pdfCanvas = page.locator("canvas").first();
     await expect(pdfCanvas).toBeVisible();
     const canvasDims = await pdfCanvas.evaluate((el) => ({
@@ -89,6 +90,12 @@ test.describe("Media preview matrix", () => {
     expect(canvasDims.height).toBeGreaterThan(0);
     await page.getByRole("button", { name: "Next" }).first().click();
     await expect(page.getByText("Page 2 of 2")).toBeVisible();
+    const secondCanvas = page.locator("canvas").nth(1);
+    await expect
+      .poll(async () =>
+        secondCanvas.evaluate((el) => (el as HTMLCanvasElement).width),
+      )
+      .toBeGreaterThan(0);
     expect(workerResponses.length).toBeGreaterThan(0);
     expect(workerResponses[0]?.contentType).toContain("javascript");
     await cancelAndReturn();
