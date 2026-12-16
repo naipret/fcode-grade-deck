@@ -18,12 +18,21 @@ interface PdfCanvasPreviewProps {
 
 interface PdfLoadResult {
   bytesRef: Uint8Array;
+  loadId: number;
   status: "ready" | "error";
   document: PDFDocumentProxy | null;
   pageCount: number;
   defaultPageWidth: number;
   defaultPageHeight: number;
   errorMessage: string;
+}
+
+interface ProgrammaticScrollTarget {
+  targetPage: number;
+  targetTop: number;
+  lastScrollTop: number;
+  direction: -1 | 1;
+  expiresAt: number;
 }
 
 interface PdfPageCanvasProps {
@@ -45,6 +54,8 @@ const MAX_SCALE = 2.5;
 const SCALE_STEP = 0.25;
 const DEFAULT_PAGE_WIDTH = 612;
 const DEFAULT_PAGE_HEIGHT = 792;
+const CONTAINER_PADDING_PX = 16;
+const PROGRAMMATIC_SCROLL_TIMEOUT_MS = 800;
 
 function computeEffectiveScale(
   baseWidth: number,
@@ -218,6 +229,8 @@ export default function PdfCanvasPreview({
 }: PdfCanvasPreviewProps): ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pageSlotsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const loadCounterRef = useRef<number>(0);
+  const programmaticScrollRef = useRef<ProgrammaticScrollTarget | null>(null);
 
   const [loadResult, setLoadResult] = useState<PdfLoadResult | null>(null);
   const [pageNumber, setPageNumber] = useState<number>(1);
@@ -274,8 +287,11 @@ export default function PdfCanvasPreview({
         setPageNumber(1);
         setNearPages(new Set(doc.numPages >= 2 ? [1, 2] : [1]));
         setRenderError("");
+        programmaticScrollRef.current = null;
+        loadCounterRef.current += 1;
         setLoadResult({
           bytesRef: bytes,
+          loadId: loadCounterRef.current,
           status: "ready",
           document: doc,
           pageCount: doc.numPages,
@@ -288,8 +304,10 @@ export default function PdfCanvasPreview({
         if (!active) {
           return;
         }
+        loadCounterRef.current += 1;
         setLoadResult({
           bytesRef: bytes,
+          loadId: loadCounterRef.current,
           status: "error",
           document: null,
           pageCount: 0,
@@ -307,11 +325,11 @@ export default function PdfCanvasPreview({
 
   useEffect(() => {
     const container = containerRef.current;
-    if (
-      activeDocument === null ||
-      container === null ||
-      typeof ResizeObserver === "undefined"
-    ) {
+    if (activeDocument === null || container === null) {
+      return undefined;
+    }
+    container.scrollTop = 0;
+    if (typeof ResizeObserver === "undefined") {
       return undefined;
     }
     setObservedWidth(Math.round(container.clientWidth));
@@ -379,11 +397,53 @@ export default function PdfCanvasPreview({
     };
   }, [activeDocument, pageCount]);
 
+  const cancelProgrammaticScroll = useCallback((): void => {
+    programmaticScrollRef.current = null;
+  }, []);
+
   const handleContainerScroll = useCallback((): void => {
     const container = containerRef.current;
     if (container === null || pageCount <= 1) {
       return;
     }
+    const pendingTarget = programmaticScrollRef.current;
+    if (pendingTarget !== null) {
+      const currentTop = container.scrollTop;
+      const reachedTarget = Math.abs(currentTop - pendingTarget.targetTop) <= 4;
+      const reversedDirection =
+        (pendingTarget.direction === 1 &&
+          currentTop < pendingTarget.lastScrollTop - 2) ||
+        (pendingTarget.direction === -1 &&
+          currentTop > pendingTarget.lastScrollTop + 2);
+      if (
+        !reachedTarget &&
+        !reversedDirection &&
+        Date.now() < pendingTarget.expiresAt
+      ) {
+        pendingTarget.lastScrollTop = currentTop;
+        return;
+      }
+      programmaticScrollRef.current = null;
+      if (reachedTarget) {
+        setPageNumber((prev) =>
+          prev !== pendingTarget.targetPage ? pendingTarget.targetPage : prev,
+        );
+        return;
+      }
+    }
+
+    if (container.scrollTop <= 2) {
+      setPageNumber((prev) => (prev !== 1 ? 1 : prev));
+      return;
+    }
+    if (
+      container.scrollHeight > container.clientHeight + 2 &&
+      container.scrollTop + container.clientHeight >= container.scrollHeight - 2
+    ) {
+      setPageNumber((prev) => (prev !== pageCount ? pageCount : prev));
+      return;
+    }
+
     const anchorTop = container.scrollTop + container.clientHeight * 0.25;
     let bestPage = 1;
     let bestDistance = Number.POSITIVE_INFINITY;
@@ -413,11 +473,39 @@ export default function PdfCanvasPreview({
     setNearPages((prev) => {
       const next = new Set(prev);
       next.add(clampedTarget);
+      if (clampedTarget > 1) {
+        next.add(clampedTarget - 1);
+      }
+      if (clampedTarget < pageCount) {
+        next.add(clampedTarget + 1);
+      }
       return next;
     });
+    const container = containerRef.current;
     const element = pageSlotsRef.current.get(clampedTarget);
-    if (element !== undefined) {
-      element.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (container !== null && element !== undefined) {
+      const maxScrollTop = Math.max(
+        0,
+        container.scrollHeight - container.clientHeight,
+      );
+      const targetTop = Math.min(
+        Math.max(0, element.offsetTop - CONTAINER_PADDING_PX),
+        maxScrollTop,
+      );
+      const startScrollTop = container.scrollTop;
+      const delta = targetTop - startScrollTop;
+      if (Math.abs(delta) > 4) {
+        programmaticScrollRef.current = {
+          targetPage: clampedTarget,
+          targetTop,
+          lastScrollTop: startScrollTop,
+          direction: delta > 0 ? 1 : -1,
+          expiresAt: Date.now() + PROGRAMMATIC_SCROLL_TIMEOUT_MS,
+        };
+      } else {
+        programmaticScrollRef.current = null;
+      }
+      container.scrollTo({ top: targetTop, behavior: "smooth" });
     }
   };
 
@@ -556,13 +644,19 @@ export default function PdfCanvasPreview({
 
       <div
         ref={containerRef}
+        role="region"
+        aria-label="PDF pages"
         onScroll={handleContainerScroll}
+        onWheel={cancelProgrammaticScroll}
+        onTouchStart={cancelProgrammaticScroll}
+        onPointerDown={cancelProgrammaticScroll}
+        onKeyDown={cancelProgrammaticScroll}
         className="flex-1 min-h-0 overflow-auto p-4 relative"
       >
         <div className="flex flex-col items-center gap-4">
           {pageNumbers.map((num) => (
             <PdfPageCanvas
-              key={num}
+              key={`${String(loadResult.loadId)}-${String(num)}`}
               document={activeDocument}
               pageNumber={num}
               fileName={fileName}

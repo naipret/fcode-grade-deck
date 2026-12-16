@@ -81,6 +81,12 @@ test.describe("Wizard and room lifecycle", () => {
       await expect(
         page.getByText("Criteria (1 criterion, 1 category)"),
       ).toBeVisible();
+      await page.getByLabel("Criterion 1", { exact: true }).fill("   ");
+      await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+      await page.getByRole("button", { name: "2. Submissions" }).click();
+      await expect(
+        page.getByText("Fix highlighted fields in Step 1 before continuing."),
+      ).toBeVisible();
       await page.getByLabel("Criterion 1", { exact: true }).fill("Design");
       await page.getByRole("button", { name: "Next" }).click();
       await expect(page.locator("#host-room-title")).toBeVisible();

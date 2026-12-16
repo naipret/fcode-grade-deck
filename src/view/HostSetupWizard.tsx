@@ -354,6 +354,19 @@ export function HostSetupWizard({
   };
 
   const handleRemoveCriterion = (index: number): void => {
+    const removedId = rubric.criteria[index]?.id;
+    if (removedId !== undefined) {
+      setMinScoreDrafts((prev) =>
+        Object.fromEntries(
+          Object.entries(prev).filter(([key]) => key !== removedId),
+        ),
+      );
+      setMaxScoreDrafts((prev) =>
+        Object.fromEntries(
+          Object.entries(prev).filter(([key]) => key !== removedId),
+        ),
+      );
+    }
     setRubric((prev) => ({
       ...prev,
       criteria: prev.criteria.filter((_, idx) => idx !== index),
@@ -919,6 +932,11 @@ export function HostSetupWizard({
   ): Promise<void> => {
     event.preventDefault();
     setErrorMessage(null);
+    const roomInfoError = validateRoomInfo();
+    if (roomInfoError !== null) {
+      setErrorMessage(roomInfoError);
+      return;
+    }
     const stepOneError = validateWizardStep(1);
     if (stepOneError !== null) {
       setErrorMessage(stepOneError);
@@ -986,6 +1004,17 @@ export function HostSetupWizard({
       saveJudgeName(trimmedHost);
       onJudgeNameChange(trimmedHost);
 
+      const trimmedRubric: Rubric = {
+        id: rubric.id,
+        criteria: rubric.criteria.map((criterion) => ({
+          ...criterion,
+          name: criterion.name.trim(),
+          category: criterion.category.trim(),
+          description: criterion.description.trim(),
+          notes: criterion.notes.trim(),
+        })),
+      };
+
       await controller.createRoom({
         roomId: roomId.trim() || generateRoomId(),
         title: title.trim() || "Grading Session",
@@ -994,7 +1023,7 @@ export function HostSetupWizard({
         password: password.trim(),
         hostPassword: hostPassword.trim(),
         rules: nextRules,
-        rubric,
+        rubric: trimmedRubric,
         items: hydratedItems,
         mediaEntries,
       });
@@ -1014,6 +1043,7 @@ export function HostSetupWizard({
     }
     for (const criterion of rubric.criteria) {
       if (
+        criterion.name.trim().length === 0 ||
         criterion.name.length > MAX_CRITERION_NAME_LENGTH ||
         criterion.category.length > MAX_CRITERION_CATEGORY_LENGTH ||
         criterion.description.length > MAX_CRITERION_TEXT_LENGTH ||
@@ -1061,19 +1091,30 @@ export function HostSetupWizard({
     );
   }, [submissionRows]);
 
+  const validateRoomInfo = (): string | null => {
+    if (title.trim().length === 0) {
+      return "Enter a room title before continuing.";
+    }
+    if (title.length > MAX_ROOM_TITLE_LENGTH) {
+      return `Room title cannot exceed ${String(MAX_ROOM_TITLE_LENGTH)} characters.`;
+    }
+    if (password.trim().length === 0 || hostPassword.trim().length === 0) {
+      return "Enter both passwords before continuing.";
+    }
+    if (
+      password.trim().length < MIN_PASSWORD_LENGTH ||
+      hostPassword.trim().length < MIN_PASSWORD_LENGTH
+    ) {
+      return `Passwords must be at least ${String(MIN_PASSWORD_LENGTH)} characters.`;
+    }
+    return null;
+  };
+
   const validateWizardStep = (targetStep: WizardStep): string | null => {
     if (targetStep === 1) {
-      if (title.trim().length === 0) {
-        return "Enter a room title before continuing.";
-      }
-      if (password.trim().length === 0 || hostPassword.trim().length === 0) {
-        return "Enter both passwords before continuing.";
-      }
-      if (
-        password.trim().length < MIN_PASSWORD_LENGTH ||
-        hostPassword.trim().length < MIN_PASSWORD_LENGTH
-      ) {
-        return `Passwords must be at least ${String(MIN_PASSWORD_LENGTH)} characters.`;
+      const roomInfoError = validateRoomInfo();
+      if (roomInfoError !== null) {
+        return roomInfoError;
       }
       if (rubric.criteria.length === 0) {
         return "Add at least one rubric criterion in Step 1.";
@@ -1416,8 +1457,9 @@ export function HostSetupWizard({
                             <input
                               type="text"
                               className={`input input-bordered input-xs w-full font-semibold ${
+                                criterion.name.trim().length === 0 ||
                                 criterion.name.length >
-                                MAX_CRITERION_NAME_LENGTH
+                                  MAX_CRITERION_NAME_LENGTH
                                   ? "input-error"
                                   : ""
                               }`}

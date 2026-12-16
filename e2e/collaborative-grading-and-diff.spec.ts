@@ -179,8 +179,24 @@ test.describe("Collaborative grading, diff, and host management", () => {
       await hostPage
         .locator("#manage-rule-diff-row-highlight")
         .selectOption("any");
+      await hostPage
+        .locator("#manage-rule-alert-row-highlight")
+        .selectOption("fail_and_disqualified");
+      await hostPage.locator("#manage-rule-cutoff").fill("15");
       await hostPage.getByRole("button", { name: "Save" }).click();
       await hostPage.getByRole("button", { name: "Dashboard" }).click();
+      await expect(flaggedItemRow).toHaveClass(/bg-error\/10/);
+      await expect(flaggedItemRow).not.toHaveClass(/bg-warning\/10/);
+
+      await hostPage.getByRole("button", { name: "Manage" }).click();
+      await hostPage.getByRole("button", { name: "Rules" }).click();
+      await hostPage
+        .locator("#manage-rule-alert-row-highlight")
+        .selectOption("disqualified");
+      await hostPage.locator("#manage-rule-cutoff").fill("6");
+      await hostPage.getByRole("button", { name: "Save" }).click();
+      await hostPage.getByRole("button", { name: "Dashboard" }).click();
+      await expect(flaggedItemRow).toHaveClass(/bg-warning\/10/);
 
       await hostPage
         .getByRole("button", { name: "Diff", exact: true })

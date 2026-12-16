@@ -407,7 +407,12 @@ export function ManageRubricTab({
                         disabled={
                           controlsDisabled || isSearchActive || index === 0
                         }
-                        title={lockTitle}
+                        title={
+                          lockTitle ??
+                          (isSearchActive
+                            ? "Clear search to reorder criteria."
+                            : undefined)
+                        }
                         onClick={() => {
                           handleMoveCriterion(index, -1);
                         }}
@@ -423,7 +428,12 @@ export function ManageRubricTab({
                           isSearchActive ||
                           index === criteriaDrafts.length - 1
                         }
-                        title={lockTitle}
+                        title={
+                          lockTitle ??
+                          (isSearchActive
+                            ? "Clear search to reorder criteria."
+                            : undefined)
+                        }
                         onClick={() => {
                           handleMoveCriterion(index, 1);
                         }}

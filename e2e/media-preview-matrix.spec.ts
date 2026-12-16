@@ -96,6 +96,21 @@ test.describe("Media preview matrix", () => {
         secondCanvas.evaluate((el) => (el as HTMLCanvasElement).width),
       )
       .toBeGreaterThan(0);
+    await page.waitForTimeout(300);
+    await expect(page.getByText("Page 2 of 2")).toBeVisible();
+    await page.getByRole("button", { name: "Prev" }).first().click();
+    await expect(page.getByText("Page 1 of 2")).toBeVisible();
+    const scrollContainer = page.getByRole("region", { name: "PDF pages" });
+    await scrollContainer.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      el.dispatchEvent(new Event("scroll"));
+    });
+    await expect(page.getByText("Page 2 of 2")).toBeVisible();
+    await scrollContainer.evaluate((el) => {
+      el.scrollTop = 0;
+      el.dispatchEvent(new Event("scroll"));
+    });
+    await expect(page.getByText("Page 1 of 2")).toBeVisible();
     expect(workerResponses.length).toBeGreaterThan(0);
     expect(workerResponses[0]?.contentType).toContain("javascript");
     await cancelAndReturn();

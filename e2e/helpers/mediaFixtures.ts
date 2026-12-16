@@ -35,8 +35,8 @@ function buildTwoPagePdfBytes(): Uint8Array {
   const objects: string[] = [
     "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
     "2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n",
-    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> >>\nendobj\n",
-    "4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 450] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> >>\nendobj\n",
+    "4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 450] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>\nendobj\n",
     "5 0 obj\n<< /Length 44 >>\nstream\nBT /F1 18 Tf 24 80 Td (Page 1 E2E PDF) Tj ET\nendstream\nendobj\n",
     "6 0 obj\n<< /Length 44 >>\nstream\nBT /F1 18 Tf 24 80 Td (Page 2 E2E PDF) Tj ET\nendstream\nendobj\n",
     "7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
