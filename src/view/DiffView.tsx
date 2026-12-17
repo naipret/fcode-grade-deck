@@ -12,6 +12,7 @@ import {
   computeAggregatedItemScore,
   filterVisibleGrades,
   resolveJudgeKey,
+  sortGradesChronologically,
 } from "../controller/ScoringEngine";
 import type {
   GradeRecord,
@@ -30,6 +31,13 @@ import { TooltipWrapper } from "./components/TooltipWrapper";
 import { MediaViewerPane } from "./MediaViewerPane";
 
 type DiffSortKey = "index" | "id" | "name" | "reviews" | "total" | "criterion";
+type CompareSortKey =
+  | "index"
+  | "criterion"
+  | "range"
+  | "avg"
+  | "diff"
+  | `grade:${string}`;
 type DiffFilterTab = "all" | "total" | "criterion";
 type SortDir = "asc" | "desc";
 
@@ -69,6 +77,8 @@ export function DiffView({
   const [diffFilterTab, setDiffFilterTab] = useState<DiffFilterTab>("all");
   const [sortKey, setSortKey] = useState<DiffSortKey>("index");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [compareSortKey, setCompareSortKey] = useState<CompareSortKey>("index");
+  const [compareSortDir, setCompareSortDir] = useState<SortDir>("asc");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -187,6 +197,12 @@ export function DiffView({
     const next = toggleTableSort(sortKey, sortDir, key, "index");
     setSortKey(next.key);
     setSortDir(next.direction);
+  };
+
+  const handleCompareSortToggle = (key: CompareSortKey): void => {
+    const next = toggleTableSort(compareSortKey, compareSortDir, key, "index");
+    setCompareSortKey(next.key);
+    setCompareSortDir(next.direction);
   };
 
   const handleRefresh = async (): Promise<void> => {
@@ -501,13 +517,15 @@ export function DiffView({
     );
   }
 
-  const itemGrades = filterVisibleGrades(
-    snapshot.grades.filter((grade) => grade.itemId === selectedItem.id),
-    snapshot.config.rules,
-    judgeName,
-    isHost,
-    judgeId,
-    snapshot.config.rubric,
+  const itemGrades = sortGradesChronologically(
+    filterVisibleGrades(
+      snapshot.grades.filter((grade) => grade.itemId === selectedItem.id),
+      snapshot.config.rules,
+      judgeName,
+      isHost,
+      judgeId,
+      snapshot.config.rubric,
+    ),
   );
   const judgeLabels = buildDisambiguatedJudgeLabels(snapshot.grades);
   const itemDiff = computeItemDiff(
@@ -522,6 +540,84 @@ export function DiffView({
     snapshot.config.rules,
   );
   const totalCriteria = snapshot.config.rubric.criteria.length;
+
+  const gradeById = new Map<string, GradeRecord>();
+  for (const grade of itemGrades) {
+    gradeById.set(grade.id, grade);
+  }
+
+  const sortedCriterionRows = itemDiff.criterionEntries.map((entry, index) => ({
+    entry,
+    originalIndex: index + 1,
+  }));
+  if (!(compareSortKey === "index" && compareSortDir === "asc")) {
+    const factor = compareSortDir === "asc" ? 1 : -1;
+    sortedCriterionRows.sort((left, right) => {
+      if (compareSortKey === "index") {
+        return (left.originalIndex - right.originalIndex) * factor;
+      }
+      if (compareSortKey === "criterion") {
+        return (
+          left.entry.criterion.name.localeCompare(right.entry.criterion.name) *
+          factor
+        );
+      }
+      if (compareSortKey === "range") {
+        if (left.entry.criterion.maxScore !== right.entry.criterion.maxScore) {
+          return (
+            (left.entry.criterion.maxScore - right.entry.criterion.maxScore) *
+            factor
+          );
+        }
+        const leftMin = left.entry.criterion.minScore ?? -Infinity;
+        const rightMin = right.entry.criterion.minScore ?? -Infinity;
+        if (leftMin !== rightMin) {
+          return (leftMin - rightMin) * factor;
+        }
+        return left.originalIndex - right.originalIndex;
+      }
+      if (compareSortKey === "avg") {
+        const leftVal = left.entry.averageScore;
+        const rightVal = right.entry.averageScore;
+        if (leftVal === null && rightVal === null) {
+          return left.originalIndex - right.originalIndex;
+        }
+        if (leftVal === null) {
+          return 1;
+        }
+        if (rightVal === null) {
+          return -1;
+        }
+        return (leftVal - rightVal) * factor;
+      }
+      if (compareSortKey === "diff") {
+        return (left.entry.diff - right.entry.diff) * factor;
+      }
+      if (compareSortKey.startsWith("grade:")) {
+        const targetGrade = gradeById.get(compareSortKey.slice(6));
+        if (targetGrade === undefined) {
+          return left.originalIndex - right.originalIndex;
+        }
+        const rawLeft = targetGrade.scores[left.entry.criterion.id];
+        const rawRight = targetGrade.scores[right.entry.criterion.id];
+        const leftVal =
+          rawLeft !== undefined && Number.isFinite(rawLeft) ? rawLeft : null;
+        const rightVal =
+          rawRight !== undefined && Number.isFinite(rawRight) ? rawRight : null;
+        if (leftVal === null && rightVal === null) {
+          return left.originalIndex - right.originalIndex;
+        }
+        if (leftVal === null) {
+          return 1;
+        }
+        if (rightVal === null) {
+          return -1;
+        }
+        return (leftVal - rightVal) * factor;
+      }
+      return left.originalIndex - right.originalIndex;
+    });
+  }
 
   return (
     <div className="space-y-4">
@@ -631,60 +727,125 @@ export function DiffView({
           </caption>
           <thead className="bg-base-200 text-xs uppercase tracking-wider">
             <tr>
-              <th scope="col">Criterion</th>
+              <SortableHeader
+                label="#"
+                columnKey="index"
+                activeKey={compareSortKey}
+                direction={compareSortDir}
+                onToggle={handleCompareSortToggle}
+                className="w-12 min-w-12 max-w-12 sticky left-0 z-20 bg-base-200"
+              />
+              <SortableHeader
+                label="Criterion"
+                columnKey="criterion"
+                activeKey={compareSortKey}
+                direction={compareSortDir}
+                onToggle={handleCompareSortToggle}
+                className="min-w-44 max-w-64 sticky left-12 z-20 bg-base-200 border-r border-base-300"
+              />
+              <SortableHeader
+                label="Range"
+                columnKey="range"
+                activeKey={compareSortKey}
+                direction={compareSortDir}
+                onToggle={handleCompareSortToggle}
+                align="center"
+                className="whitespace-nowrap"
+              />
               {itemGrades.map((grade) => (
-                <th key={grade.id} scope="col" className="text-center">
-                  {judgeLabels.get(grade.id) ?? grade.judgeName}
-                </th>
+                <SortableHeader
+                  key={grade.id}
+                  label={judgeLabels.get(grade.id) ?? grade.judgeName}
+                  columnKey={`grade:${grade.id}`}
+                  activeKey={compareSortKey}
+                  direction={compareSortDir}
+                  onToggle={handleCompareSortToggle}
+                  align="center"
+                  className="whitespace-nowrap"
+                />
               ))}
-              <th scope="col" className="text-center">
-                Avg
-              </th>
-              <th scope="col" className="text-center">
-                Diff
-              </th>
+              <SortableHeader
+                label="Avg"
+                columnKey="avg"
+                activeKey={compareSortKey}
+                direction={compareSortDir}
+                onToggle={handleCompareSortToggle}
+                align="center"
+                className="whitespace-nowrap"
+              />
+              <SortableHeader
+                label="Diff"
+                columnKey="diff"
+                activeKey={compareSortKey}
+                direction={compareSortDir}
+                onToggle={handleCompareSortToggle}
+                align="center"
+                className="whitespace-nowrap"
+              />
             </tr>
           </thead>
           <tbody>
-            {itemDiff.criterionEntries.map((entry) => (
-              <tr
-                key={entry.criterion.id}
-                className={
-                  entry.exceedsThreshold
-                    ? "bg-warning/10 hover:bg-warning/15"
-                    : "hover:bg-base-200/60"
-                }
-              >
-                <td className="font-medium">{entry.criterion.name}</td>
-                {itemGrades.map((grade) => {
-                  const score = grade.scores[entry.criterion.id];
-                  const hasScore =
-                    score !== undefined && Number.isFinite(score);
-                  return (
-                    <td
-                      key={grade.id}
-                      className={`text-center font-mono tabular-nums ${hasScore ? "" : "opacity-40"}`}
-                    >
-                      {hasScore ? score : "—"}
-                    </td>
-                  );
-                })}
-                <td className="text-center font-mono tabular-nums">
-                  {entry.averageScore ?? "—"}
-                </td>
-                <td
-                  className={`text-center font-mono tabular-nums ${
+            {sortedCriterionRows.map(({ entry, originalIndex }) => {
+              const rangeLabel = `${entry.criterion.minScore === null ? "?" : String(entry.criterion.minScore)} to ${String(entry.criterion.maxScore)}`;
+              const stickyCellBg = entry.exceedsThreshold
+                ? "bg-[color-mix(in_oklab,var(--color-warning)_10%,var(--color-base-100))] group-hover:bg-[color-mix(in_oklab,var(--color-warning)_15%,var(--color-base-100))]"
+                : "bg-base-100 group-hover:bg-[color-mix(in_oklab,var(--color-base-200)_60%,var(--color-base-100))]";
+              return (
+                <tr
+                  key={entry.criterion.id}
+                  className={
                     entry.exceedsThreshold
-                      ? "text-warning font-bold"
-                      : "font-semibold"
-                  }`}
+                      ? "group bg-warning/10 hover:bg-warning/15"
+                      : "group hover:bg-base-200/60"
+                  }
                 >
-                  {entry.diff}
-                </td>
-              </tr>
-            ))}
+                  <td
+                    className={`w-12 min-w-12 max-w-12 sticky left-0 z-10 font-mono text-xs text-base-content/70 tabular-nums ${stickyCellBg}`}
+                  >
+                    {originalIndex}
+                  </td>
+                  <td
+                    className={`min-w-44 max-w-64 sticky left-12 z-10 font-medium border-r border-base-300 ${stickyCellBg}`}
+                  >
+                    {entry.criterion.name}
+                  </td>
+                  <td className="text-center font-mono text-xs tabular-nums whitespace-nowrap">
+                    {rangeLabel}
+                  </td>
+                  {itemGrades.map((grade) => {
+                    const score = grade.scores[entry.criterion.id];
+                    const hasScore =
+                      score !== undefined && Number.isFinite(score);
+                    return (
+                      <td
+                        key={grade.id}
+                        className={`text-center font-mono tabular-nums whitespace-nowrap ${hasScore ? "" : "opacity-40"}`}
+                      >
+                        {hasScore ? score : "—"}
+                      </td>
+                    );
+                  })}
+                  <td className="text-center font-mono tabular-nums whitespace-nowrap">
+                    {entry.averageScore ?? "—"}
+                  </td>
+                  <td
+                    className={`text-center font-mono tabular-nums whitespace-nowrap ${
+                      entry.exceedsThreshold
+                        ? "text-warning font-bold"
+                        : "font-semibold"
+                    }`}
+                  >
+                    {entry.diff}
+                  </td>
+                </tr>
+              );
+            })}
             <tr className="font-bold border-t-2 border-base-300">
-              <td>Total</td>
+              <td className="w-12 min-w-12 max-w-12 sticky left-0 z-10 bg-base-100" />
+              <td className="min-w-44 max-w-64 sticky left-12 z-10 bg-base-100 border-r border-base-300">
+                Total
+              </td>
+              <td />
               {itemGrades.map((grade) => {
                 const scoredCount = snapshot.config.rubric.criteria.filter(
                   (criterion) => {
@@ -695,7 +856,7 @@ export function DiffView({
                 return (
                   <td
                     key={grade.id}
-                    className="text-center font-mono tabular-nums"
+                    className="text-center font-mono tabular-nums whitespace-nowrap"
                   >
                     {scoredCount < totalCriteria
                       ? `${String(grade.totalScore)} (${String(scoredCount)}/${String(totalCriteria)})`
@@ -703,11 +864,11 @@ export function DiffView({
                   </td>
                 );
               })}
-              <td className="text-center font-mono tabular-nums">
+              <td className="text-center font-mono tabular-nums whitespace-nowrap">
                 {aggregatedItemScore ?? "—"}
               </td>
               <td
-                className={`text-center font-mono tabular-nums ${
+                className={`text-center font-mono tabular-nums whitespace-nowrap ${
                   itemDiff.hasTotalDiffWarning ? "text-warning font-bold" : ""
                 }`}
               >
@@ -716,11 +877,16 @@ export function DiffView({
             </tr>
             {isHost && itemGrades.length > 0 && (
               <tr className="bg-base-200/40">
-                <td className="text-xs font-semibold uppercase tracking-wider opacity-70">
+                <td className="w-12 min-w-12 max-w-12 sticky left-0 z-10 bg-[color-mix(in_oklab,var(--color-base-200)_40%,var(--color-base-100))]" />
+                <td className="min-w-44 max-w-64 sticky left-12 z-10 bg-[color-mix(in_oklab,var(--color-base-200)_40%,var(--color-base-100))] border-r border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/70">
                   Action
                 </td>
+                <td />
                 {itemGrades.map((grade) => (
-                  <td key={grade.id} className="text-center">
+                  <td
+                    key={grade.id}
+                    className="text-center whitespace-nowrap"
+                  >
                     <button
                       type="button"
                       className="btn btn-xs btn-error btn-outline"
