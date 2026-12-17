@@ -354,7 +354,7 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
     }
   });
 
-  test("supports Dashboard 3-most-recent reviews toggle, Compare sorting and Range, ONLN badges, and Manage Import and Export parity", async ({
+  test("supports Dashboard 3-most-recent reviews toggle, Compare sorting, ONLN badges, and Manage Import and Export parity", async ({
     page,
     browser,
   }) => {
@@ -525,12 +525,12 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       ).toBeVisible();
       await expect(
         compareTable.getByRole("columnheader", { name: "Range" }),
-      ).toBeVisible();
+      ).toHaveCount(0);
       await expect(compareTable.locator("tbody tr").nth(0)).toContainText(
-        "0 to 20",
+        "Zeta Quality",
       );
       await expect(compareTable.locator("tbody tr").nth(1)).toContainText(
-        "0 to 10",
+        "Alpha Clarity",
       );
 
       await compareTable

@@ -180,13 +180,11 @@ export function HomePage({
     <div className="max-w-5xl mx-auto space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <h2 className="text-2xl font-bold tracking-tight truncate">
-            Welcome, {displayName}
-          </h2>
+          <h2 className="text-xl font-bold truncate">Welcome, {displayName}</h2>
         </div>
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-sm btn-primary"
           onClick={() => {
             navigateToHash("/create");
           }}
@@ -196,7 +194,7 @@ export function HomePage({
       </div>
 
       {errorMessage !== null && (
-        <div role="alert" className="alert alert-error">
+        <div role="alert" className="alert alert-error text-xs">
           <span>{errorMessage}</span>
         </div>
       )}
@@ -215,7 +213,7 @@ export function HomePage({
               <input
                 id="join-room-id"
                 type="text"
-                className="input input-bordered font-mono w-full"
+                className="input input-bordered input-sm font-mono w-full"
                 placeholder="ROOM-842A"
                 maxLength={MAX_ROOM_ID_LENGTH}
                 required
@@ -235,7 +233,7 @@ export function HomePage({
               <PasswordInput
                 id="join-room-password"
                 autoComplete="current-password"
-                className="input input-bordered w-full"
+                className="input input-bordered input-sm w-full"
                 minLength={MIN_PASSWORD_LENGTH}
                 maxLength={MAX_PASSWORD_LENGTH}
                 required
@@ -295,7 +293,7 @@ export function HomePage({
               >
                 <button
                   type="submit"
-                  className="btn btn-primary"
+                  className="btn btn-sm btn-primary"
                   disabled={isBusy}
                 >
                   {isBusy ? "Joining..." : "Enter"}

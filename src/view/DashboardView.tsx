@@ -710,7 +710,7 @@ export function DashboardView({
                     {hiddenReviewCount > 0 && (
                       <button
                         type="button"
-                        className="btn btn-ghost btn-xs px-1.5 h-5 min-h-0 text-[11px] font-medium"
+                        className="btn btn-ghost btn-xs px-1.5 h-5 min-h-0 text-xs font-medium"
                         onClick={() => {
                           toggleExpandedReviews(row.item.id);
                         }}
@@ -1004,7 +1004,7 @@ export function DashboardView({
                         {hiddenReviewCount > 0 && (
                           <button
                             type="button"
-                            className="btn btn-ghost btn-xs px-1.5 h-5 min-h-0 text-[11px] font-medium"
+                            className="btn btn-ghost btn-xs px-1.5 h-5 min-h-0 text-xs font-medium"
                             onClick={() => {
                               toggleExpandedReviews(row.item.id);
                             }}

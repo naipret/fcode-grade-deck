@@ -32,7 +32,7 @@ import { MediaViewerPane } from "./MediaViewerPane";
 
 type DiffSortKey = "index" | "id" | "name" | "reviews" | "total" | "criterion";
 type CompareSortKey =
-  "index" | "criterion" | "range" | "avg" | "diff" | `grade:${string}`;
+  "index" | "criterion" | "avg" | "diff" | `grade:${string}`;
 type DiffFilterTab = "all" | "total" | "criterion";
 type SortDir = "asc" | "desc";
 
@@ -584,20 +584,6 @@ export function DiffView({
           factor
         );
       }
-      if (effectiveCompareSortKey === "range") {
-        if (left.entry.criterion.maxScore !== right.entry.criterion.maxScore) {
-          return (
-            (left.entry.criterion.maxScore - right.entry.criterion.maxScore) *
-            factor
-          );
-        }
-        const leftMin = left.entry.criterion.minScore ?? -Infinity;
-        const rightMin = right.entry.criterion.minScore ?? -Infinity;
-        if (leftMin !== rightMin) {
-          return (leftMin - rightMin) * factor;
-        }
-        return left.originalIndex - right.originalIndex;
-      }
       if (effectiveCompareSortKey === "avg") {
         const leftVal = left.entry.averageScore;
         const rightVal = right.entry.averageScore;
@@ -673,7 +659,7 @@ export function DiffView({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            className="btn btn-sm btn-outline"
+            className="btn btn-sm btn-outline w-20 justify-center"
             onClick={() => {
               setShowMediaPreview((prev) => !prev);
             }}
@@ -755,7 +741,7 @@ export function DiffView({
                 activeKey={effectiveCompareSortKey}
                 direction={effectiveCompareSortDir}
                 onToggle={handleCompareSortToggle}
-                className="w-12 min-w-12 max-w-12 sticky left-0 z-20 bg-base-200"
+                className="w-10 min-w-10 max-w-10 sticky left-0 z-20 bg-base-200"
               />
               <SortableHeader
                 label="Criterion"
@@ -763,16 +749,7 @@ export function DiffView({
                 activeKey={effectiveCompareSortKey}
                 direction={effectiveCompareSortDir}
                 onToggle={handleCompareSortToggle}
-                className="min-w-44 max-w-64 sticky left-12 z-20 bg-base-200 border-r border-base-300"
-              />
-              <SortableHeader
-                label="Range"
-                columnKey="range"
-                activeKey={effectiveCompareSortKey}
-                direction={effectiveCompareSortDir}
-                onToggle={handleCompareSortToggle}
-                align="center"
-                className="whitespace-nowrap"
+                className="w-px max-w-56 whitespace-nowrap sticky left-10 z-20 bg-base-200 border-r border-base-300"
               />
               {itemGrades.map((grade) => (
                 <SortableHeader
@@ -808,7 +785,6 @@ export function DiffView({
           </thead>
           <tbody>
             {sortedCriterionRows.map(({ entry, originalIndex }) => {
-              const rangeLabel = `${entry.criterion.minScore === null ? "?" : String(entry.criterion.minScore)} to ${String(entry.criterion.maxScore)}`;
               const stickyCellBg = entry.exceedsThreshold
                 ? "bg-[color-mix(in_oklab,var(--color-warning)_10%,var(--color-base-100))] group-hover:bg-[color-mix(in_oklab,var(--color-warning)_15%,var(--color-base-100))]"
                 : "bg-base-100 group-hover:bg-[color-mix(in_oklab,var(--color-base-200)_60%,var(--color-base-100))]";
@@ -822,17 +798,15 @@ export function DiffView({
                   }
                 >
                   <td
-                    className={`w-12 min-w-12 max-w-12 sticky left-0 z-10 font-mono text-xs text-base-content/70 tabular-nums ${stickyCellBg}`}
+                    className={`w-10 min-w-10 max-w-10 sticky left-0 z-10 font-mono text-xs text-base-content/70 tabular-nums ${stickyCellBg}`}
                   >
                     {originalIndex}
                   </td>
                   <td
-                    className={`min-w-44 max-w-64 sticky left-12 z-10 font-medium border-r border-base-300 ${stickyCellBg}`}
+                    className={`w-px max-w-56 truncate whitespace-nowrap sticky left-10 z-10 font-medium border-r border-base-300 ${stickyCellBg}`}
+                    title={entry.criterion.name}
                   >
                     {entry.criterion.name}
-                  </td>
-                  <td className="text-center font-mono text-xs tabular-nums whitespace-nowrap">
-                    {rangeLabel}
                   </td>
                   {itemGrades.map((grade) => {
                     const score = grade.scores[entry.criterion.id];
@@ -863,11 +837,10 @@ export function DiffView({
               );
             })}
             <tr className="font-bold border-t-2 border-base-300">
-              <td className="w-12 min-w-12 max-w-12 sticky left-0 z-10 bg-base-100" />
-              <td className="min-w-44 max-w-64 sticky left-12 z-10 bg-base-100 border-r border-base-300">
+              <td className="w-10 min-w-10 max-w-10 sticky left-0 z-10 bg-base-100" />
+              <td className="w-px max-w-56 whitespace-nowrap sticky left-10 z-10 bg-base-100 border-r border-base-300">
                 Total
               </td>
-              <td />
               {itemGrades.map((grade) => {
                 const scoredCount = snapshot.config.rubric.criteria.filter(
                   (criterion) => {
@@ -899,11 +872,10 @@ export function DiffView({
             </tr>
             {isHost && itemGrades.length > 0 && (
               <tr className="bg-base-200/40">
-                <td className="w-12 min-w-12 max-w-12 sticky left-0 z-10 bg-[color-mix(in_oklab,var(--color-base-200)_40%,var(--color-base-100))]" />
-                <td className="min-w-44 max-w-64 sticky left-12 z-10 bg-[color-mix(in_oklab,var(--color-base-200)_40%,var(--color-base-100))] border-r border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/70">
+                <td className="w-10 min-w-10 max-w-10 sticky left-0 z-10 bg-[color-mix(in_oklab,var(--color-base-200)_40%,var(--color-base-100))]" />
+                <td className="w-px max-w-56 whitespace-nowrap sticky left-10 z-10 bg-[color-mix(in_oklab,var(--color-base-200)_40%,var(--color-base-100))] border-r border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/70">
                   Action
                 </td>
-                <td />
                 {itemGrades.map((grade) => (
                   <td key={grade.id} className="text-center whitespace-nowrap">
                     <button
