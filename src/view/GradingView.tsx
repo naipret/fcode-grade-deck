@@ -23,6 +23,8 @@ import type {
 import { toErrorMessage } from "../util/GuardHelper";
 import { CharacterCount } from "./components/CharacterCount";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { FormFieldHeader } from "./components/FormFieldHeader";
+import { TooltipWrapper } from "./components/TooltipWrapper";
 import { MediaViewerPane } from "./MediaViewerPane";
 
 interface GradingViewProps {
@@ -466,6 +468,22 @@ export function GradingView({
     !missingRequiredComment &&
     !hasNoScoredCriteria;
 
+  const disabledSaveReason = isItemDisqualified
+    ? "This submission has been disqualified."
+    : isSessionLockedForJudge
+      ? "Grading is locked by the host."
+      : !isConcurrentMode && lockState.status === "conflict"
+        ? "Locked by another judge."
+        : hasScoreErrors
+          ? "Fix invalid criterion scores before saving."
+          : hasNoScoredCriteria
+            ? "Score at least one criterion before saving."
+            : missingRequiredComment
+              ? "Enter an overall comment or at least one criterion note."
+              : hasCommentLengthError
+                ? "Shorten comments that exceed the character limit."
+                : undefined;
+
   const submitEvaluation = async (): Promise<void> => {
     if (isItemDisqualified) {
       setSaveError("This submission has been disqualified.");
@@ -627,7 +645,7 @@ export function GradingView({
           <>
             <div
               style={{ flexBasis: `${String(leftWidthPercent)}%` }}
-              className="min-h-0 flex flex-col lg:shrink-0"
+              className="min-h-0 max-h-[45vh] lg:max-h-none flex flex-col lg:shrink-0"
             >
               <MediaViewerPane
                 controller={controller}
@@ -813,14 +831,16 @@ export function GradingView({
                             >
                               {criterion.name}
                             </label>
-                            <span className="badge badge-ghost badge-xs font-mono">
-                              Min{" "}
-                              {effectiveMin === null
-                                ? "?"
-                                : String(effectiveMin)}
-                            </span>
-                            <span className="badge badge-ghost badge-xs font-mono">
-                              Max {criterion.maxScore}
+                            <span className="inline-flex items-center gap-1 shrink-0">
+                              <span className="badge badge-ghost badge-xs font-mono tabular-nums">
+                                Min{" "}
+                                {effectiveMin === null
+                                  ? "?"
+                                  : String(effectiveMin)}
+                              </span>
+                              <span className="badge badge-ghost badge-xs font-mono tabular-nums">
+                                Max {criterion.maxScore}
+                              </span>
                             </span>
                           </div>
                           {criterion.description.length > 0 && (
@@ -974,26 +994,26 @@ export function GradingView({
             ))}
 
             <div className="form-control">
-              <label htmlFor="grading-comment" className="label py-1">
-                <span className="label-text text-xs font-semibold opacity-75">
-                  Comment
-                </span>
-                <span className="flex items-center gap-2">
-                  {requireComment && (
-                    <span
-                      className={`label-text-alt text-xs ${
-                        missingRequiredComment ? "text-warning" : "opacity-65"
-                      }`}
-                    >
-                      Required: enter an overall comment or criterion note
-                    </span>
-                  )}
-                  <CharacterCount
-                    current={comment.length}
-                    max={MAX_COMMENT_LENGTH}
-                  />
-                </span>
-              </label>
+              <FormFieldHeader
+                htmlFor="grading-comment"
+                label="Comment"
+                required={requireComment}
+                count={{
+                  current: comment.length,
+                  max: MAX_COMMENT_LENGTH,
+                }}
+              />
+              {requireComment && (
+                <p
+                  className={`text-xs pb-1 ${
+                    missingRequiredComment
+                      ? "text-warning"
+                      : "text-base-content/65"
+                  }`}
+                >
+                  Enter an overall comment or at least one criterion note.
+                </p>
+              )}
               <textarea
                 id="grading-comment"
                 className={`textarea textarea-bordered w-full min-h-20 text-xs ${
@@ -1018,18 +1038,19 @@ export function GradingView({
               {hasUnsavedChanges ? "Unsaved" : "Saved"}
             </span>
             <div className="flex items-center gap-2">
-              {hasNoScoredCriteria && (
-                <span className="text-xs text-warning">
-                  Score at least one criterion before saving.
-                </span>
-              )}
-              <button
-                type="submit"
-                className="btn btn-sm btn-primary"
-                disabled={!canSubmit}
+              <TooltipWrapper
+                text={disabledSaveReason}
+                focusable={!canSubmit && !isSaving}
               >
-                {isSaving ? "Saving..." : "Save"}
-              </button>
+                <button
+                  type="submit"
+                  className="btn btn-sm btn-primary"
+                  disabled={!canSubmit}
+                  title={disabledSaveReason}
+                >
+                  {isSaving ? "Saving..." : "Save"}
+                </button>
+              </TooltipWrapper>
             </div>
           </div>
         </form>

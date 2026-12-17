@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactElement, SyntheticEvent } from "react";
 import { MAX_JUDGE_NAME_LENGTH } from "../config/AppLimits";
 import { RoomController } from "../controller/RoomController";
@@ -10,6 +10,7 @@ import {
   saveJudgeName,
 } from "../util/DraftStorage";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { FormFieldHeader } from "./components/FormFieldHeader";
 import {
   ChevronLeftIcon,
   DiffIcon,
@@ -21,6 +22,7 @@ import {
   PlusCircleIcon,
   SunIcon,
 } from "./components/Icons";
+import { ModalDialog } from "./components/ModalDialog";
 import {
   getResolvedColorScheme,
   subscribeColorSchemeChanges,
@@ -65,12 +67,12 @@ export function App(): ReactElement {
     getResolvedColorScheme(),
   );
   const [draftJudgeName, setDraftJudgeName] = useState<string>(judgeName);
+  const [judgeDialogOpen, setJudgeDialogOpen] = useState<boolean>(false);
   const [pendingModeSwitch, setPendingModeSwitch] =
     useState<TransportMode | null>(null);
   const [pendingLeaveTarget, setPendingLeaveTarget] = useState<string | null>(
     null,
   );
-  const judgeDialogRef = useRef<HTMLDialogElement | null>(null);
   const isNameRequired = judgeName.trim().length === 0;
 
   useEffect(() => {
@@ -123,17 +125,6 @@ export function App(): ReactElement {
     };
   }, [isHost, route.name, transportMode]);
 
-  useEffect(() => {
-    const dialog = judgeDialogRef.current;
-    if (dialog === null) {
-      return;
-    }
-    if (isNameRequired && !dialog.open) {
-      setDraftJudgeName("");
-      dialog.showModal();
-    }
-  }, [isNameRequired]);
-
   const handleModeSwitch = async (nextMode: TransportMode): Promise<void> => {
     if (controller !== null) {
       await controller.leaveRoom();
@@ -147,7 +138,7 @@ export function App(): ReactElement {
 
   const openJudgeDialog = (): void => {
     setDraftJudgeName(judgeName);
-    judgeDialogRef.current?.showModal();
+    setJudgeDialogOpen(true);
   };
 
   const saveJudgeDialog = (event: SyntheticEvent<HTMLFormElement>): void => {
@@ -158,7 +149,7 @@ export function App(): ReactElement {
     }
     setJudgeName(cleaned);
     saveJudgeName(cleaned);
-    judgeDialogRef.current?.close();
+    setJudgeDialogOpen(false);
   };
 
   const handleSidebarRouteClick = (
@@ -373,7 +364,7 @@ export function App(): ReactElement {
             <h1 className="text-sm font-semibold truncate">{pageTitle}</h1>
             {route.name === "room" && (
               <>
-                <span className="hidden sm:inline-flex text-xs font-mono px-2 py-0.5 rounded-full bg-base-200 border border-base-300 opacity-80 shrink-0">
+                <span className="hidden sm:inline-flex rounded-md font-mono text-xs bg-base-200 border border-base-300 px-2.5 py-0.5 text-base-content/80 shrink-0 tabular-nums">
                   {route.roomId}
                 </span>
                 <span
@@ -482,73 +473,60 @@ export function App(): ReactElement {
         </main>
       </div>
 
-      <dialog
-        ref={judgeDialogRef}
-        className="modal"
-        onCancel={(event) => {
-          if (isNameRequired) {
-            event.preventDefault();
-          }
+      <ModalDialog
+        open={judgeDialogOpen || isNameRequired}
+        title="Judge Name"
+        subtitle={
+          isNameRequired ? "Enter your display name to continue." : undefined
+        }
+        maxWidthClass="max-w-sm"
+        dismissible={!isNameRequired}
+        onClose={() => {
+          setJudgeDialogOpen(false);
         }}
       >
-        <div className="modal-box bg-base-100 border border-base-300 max-w-sm">
-          <form onSubmit={saveJudgeDialog} className="space-y-4">
-            <div>
-              <h2 className="text-base font-bold">Judge Name</h2>
-              {isNameRequired && (
-                <p className="text-xs text-base-content/75 mt-1">
-                  Enter your display name to continue.
-                </p>
-              )}
-            </div>
-            <div className="form-control">
-              <label htmlFor="dialog-judge-name" className="label py-1">
-                <span className="label-text text-xs font-medium">
-                  Display Name{" "}
-                  <span className="text-error" aria-hidden="true">
-                    *
-                  </span>
-                </span>
-              </label>
-              <input
-                id="dialog-judge-name"
-                type="text"
-                maxLength={MAX_JUDGE_NAME_LENGTH}
-                className="input input-bordered w-full"
-                placeholder="Enter your name"
-                required
-                value={draftJudgeName}
-                onChange={(event) => {
-                  setDraftJudgeName(event.target.value);
+        <form onSubmit={saveJudgeDialog} className="space-y-4">
+          <div className="form-control">
+            <FormFieldHeader
+              htmlFor="dialog-judge-name"
+              label="Display Name"
+              required
+              count={{
+                current: draftJudgeName.length,
+                max: MAX_JUDGE_NAME_LENGTH,
+              }}
+            />
+            <input
+              id="dialog-judge-name"
+              type="text"
+              maxLength={MAX_JUDGE_NAME_LENGTH}
+              className="input input-bordered input-sm w-full"
+              placeholder="Enter your name"
+              required
+              value={draftJudgeName}
+              onChange={(event) => {
+                setDraftJudgeName(event.target.value);
+              }}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            {!isNameRequired && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                onClick={() => {
+                  setJudgeDialogOpen(false);
                 }}
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              {!isNameRequired && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline"
-                  onClick={() => {
-                    judgeDialogRef.current?.close();
-                  }}
-                >
-                  Cancel
-                </button>
-              )}
-              <button type="submit" className="btn btn-sm btn-primary">
-                Save
+              >
+                Cancel
               </button>
-            </div>
-          </form>
-        </div>
-        {!isNameRequired && (
-          <form method="dialog" className="modal-backdrop">
-            <button type="submit" aria-label="Close">
-              close
+            )}
+            <button type="submit" className="btn btn-sm btn-primary">
+              Save
             </button>
-          </form>
-        )}
-      </dialog>
+          </div>
+        </form>
+      </ModalDialog>
 
       <ConfirmDialog
         open={pendingModeSwitch !== null}

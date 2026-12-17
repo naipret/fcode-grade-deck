@@ -86,7 +86,7 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
 
       await page.getByRole("button", { name: "Rubric", exact: true }).click();
       await expect(page.getByLabel("Search criteria")).toBeVisible();
-      await expect(page.getByText("1 to 1 of 1 criteria")).toBeVisible();
+      await expect(page.locator("#manage-rubric-page-size")).toHaveCount(0);
       const firstCriterionRow = page
         .locator("tbody tr", { hasText: "Original Criterion" })
         .first();
@@ -160,6 +160,8 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
 
       await page.getByRole("button", { name: "Manage" }).click();
       await page.getByRole("button", { name: "Rules" }).click();
+      await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+      await page.locator("#manage-rule-cutoff").fill("12");
       await page.getByRole("button", { name: "Save" }).click();
 
       await expect(

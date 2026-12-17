@@ -156,9 +156,7 @@ test.describe("Dashboard filters, Excel export, and JSON backup", () => {
     await expect(page.locator("#host-room-title")).toHaveValue(
       "Export Backup Room",
     );
-    await expect(page.getByLabel("Criterion 1", { exact: true })).toHaveValue(
-      "Impact",
-    );
+    await expect(page.locator("tbody tr").first()).toContainText("Impact");
 
     errors.assertNoErrors();
   });

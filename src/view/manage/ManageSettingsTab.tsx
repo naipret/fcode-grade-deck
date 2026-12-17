@@ -17,7 +17,8 @@ import type {
   VisibilityMode,
 } from "../../model/DomainTypes";
 import { toErrorMessage } from "../../util/GuardHelper";
-import { HelpTooltip } from "../components/HelpTooltip";
+import { FormFieldHeader } from "../components/FormFieldHeader";
+import { TooltipWrapper } from "../components/TooltipWrapper";
 
 /**
  * Props for the Settings management tab.
@@ -183,17 +184,16 @@ export function ManageSettingsTab({
       onSubmit={(event) => void handleSaveSettings(event)}
       className="space-y-4"
     >
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <h3 className="col-span-full border-b border-base-300 pb-1 text-xs font-semibold uppercase text-base-content/70">
-          Grading and scoring
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <h3 className="col-span-full border-b border-base-300 pb-1.5 text-xs font-semibold uppercase tracking-wider text-base-content/70">
+          Grading and Scoring
         </h3>
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-judges">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Target Reviews
-              <HelpTooltip text={RULE_HELP_TEXT.judgesPerItem} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-judges"
+            label="Target Reviews"
+            helpText={RULE_HELP_TEXT.judgesPerItem}
+          />
           <input
             id="manage-rule-judges"
             type="number"
@@ -210,33 +210,41 @@ export function ManageSettingsTab({
           />
         </div>
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-aggregation">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Aggregation
-              <HelpTooltip text={RULE_HELP_TEXT.aggregation} />
-            </span>
-          </label>
-          <select
-            id="manage-rule-aggregation"
-            className="select select-bordered select-sm w-full"
-            value={allowBlankScores ? "average" : aggregation}
-            disabled={allowBlankScores}
-            onChange={(event) => {
-              setAggregation(event.target.value as AggregationMode);
-              setIsSettingsDirty(true);
-            }}
+          <FormFieldHeader
+            htmlFor="manage-rule-aggregation"
+            label="Aggregation"
+            helpText={RULE_HELP_TEXT.aggregation}
+          />
+          <TooltipWrapper
+            text={
+              allowBlankScores
+                ? "Blank scores require Average aggregation."
+                : undefined
+            }
+            className="w-full"
+            focusable={allowBlankScores}
           >
-            <option value="average">Average</option>
-            <option value="sum">Sum</option>
-          </select>
+            <select
+              id="manage-rule-aggregation"
+              className="select select-bordered select-sm w-full"
+              value={allowBlankScores ? "average" : aggregation}
+              disabled={allowBlankScores}
+              onChange={(event) => {
+                setAggregation(event.target.value as AggregationMode);
+                setIsSettingsDirty(true);
+              }}
+            >
+              <option value="average">Average</option>
+              <option value="sum">Sum</option>
+            </select>
+          </TooltipWrapper>
         </div>
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-visibility">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Visibility
-              <HelpTooltip text={RULE_HELP_TEXT.visibility} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-visibility"
+            label="Visibility"
+            helpText={RULE_HELP_TEXT.visibility}
+          />
           <select
             id="manage-rule-visibility"
             className="select select-bordered select-sm w-full"
@@ -251,12 +259,11 @@ export function ManageSettingsTab({
           </select>
         </div>
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-assignment">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Assignment
-              <HelpTooltip text={RULE_HELP_TEXT.assignmentMode} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-assignment"
+            label="Assignment"
+            helpText={RULE_HELP_TEXT.assignmentMode}
+          />
           <select
             id="manage-rule-assignment"
             className="select select-bordered select-sm w-full"
@@ -271,12 +278,11 @@ export function ManageSettingsTab({
           </select>
         </div>
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-cutoff">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Cutoff
-              <HelpTooltip text={RULE_HELP_TEXT.passCutoff} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-cutoff"
+            label="Cutoff"
+            helpText={RULE_HELP_TEXT.passCutoff}
+          />
           <input
             id="manage-rule-cutoff"
             type="number"
@@ -293,16 +299,15 @@ export function ManageSettingsTab({
           />
         </div>
 
-        <h3 className="col-span-full border-b border-base-300 pb-1 pt-2 text-xs font-semibold uppercase text-base-content/70">
-          Disagreement warnings
+        <h3 className="col-span-full border-b border-base-300 pb-1.5 pt-2 text-xs font-semibold uppercase tracking-wider text-base-content/70">
+          Disagreement Warnings
         </h3>
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-total-diff">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Total score spread
-              <HelpTooltip text={RULE_HELP_TEXT.totalDiffThreshold} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-total-diff"
+            label="Total Score Spread"
+            helpText={RULE_HELP_TEXT.totalDiffThreshold}
+          />
           <input
             id="manage-rule-total-diff"
             type="number"
@@ -319,12 +324,11 @@ export function ManageSettingsTab({
         </div>
 
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-criterion-diff">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Criterion spread
-              <HelpTooltip text={RULE_HELP_TEXT.criterionDiffThreshold} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-criterion-diff"
+            label="Criterion Spread"
+            helpText={RULE_HELP_TEXT.criterionDiffThreshold}
+          />
           <input
             id="manage-rule-criterion-diff"
             type="number"
@@ -341,15 +345,11 @@ export function ManageSettingsTab({
         </div>
 
         <div className="form-control">
-          <label
-            className="label py-1"
+          <FormFieldHeader
             htmlFor="manage-rule-diff-row-highlight"
-          >
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Diff Row Highlight
-              <HelpTooltip text={RULE_HELP_TEXT.diffRowHighlight} />
-            </span>
-          </label>
+            label="Diff Row Highlight"
+            helpText={RULE_HELP_TEXT.diffRowHighlight}
+          />
           <select
             id="manage-rule-diff-row-highlight"
             className="select select-bordered select-sm w-full"
@@ -366,15 +366,11 @@ export function ManageSettingsTab({
         </div>
 
         <div className="form-control">
-          <label
-            className="label py-1"
+          <FormFieldHeader
             htmlFor="manage-rule-alert-row-highlight"
-          >
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Alert Row Highlight
-              <HelpTooltip text={RULE_HELP_TEXT.alertRowHighlight} />
-            </span>
-          </label>
+            label="Alert Row Highlight"
+            helpText={RULE_HELP_TEXT.alertRowHighlight}
+          />
           <select
             id="manage-rule-alert-row-highlight"
             className="select select-bordered select-sm w-full"
@@ -390,18 +386,15 @@ export function ManageSettingsTab({
           </select>
         </div>
 
-        <h3 className="col-span-full border-b border-base-300 pb-1 pt-2 text-xs font-semibold uppercase text-base-content/70">
-          Room behavior
+        <h3 className="col-span-full border-b border-base-300 pb-1.5 pt-2 text-xs font-semibold uppercase tracking-wider text-base-content/70">
+          Room Behavior
         </h3>
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-lock">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Lock timeout (seconds)
-              <HelpTooltip
-                text={`${RULE_HELP_TEXT.lockTimeoutSeconds}${LOCKED_RULE_SUFFIX}`}
-              />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-lock"
+            label="Lock Timeout (Seconds)"
+            helpText={`${RULE_HELP_TEXT.lockTimeoutSeconds}${LOCKED_RULE_SUFFIX}`}
+          />
           <input
             id="manage-rule-lock"
             type="number"
@@ -411,14 +404,11 @@ export function ManageSettingsTab({
           />
         </div>
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-heartbeat">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Heartbeat interval (seconds)
-              <HelpTooltip
-                text={`${RULE_HELP_TEXT.heartbeatIntervalSeconds}${LOCKED_RULE_SUFFIX}`}
-              />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-heartbeat"
+            label="Heartbeat Interval (Seconds)"
+            helpText={`${RULE_HELP_TEXT.heartbeatIntervalSeconds}${LOCKED_RULE_SUFFIX}`}
+          />
           <input
             id="manage-rule-heartbeat"
             type="number"
@@ -428,12 +418,11 @@ export function ManageSettingsTab({
           />
         </div>
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-regrading">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Regrading
-              <HelpTooltip text={RULE_HELP_TEXT.allowRegrading} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-regrading"
+            label="Regrading"
+            helpText={RULE_HELP_TEXT.allowRegrading}
+          />
           <select
             id="manage-rule-regrading"
             className="select select-bordered select-sm w-full"
@@ -449,12 +438,11 @@ export function ManageSettingsTab({
         </div>
 
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-negative">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Negative scores
-              <HelpTooltip text={RULE_HELP_TEXT.allowNegativeScores} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-negative"
+            label="Negative Scores"
+            helpText={RULE_HELP_TEXT.allowNegativeScores}
+          />
           <select
             id="manage-rule-negative"
             className="select select-bordered select-sm w-full"
@@ -470,12 +458,11 @@ export function ManageSettingsTab({
         </div>
 
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-blank-scores">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Blank Scores
-              <HelpTooltip text={RULE_HELP_TEXT.allowBlankScores} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-blank-scores"
+            label="Blank Scores"
+            helpText={RULE_HELP_TEXT.allowBlankScores}
+          />
           <select
             id="manage-rule-blank-scores"
             className="select select-bordered select-sm w-full"
@@ -495,12 +482,11 @@ export function ManageSettingsTab({
         </div>
 
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-item-lock">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Item lock
-              <HelpTooltip text={RULE_HELP_TEXT.itemLockMode} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-item-lock"
+            label="Item Lock"
+            helpText={RULE_HELP_TEXT.itemLockMode}
+          />
           <select
             id="manage-rule-item-lock"
             className="select select-bordered select-sm w-full"
@@ -516,12 +502,11 @@ export function ManageSettingsTab({
         </div>
 
         <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-require-comment">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Comment requirement
-              <HelpTooltip text={RULE_HELP_TEXT.requireComment} />
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="manage-rule-require-comment"
+            label="Comment Requirement"
+            helpText={RULE_HELP_TEXT.requireComment}
+          />
           <select
             id="manage-rule-require-comment"
             className="select select-bordered select-sm w-full"
@@ -536,53 +521,54 @@ export function ManageSettingsTab({
           </select>
         </div>
 
-        <h3 className="col-span-full border-b border-base-300 pb-1 pt-2 text-xs font-semibold uppercase text-base-content/70">
-          P2P connection
+        <h3 className="col-span-full border-b border-base-300 pb-1.5 pt-2 text-xs font-semibold uppercase tracking-wider text-base-content/70">
+          P2P Connection
         </h3>
-        <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-relays">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              Relays
-              <HelpTooltip
-                text={`${RULE_HELP_TEXT.p2pRelays}${LOCKED_RULE_SUFFIX}`}
-              />
-            </span>
-          </label>
-          <textarea
-            id="manage-rule-relays"
-            rows={2}
-            className="textarea textarea-bordered font-mono text-xs w-full resize-y"
-            value={snapshot.config.rules.p2pRelays.join(", ")}
-            disabled
-          />
-        </div>
-        <div className="form-control">
-          <label className="label py-1" htmlFor="manage-rule-ice">
-            <span className="label-text text-xs inline-flex items-center gap-1">
-              ICE Servers
-              <HelpTooltip
-                text={`${RULE_HELP_TEXT.iceServers}${LOCKED_RULE_SUFFIX}`}
-              />
-            </span>
-          </label>
-          <textarea
-            id="manage-rule-ice"
-            rows={2}
-            className="textarea textarea-bordered font-mono text-xs w-full resize-y"
-            value={JSON.stringify(snapshot.config.rules.iceServers, null, 2)}
-            disabled
-          />
+        <div className="col-span-full grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <div className="form-control">
+            <FormFieldHeader
+              htmlFor="manage-rule-relays"
+              label="Relays"
+              helpText={`${RULE_HELP_TEXT.p2pRelays}${LOCKED_RULE_SUFFIX}`}
+            />
+            <textarea
+              id="manage-rule-relays"
+              rows={2}
+              className="textarea textarea-bordered font-mono text-xs w-full resize-y"
+              value={snapshot.config.rules.p2pRelays.join(", ")}
+              disabled
+            />
+          </div>
+          <div className="form-control">
+            <FormFieldHeader
+              htmlFor="manage-rule-ice"
+              label="ICE Servers"
+              helpText={`${RULE_HELP_TEXT.iceServers}${LOCKED_RULE_SUFFIX}`}
+            />
+            <textarea
+              id="manage-rule-ice"
+              rows={2}
+              className="textarea textarea-bordered font-mono text-xs w-full resize-y"
+              value={JSON.stringify(snapshot.config.rules.iceServers, null, 2)}
+              disabled
+            />
+          </div>
         </div>
       </div>
 
       <div className="flex justify-end pt-2 border-t border-base-300">
-        <button
-          type="submit"
-          className="btn btn-sm btn-primary"
-          disabled={isBusy}
+        <TooltipWrapper
+          text={!isSettingsDirty && !isBusy ? "No unsaved changes." : undefined}
+          focusable={!isSettingsDirty && !isBusy}
         >
-          {isBusy ? "Saving..." : "Save"}
-        </button>
+          <button
+            type="submit"
+            className="btn btn-sm btn-primary"
+            disabled={isBusy || !isSettingsDirty}
+          >
+            {isBusy ? "Saving..." : "Save"}
+          </button>
+        </TooltipWrapper>
       </div>
     </form>
   );

@@ -74,7 +74,7 @@ export default function SpreadsheetPreview({
 
   if (loadState?.bytesRef !== bytes) {
     return (
-      <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+      <div className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
         <span className="loading loading-spinner loading-md" />
         <p className="text-xs opacity-75">Parsing spreadsheet...</p>
       </div>
@@ -83,7 +83,7 @@ export default function SpreadsheetPreview({
 
   if (loadState.status === "error") {
     return (
-      <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-8 text-center">
+      <div className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center gap-3 p-8 text-center">
         <p className="text-xs text-error">
           Unable to parse {fileName}: {loadState.errorMessage}
         </p>
@@ -157,7 +157,7 @@ export default function SpreadsheetPreview({
           tabIndex={0}
           role="region"
           aria-label={`Spreadsheet preview for ${fileName}, sheet ${activeSheet.name}`}
-          className="flex-1 min-h-[60vh] overflow-auto"
+          className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none overflow-auto"
         >
           <table className="table table-xs table-pin-rows table-pin-cols">
             <thead>

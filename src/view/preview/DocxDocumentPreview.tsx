@@ -98,7 +98,7 @@ export default function DocxDocumentPreview({
       )}
 
       {isError && (
-        <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-8 text-center">
+        <div className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center gap-3 p-8 text-center">
           <p className="text-xs text-error">
             Unable to render {fileName}: {renderState.errorMessage}
           </p>
@@ -116,7 +116,7 @@ export default function DocxDocumentPreview({
       <div
         ref={bodyContainerRef}
         aria-label={`Word document preview for ${fileName}`}
-        className={`flex-1 min-h-[60vh] overflow-auto p-3 text-black ${
+        className={`flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none overflow-auto p-3 text-black ${
           isError ? "hidden" : ""
         }`}
       />

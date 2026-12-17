@@ -13,9 +13,9 @@ import type {
   RubricRescaleMode,
 } from "../../model/DomainTypes";
 import { toErrorMessage } from "../../util/GuardHelper";
-import { CharacterCount } from "../components/CharacterCount";
+import { FormFieldHeader } from "../components/FormFieldHeader";
 import { ModalDialog } from "../components/ModalDialog";
-import { TablePaginationFooter } from "../components/TablePaginationFooter";
+import { TooltipWrapper } from "../components/TooltipWrapper";
 
 interface CriterionDraft {
   readonly id: string;
@@ -72,8 +72,6 @@ export function ManageRubricTab({
     toCriterionDrafts(snapshot.config.rubric.criteria),
   );
   const [searchQuery, setSearchQuery] = useState("");
-  const [pageSize, setPageSize] = useState<number>(50);
-  const [currentPage, setCurrentPage] = useState<number>(1);
   const [isDirty, setIsDirty] = useState(false);
   const [syncedRubric, setSyncedRubric] = useState(snapshot.config.rubric);
   const [modalState, setModalState] = useState<CriterionModalState | null>(
@@ -280,13 +278,6 @@ export function ManageRubricTab({
         criterion.notes.toLowerCase().includes(normalizedQuery),
     );
 
-  const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
-  const safeCurrentPage = Math.min(currentPage, pageCount);
-  const visibleRows = filteredRows.slice(
-    (safeCurrentPage - 1) * pageSize,
-    safeCurrentPage * pageSize,
-  );
-
   const modalParsedMin =
     modalState !== null
       ? parseMinInput(modalState.minText)
@@ -308,6 +299,9 @@ export function ManageRubricTab({
       modalParsedMax === null ||
       modalBoundsInverted);
 
+  const dirtyActionTooltip =
+    lockTitle ?? (!isDirty ? "No unsaved changes." : undefined);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -319,35 +313,40 @@ export function ManageRubricTab({
           value={searchQuery}
           onChange={(event) => {
             setSearchQuery(event.target.value);
-            setCurrentPage(1);
           }}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-block" title={lockTitle}>
+          <TooltipWrapper
+            text={dirtyActionTooltip}
+            focusable={controlsDisabled || !isDirty}
+          >
             <button
               type="button"
               className="btn btn-xs btn-outline"
               disabled={controlsDisabled || !isDirty}
-              title={lockTitle}
+              title={dirtyActionTooltip}
               onClick={handleDiscard}
             >
               Discard
             </button>
-          </span>
-          <span className="inline-block" title={lockTitle}>
+          </TooltipWrapper>
+          <TooltipWrapper
+            text={dirtyActionTooltip}
+            focusable={controlsDisabled || !isDirty}
+          >
             <button
               type="button"
               className={`btn btn-xs ${isDirty ? "btn-primary" : "btn-outline"}`}
               disabled={controlsDisabled || !isDirty}
-              title={lockTitle}
+              title={dirtyActionTooltip}
               onClick={() => {
                 void handleSaveRubric();
               }}
             >
               {isBusy ? "Saving..." : "Save"}
             </button>
-          </span>
-          <span className="inline-block" title={lockTitle}>
+          </TooltipWrapper>
+          <TooltipWrapper text={lockTitle} focusable={controlsDisabled}>
             <button
               type="button"
               className="btn btn-xs btn-primary"
@@ -357,7 +356,7 @@ export function ManageRubricTab({
             >
               Add
             </button>
-          </span>
+          </TooltipWrapper>
         </div>
       </div>
 
@@ -385,9 +384,28 @@ export function ManageRubricTab({
                 </td>
               </tr>
             )}
-            {visibleRows.map(({ criterion, index, originalIndex }) => {
+            {filteredRows.map(({ criterion, index, originalIndex }) => {
               const detailsPreview = formatCriterionDetails(criterion);
               const rangeLabel = `${criterion.minScore === null ? "?" : String(criterion.minScore)} to ${String(criterion.maxScore)}`;
+              const moveUpTitle =
+                lockTitle ??
+                (isSearchActive
+                  ? "Clear search to reorder criteria."
+                  : index === 0
+                    ? "Already at the top."
+                    : undefined);
+              const moveDownTitle =
+                lockTitle ??
+                (isSearchActive
+                  ? "Clear search to reorder criteria."
+                  : index === criteriaDrafts.length - 1
+                    ? "Already at the bottom."
+                    : undefined);
+              const removeTitle = !isGradingLocked
+                ? LOCKED_TOOLTIP
+                : criteriaDrafts.length <= 1
+                  ? "A rubric must keep at least one criterion."
+                  : undefined;
               return (
                 <tr key={criterion.id} className="hover:bg-base-200/60">
                   <td className="font-mono text-xs opacity-70 tabular-nums">
@@ -406,13 +424,10 @@ export function ManageRubricTab({
                   </td>
                   <td className="text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1.5">
-                      <span
-                        className="inline-block"
-                        title={
-                          lockTitle ??
-                          (isSearchActive
-                            ? "Clear search to reorder criteria."
-                            : undefined)
+                      <TooltipWrapper
+                        text={moveUpTitle}
+                        focusable={
+                          controlsDisabled || isSearchActive || index === 0
                         }
                       >
                         <button
@@ -422,26 +437,20 @@ export function ManageRubricTab({
                           disabled={
                             controlsDisabled || isSearchActive || index === 0
                           }
-                          title={
-                            lockTitle ??
-                            (isSearchActive
-                              ? "Clear search to reorder criteria."
-                              : undefined)
-                          }
+                          title={moveUpTitle}
                           onClick={() => {
                             handleMoveCriterion(index, -1);
                           }}
                         >
                           ↑
                         </button>
-                      </span>
-                      <span
-                        className="inline-block"
-                        title={
-                          lockTitle ??
-                          (isSearchActive
-                            ? "Clear search to reorder criteria."
-                            : undefined)
+                      </TooltipWrapper>
+                      <TooltipWrapper
+                        text={moveDownTitle}
+                        focusable={
+                          controlsDisabled ||
+                          isSearchActive ||
+                          index === criteriaDrafts.length - 1
                         }
                       >
                         <button
@@ -453,20 +462,18 @@ export function ManageRubricTab({
                             isSearchActive ||
                             index === criteriaDrafts.length - 1
                           }
-                          title={
-                            lockTitle ??
-                            (isSearchActive
-                              ? "Clear search to reorder criteria."
-                              : undefined)
-                          }
+                          title={moveDownTitle}
                           onClick={() => {
                             handleMoveCriterion(index, 1);
                           }}
                         >
                           ↓
                         </button>
-                      </span>
-                      <span className="inline-block" title={lockTitle}>
+                      </TooltipWrapper>
+                      <TooltipWrapper
+                        text={lockTitle}
+                        focusable={controlsDisabled}
+                      >
                         <button
                           type="button"
                           className="btn btn-xs btn-outline"
@@ -478,15 +485,11 @@ export function ManageRubricTab({
                         >
                           Edit
                         </button>
-                      </span>
-                      <span
-                        className="inline-block"
-                        title={
-                          !isGradingLocked
-                            ? LOCKED_TOOLTIP
-                            : criteriaDrafts.length <= 1
-                              ? "A rubric must keep at least one criterion."
-                              : undefined
+                      </TooltipWrapper>
+                      <TooltipWrapper
+                        text={removeTitle}
+                        focusable={
+                          controlsDisabled || criteriaDrafts.length <= 1
                         }
                       >
                         <button
@@ -495,20 +498,14 @@ export function ManageRubricTab({
                           disabled={
                             controlsDisabled || criteriaDrafts.length <= 1
                           }
-                          title={
-                            !isGradingLocked
-                              ? LOCKED_TOOLTIP
-                              : criteriaDrafts.length <= 1
-                                ? "A rubric must keep at least one criterion."
-                                : undefined
-                          }
+                          title={removeTitle}
                           onClick={() => {
                             handleRemoveCriterion(criterion.id);
                           }}
                         >
                           Remove
                         </button>
-                      </span>
+                      </TooltipWrapper>
                     </div>
                   </td>
                 </tr>
@@ -517,19 +514,6 @@ export function ManageRubricTab({
           </tbody>
         </table>
       </div>
-
-      <TablePaginationFooter
-        totalCount={filteredRows.length}
-        currentPage={safeCurrentPage}
-        pageSize={pageSize}
-        itemLabel="criteria"
-        selectId="manage-rubric-page-size"
-        onPageChange={setCurrentPage}
-        onPageSizeChange={(nextSize) => {
-          setPageSize(nextSize);
-          setCurrentPage(1);
-        }}
-      />
 
       <ModalDialog
         open={modalState !== null}
@@ -548,18 +532,15 @@ export function ManageRubricTab({
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="form-control">
-                <label className="label py-1" htmlFor="criterion-modal-name">
-                  <span className="label-text text-xs">
-                    Name{" "}
-                    <span className="text-error" aria-hidden="true">
-                      *
-                    </span>
-                  </span>
-                  <CharacterCount
-                    current={modalState.name.length}
-                    max={MAX_CRITERION_NAME_LENGTH}
-                  />
-                </label>
+                <FormFieldHeader
+                  htmlFor="criterion-modal-name"
+                  label="Name"
+                  required
+                  count={{
+                    current: modalState.name.length,
+                    max: MAX_CRITERION_NAME_LENGTH,
+                  }}
+                />
                 <input
                   id="criterion-modal-name"
                   type="text"
@@ -580,16 +561,14 @@ export function ManageRubricTab({
                 />
               </div>
               <div className="form-control">
-                <label
-                  className="label py-1"
+                <FormFieldHeader
                   htmlFor="criterion-modal-category"
-                >
-                  <span className="label-text text-xs">Category</span>
-                  <CharacterCount
-                    current={modalState.category.length}
-                    max={MAX_CRITERION_CATEGORY_LENGTH}
-                  />
-                </label>
+                  label="Category"
+                  count={{
+                    current: modalState.category.length,
+                    max: MAX_CRITERION_CATEGORY_LENGTH,
+                  }}
+                />
                 <input
                   id="criterion-modal-category"
                   type="text"
@@ -609,9 +588,7 @@ export function ManageRubricTab({
                 />
               </div>
               <div className="form-control">
-                <label className="label py-1" htmlFor="criterion-modal-min">
-                  <span className="label-text text-xs">Min</span>
-                </label>
+                <FormFieldHeader htmlFor="criterion-modal-min" label="Min" />
                 <input
                   id="criterion-modal-min"
                   type="text"
@@ -641,9 +618,7 @@ export function ManageRubricTab({
                 />
               </div>
               <div className="form-control">
-                <label className="label py-1" htmlFor="criterion-modal-max">
-                  <span className="label-text text-xs">Max</span>
-                </label>
+                <FormFieldHeader htmlFor="criterion-modal-max" label="Max" />
                 <input
                   id="criterion-modal-max"
                   type="text"
@@ -673,16 +648,14 @@ export function ManageRubricTab({
               </div>
             </div>
             <div className="form-control">
-              <label
-                className="label py-1"
+              <FormFieldHeader
                 htmlFor="criterion-modal-description"
-              >
-                <span className="label-text text-xs">Description</span>
-                <CharacterCount
-                  current={modalState.description.length}
-                  max={MAX_CRITERION_TEXT_LENGTH}
-                />
-              </label>
+                label="Description"
+                count={{
+                  current: modalState.description.length,
+                  max: MAX_CRITERION_TEXT_LENGTH,
+                }}
+              />
               <textarea
                 id="criterion-modal-description"
                 rows={2}
@@ -702,13 +675,14 @@ export function ManageRubricTab({
               />
             </div>
             <div className="form-control">
-              <label className="label py-1" htmlFor="criterion-modal-notes">
-                <span className="label-text text-xs">Notes</span>
-                <CharacterCount
-                  current={modalState.notes.length}
-                  max={MAX_CRITERION_TEXT_LENGTH}
-                />
-              </label>
+              <FormFieldHeader
+                htmlFor="criterion-modal-notes"
+                label="Notes"
+                count={{
+                  current: modalState.notes.length,
+                  max: MAX_CRITERION_TEXT_LENGTH,
+                }}
+              />
               <textarea
                 id="criterion-modal-notes"
                 rows={2}

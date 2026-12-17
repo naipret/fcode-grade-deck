@@ -511,7 +511,7 @@ export default function PdfCanvasPreview({
 
   if (!isCurrentDocument) {
     return (
-      <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+      <div className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
         <span className="loading loading-spinner loading-md" />
         <p className="text-xs opacity-75">Rendering PDF document...</p>
       </div>
@@ -520,7 +520,7 @@ export default function PdfCanvasPreview({
 
   if (loadResult.status === "error" || activeDocument === null) {
     return (
-      <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-8 text-center">
+      <div className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center gap-3 p-8 text-center">
         <p className="text-xs text-error">
           Unable to render {fileName}: {loadResult.errorMessage}
         </p>

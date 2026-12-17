@@ -5,6 +5,7 @@ import type { ConnectionStatus, RoomSnapshot } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { FormFieldHeader } from "./components/FormFieldHeader";
 import { PasswordInput } from "./components/PasswordInput";
 import {
   MAX_JUDGE_NAME_LENGTH,
@@ -203,9 +204,11 @@ export function RoomWorkspacePage({
           }}
           className="card-body gap-4"
         >
-          <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-bold">Enter Room</h2>
-            <p className="text-xs font-mono opacity-70 mt-0.5">{roomId}</p>
+            <span className="rounded-md font-mono text-xs bg-base-200 border border-base-300 px-2.5 py-0.5 text-base-content/80 tabular-nums">
+              {roomId}
+            </span>
           </div>
           {joinError !== null && (
             <div role="alert" className="alert alert-error text-xs">
@@ -213,18 +216,19 @@ export function RoomWorkspacePage({
             </div>
           )}
           <div className="form-control">
-            <label htmlFor="direct-judge-name" className="label py-1">
-              <span className="label-text text-xs font-medium">
-                Name{" "}
-                <span className="text-error" aria-hidden="true">
-                  *
-                </span>
-              </span>
-            </label>
+            <FormFieldHeader
+              htmlFor="direct-judge-name"
+              label="Name"
+              required
+              count={{
+                current: judgeName.length,
+                max: MAX_JUDGE_NAME_LENGTH,
+              }}
+            />
             <input
               id="direct-judge-name"
               type="text"
-              className="input input-bordered w-full"
+              className="input input-bordered input-sm w-full"
               maxLength={MAX_JUDGE_NAME_LENGTH}
               required
               value={judgeName}
@@ -234,18 +238,15 @@ export function RoomWorkspacePage({
             />
           </div>
           <div className="form-control">
-            <label htmlFor="direct-room-password" className="label py-1">
-              <span className="label-text text-xs font-medium">
-                Room Password{" "}
-                <span className="text-error" aria-hidden="true">
-                  *
-                </span>
-              </span>
-            </label>
+            <FormFieldHeader
+              htmlFor="direct-room-password"
+              label="Room Password"
+              required
+            />
             <PasswordInput
               id="direct-room-password"
               autoComplete="current-password"
-              className="input input-bordered w-full"
+              className="input input-bordered input-sm w-full"
               minLength={MIN_PASSWORD_LENGTH}
               maxLength={MAX_PASSWORD_LENGTH}
               required

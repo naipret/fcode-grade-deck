@@ -26,16 +26,26 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
     await page.locator("#host-host-password").fill("blank-host-pw");
 
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page.getByLabel("Criterion 1", { exact: true }).fill("Design");
-    await page.getByLabel("Maximum score for criterion 1").fill("50");
+    let dialog = page.locator("dialog[open]");
+    await dialog.locator("#wizard-criterion-name").fill("Design");
+    await dialog.locator("#wizard-criterion-max").fill("50");
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page.getByLabel("Criterion 2", { exact: true }).fill("Code");
-    await page.getByLabel("Maximum score for criterion 2").fill("50");
+    dialog = page.locator("dialog[open]");
+    await dialog.locator("#wizard-criterion-name").fill("Code");
+    await dialog.locator("#wizard-criterion-max").fill("50");
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
 
     await page.getByRole("button", { name: "Next" }).click();
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page.getByLabel("ID for row 1").fill("SPLIT-1");
-    await page.getByLabel("Name for row 1").fill("Split Team");
+    dialog = page.locator("dialog[open]");
+    await dialog.locator("#wizard-submission-id").fill("SPLIT-1");
+    await dialog.locator("#wizard-submission-name").fill("Split Team");
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
 
     await page.getByRole("button", { name: "Next" }).click();
 
@@ -96,12 +106,12 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
 
         if (verifyZeroHint) {
           await expect(judgePage.getByText("Scored 0 / 2")).toBeVisible();
-          await expect(
-            judgePage.getByText("Score at least one criterion before saving."),
-          ).toBeVisible();
-          await expect(
-            judgePage.getByRole("button", { name: "Save" }),
-          ).toBeDisabled();
+          const saveButton = judgePage.getByRole("button", { name: "Save" });
+          await expect(saveButton).toBeDisabled();
+          await expect(saveButton).toHaveAttribute(
+            "title",
+            "Score at least one criterion before saving.",
+          );
         }
 
         if (scores.design !== undefined) {

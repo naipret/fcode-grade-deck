@@ -132,32 +132,36 @@ export async function createRoomViaWizard(
   await page.locator("#host-host-password").fill(options.hostPassword);
 
   await page.getByRole("button", { name: "Add", exact: true }).click();
-  await page
-    .getByLabel("Criterion 1", { exact: true })
+  const addCriterionDialog = page.locator("dialog[open]");
+  await addCriterionDialog
+    .locator("#wizard-criterion-name")
     .fill(options.criterionName);
   if (options.criterionMaxScore !== undefined) {
-    await page
-      .getByLabel("Maximum score for criterion 1")
+    await addCriterionDialog
+      .locator("#wizard-criterion-max")
       .fill(String(options.criterionMaxScore));
   }
   if (options.criterionMinScore !== undefined) {
-    await page
-      .getByLabel("Minimum score for criterion 1")
+    await addCriterionDialog
+      .locator("#wizard-criterion-min")
       .fill(String(options.criterionMinScore));
   }
-  for (const [index, criterion] of (
-    options.additionalCriteria ?? []
-  ).entries()) {
-    const criterionNumber = index + 2;
+  await addCriterionDialog
+    .getByRole("button", { name: "Add", exact: true })
+    .click();
+  await expect(addCriterionDialog).toHaveCount(0);
+
+  for (const criterion of options.additionalCriteria ?? []) {
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page
-      .getByLabel(`Criterion ${String(criterionNumber)}`, { exact: true })
-      .fill(criterion.name);
+    const extraDialog = page.locator("dialog[open]");
+    await extraDialog.locator("#wizard-criterion-name").fill(criterion.name);
     if (criterion.maxScore !== undefined) {
-      await page
-        .getByLabel(`Maximum score for criterion ${String(criterionNumber)}`)
+      await extraDialog
+        .locator("#wizard-criterion-max")
         .fill(String(criterion.maxScore));
     }
+    await extraDialog.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(extraDialog).toHaveCount(0);
   }
 
   await page.getByRole("button", { name: "Next" }).click();
@@ -183,25 +187,20 @@ export async function createRoomViaWizard(
 
   if (options.manualItems !== undefined) {
     for (const entry of options.manualItems) {
-      const existingCount = await page
-        .locator('input[placeholder="ID"]')
-        .count();
       await page.getByRole("button", { name: "Add", exact: true }).click();
-      const rowIndex = existingCount + 1;
-      await page.getByLabel(`ID for row ${String(rowIndex)}`).fill(entry.id);
-      await page
-        .getByLabel(`Name for row ${String(rowIndex)}`)
-        .fill(entry.name);
+      const itemDialog = page.locator("dialog[open]");
+      await itemDialog.locator("#wizard-submission-id").fill(entry.id);
+      await itemDialog.locator("#wizard-submission-name").fill(entry.name);
       if (entry.email !== undefined) {
-        await page
-          .getByLabel(`Email for row ${String(rowIndex)}`)
-          .fill(entry.email);
+        await itemDialog.locator("#wizard-submission-email").fill(entry.email);
       }
       if (entry.tag !== undefined) {
-        await page
-          .getByLabel(`Tag for row ${String(rowIndex)}`)
-          .fill(entry.tag);
+        await itemDialog.locator("#wizard-submission-tag").fill(entry.tag);
       }
+      await itemDialog
+        .getByRole("button", { name: "Add", exact: true })
+        .click();
+      await expect(itemDialog).toHaveCount(0);
     }
   }
 

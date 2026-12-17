@@ -19,6 +19,8 @@ import type {
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { SortableHeader } from "./components/SortableHeader";
+import { TablePaginationFooter } from "./components/TablePaginationFooter";
+import { TooltipWrapper } from "./components/TooltipWrapper";
 import { MediaViewerPane } from "./MediaViewerPane";
 
 type DiffSortKey =
@@ -59,6 +61,9 @@ export function DiffView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<DiffSortKey>("index");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   const gradesByItemId = useMemo(() => {
     const grouped = new Map<string, GradeRecord[]>();
@@ -171,6 +176,7 @@ export function DiffView({
   }, [globalDiffs, itemIndexMap, sortDir, sortKey]);
 
   const handleSortToggle = (key: DiffSortKey): void => {
+    setCurrentPage(1);
     if (sortKey !== key) {
       setSortKey(key);
       setSortDir("asc");
@@ -183,6 +189,25 @@ export function DiffView({
     setSortKey("index");
     setSortDir("asc");
   };
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredDiffs = useMemo(() => {
+    if (normalizedSearch.length === 0) {
+      return sortedDiffs;
+    }
+    return sortedDiffs.filter(
+      ({ summary }) =>
+        summary.item.id.toLowerCase().includes(normalizedSearch) ||
+        summary.item.name.toLowerCase().includes(normalizedSearch),
+    );
+  }, [normalizedSearch, sortedDiffs]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredDiffs.length / pageSize));
+  const safeCurrentPage = Math.min(currentPage, pageCount);
+  const visibleDiffs = filteredDiffs.slice(
+    (safeCurrentPage - 1) * pageSize,
+    safeCurrentPage * pageSize,
+  );
 
   const openDeleteDialog = (grade: GradeRecord): void => {
     setDeleteTarget(grade);
@@ -215,13 +240,26 @@ export function DiffView({
               Items with two or more visible reviews.
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline"
-            onClick={onBackToDashboard}
-          >
-            Back
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              placeholder="Search..."
+              aria-label="Search diff items"
+              className="input input-bordered input-xs w-48"
+              value={searchQuery}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                setCurrentPage(1);
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              onClick={onBackToDashboard}
+            >
+              Back
+            </button>
+          </div>
         </div>
 
         <div
@@ -292,17 +330,19 @@ export function DiffView({
               </tr>
             </thead>
             <tbody>
-              {sortedDiffs.length === 0 && (
+              {filteredDiffs.length === 0 && (
                 <tr>
                   <td
                     colSpan={8}
                     className="text-center py-8 opacity-70 text-xs"
                   >
-                    No items currently have two or more visible reviews.
+                    {normalizedSearch.length > 0
+                      ? "No items match the current search."
+                      : "No items currently have two or more visible reviews."}
                   </td>
                 </tr>
               )}
-              {sortedDiffs.map(({ summary, originalIndex }) => {
+              {visibleDiffs.map(({ summary, originalIndex }) => {
                 const isFlagged = isItemDiffFlagged(summary);
                 return (
                   <tr
@@ -369,6 +409,19 @@ export function DiffView({
             </tbody>
           </table>
         </div>
+
+        <TablePaginationFooter
+          totalCount={filteredDiffs.length}
+          currentPage={safeCurrentPage}
+          pageSize={pageSize}
+          itemLabel="items"
+          selectId="diff-page-size"
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setCurrentPage(1);
+          }}
+        />
       </div>
     );
   }
@@ -430,14 +483,16 @@ export function DiffView({
             {showMediaPreview ? "Hide" : "Preview"}
           </button>
           {snapshot.config.rules.allowRegrading && (
-            <span
-              className="inline-block"
-              title={
+            <TooltipWrapper
+              text={
                 selectedItem.disqualified === true
                   ? "This submission has been disqualified."
                   : !isHost && gradingLocked
                     ? "Grading is locked by the host."
                     : undefined
+              }
+              focusable={
+                (!isHost && gradingLocked) || selectedItem.disqualified === true
               }
             >
               <button
@@ -460,7 +515,7 @@ export function DiffView({
               >
                 Regrade
               </button>
-            </span>
+            </TooltipWrapper>
           )}
           <button
             type="button"
@@ -579,13 +634,13 @@ export function DiffView({
                 </td>
                 {itemGrades.map((grade) => (
                   <td key={grade.id}>
-                    <span
-                      className="inline-block"
-                      title={
+                    <TooltipWrapper
+                      text={
                         !gradingLocked
                           ? "Lock grading before deleting a review."
                           : undefined
                       }
+                      focusable={!gradingLocked}
                     >
                       <button
                         type="button"
@@ -602,7 +657,7 @@ export function DiffView({
                       >
                         Delete
                       </button>
-                    </span>
+                    </TooltipWrapper>
                   </td>
                 ))}
                 <td />

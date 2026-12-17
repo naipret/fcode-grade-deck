@@ -4,9 +4,11 @@ import type { RoomController } from "../controller/RoomController";
 import type { RoomRules, RoomSnapshot } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { FormFieldHeader } from "./components/FormFieldHeader";
 import { ModalDialog } from "./components/ModalDialog";
 import { PasswordInput } from "./components/PasswordInput";
 import { SectionCard } from "./components/SectionCard";
+import { TooltipWrapper } from "./components/TooltipWrapper";
 import { ManageJudgesTab } from "./manage/ManageJudgesTab";
 import { ManageRubricTab } from "./manage/ManageRubricTab";
 import { ManageSettingsTab } from "./manage/ManageSettingsTab";
@@ -106,11 +108,11 @@ export function ManageView({
             className="space-y-4"
           >
             <div className="form-control">
-              <label className="label" htmlFor="manage-host-password">
-                <span className="label-text text-xs font-medium">
-                  Host Password
-                </span>
-              </label>
+              <FormFieldHeader
+                htmlFor="manage-host-password"
+                label="Host Password"
+                required
+              />
               <PasswordInput
                 id="manage-host-password"
                 className="input input-bordered input-sm w-full"
@@ -274,16 +276,25 @@ export function ManageView({
             {isGradingLocked ? "Unlock Grading" : "Lock Grading"}
           </button>
           {!isConcurrentMode && (
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              disabled={isBusy || snapshot.locks.length === 0}
-              onClick={() => {
-                setUnlockAllOpen(true);
-              }}
+            <TooltipWrapper
+              text={
+                snapshot.locks.length === 0
+                  ? "No active item locks to release."
+                  : undefined
+              }
+              focusable={snapshot.locks.length === 0}
             >
-              Unlock All ({snapshot.locks.length})
-            </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline"
+                disabled={isBusy || snapshot.locks.length === 0}
+                onClick={() => {
+                  setUnlockAllOpen(true);
+                }}
+              >
+                Unlock All ({snapshot.locks.length})
+              </button>
+            </TooltipWrapper>
           )}
           <button
             type="button"

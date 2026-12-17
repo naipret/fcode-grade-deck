@@ -65,29 +65,48 @@ test.describe("Wizard and room lifecycle", () => {
       await page.goto("/#/host");
 
       await page.locator("#host-room-title").fill("Validation Room");
-      await page.getByRole("button", { name: "Next" }).click();
+      await page.getByRole("button", { name: "3. Rules" }).click();
+      await page.getByRole("button", { name: "Launch" }).click();
       await expect(
-        page.getByText("Enter both passwords before continuing."),
+        page.getByText("Enter a room password (minimum 4 characters)."),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Enter a host password (minimum 4 characters)."),
       ).toBeVisible();
 
       await page.locator("#host-room-password").fill("room-123");
+      await expect(
+        page.getByText("Enter a room password (minimum 4 characters)."),
+      ).toHaveCount(0);
       await page.locator("#host-host-password").fill("host-123");
-      await page.getByRole("button", { name: "Next" }).click();
+      await expect(
+        page.getByText("Enter a host password (minimum 4 characters)."),
+      ).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Launch" }).click();
       await expect(
         page.getByText("Add at least one rubric criterion in Step 1."),
       ).toBeVisible();
 
       await page.getByRole("button", { name: "Add", exact: true }).click();
+      const criterionDialog = page.locator("dialog[open]");
+      await criterionDialog.locator("#wizard-criterion-name").fill("   ");
+      await criterionDialog
+        .getByRole("button", { name: "Add", exact: true })
+        .click();
+      await expect(
+        criterionDialog.getByText("Criterion name is required."),
+      ).toBeVisible();
+      await criterionDialog.locator("#wizard-criterion-name").fill("Design");
+      await criterionDialog
+        .getByRole("button", { name: "Add", exact: true })
+        .click();
+      await expect(criterionDialog).toHaveCount(0);
       await expect(
         page.getByText("Criteria (1 criterion, 1 category)"),
       ).toBeVisible();
-      await page.getByLabel("Criterion 1", { exact: true }).fill("   ");
-      await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
-      await page.getByRole("button", { name: "2. Submissions" }).click();
-      await expect(
-        page.getByText("Fix highlighted fields in Step 1 before continuing."),
-      ).toBeVisible();
-      await page.getByLabel("Criterion 1", { exact: true }).fill("Design");
+      await expect(page.locator("tbody tr").first()).toContainText("Design");
+
       await page.getByRole("button", { name: "Next" }).click();
       await expect(page.locator("#host-room-title")).toBeVisible();
       await expect(
@@ -95,6 +114,7 @@ test.describe("Wizard and room lifecycle", () => {
       ).toBeVisible();
 
       await page.getByRole("button", { name: "Next" }).click();
+      await page.getByRole("button", { name: "Launch" }).click();
       await expect(
         page.getByText("Add or upload at least one submission in Step 2."),
       ).toBeVisible();
@@ -245,7 +265,7 @@ test.describe("Wizard and room lifecycle", () => {
         rubricDialog.getByRole("heading", { name: "Map Rubric Columns" }),
       ).toBeVisible();
       await rubricDialog.getByRole("button", { name: "Apply" }).click();
-      await expect(page.getByLabel("Criterion 1", { exact: true })).toHaveValue(
+      await expect(page.locator("tbody tr").first()).toContainText(
         "Architecture",
       );
 
@@ -282,7 +302,7 @@ test.describe("Wizard and room lifecycle", () => {
         .locator("dialog[open]")
         .getByRole("button", { name: "Apply" })
         .click();
-      await expect(page.getByLabel("Criterion 1", { exact: true })).toHaveValue(
+      await expect(page.locator("tbody tr").first()).toContainText(
         "Architecture",
       );
 
@@ -450,18 +470,10 @@ test.describe("Wizard and room lifecycle", () => {
       await expect(
         page.getByText("Loaded 2 criteria from multi-rubric.xlsx."),
       ).toBeVisible();
-      await expect(page.getByLabel("Criterion 1", { exact: true })).toHaveValue(
-        "Modularity",
-      );
-      await expect(
-        page.getByLabel("Maximum score for criterion 1"),
-      ).toHaveValue("25");
-      await expect(page.getByLabel("Criterion 2", { exact: true })).toHaveValue(
-        "Testing",
-      );
-      await expect(
-        page.getByLabel("Maximum score for criterion 2"),
-      ).toHaveValue("15");
+      await expect(page.locator("tbody tr").nth(0)).toContainText("Modularity");
+      await expect(page.locator("tbody tr").nth(0)).toContainText("0 to 25");
+      await expect(page.locator("tbody tr").nth(1)).toContainText("Testing");
+      await expect(page.locator("tbody tr").nth(1)).toContainText("0 to 15");
 
       await page.getByRole("button", { name: "Next" }).click();
       await page
@@ -488,8 +500,8 @@ test.describe("Wizard and room lifecycle", () => {
       await submissionDialog.getByRole("button", { name: "Apply" }).click();
 
       await expect(page.getByText("Imported 1 submissions.")).toBeVisible();
-      await expect(page.getByLabel("ID for row 1")).toHaveValue("T-01");
-      await expect(page.getByLabel("Name for row 1")).toHaveValue("Team Nova");
+      await expect(page.locator("tbody tr").first()).toContainText("T-01");
+      await expect(page.locator("tbody tr").first()).toContainText("Team Nova");
 
       await page
         .locator('input[accept=".xlsx,.csv"]')
@@ -512,8 +524,10 @@ test.describe("Wizard and room lifecycle", () => {
       await expect(csvDialog.getByRole("alert")).toHaveCount(0);
       await csvDialog.getByRole("button", { name: "Apply" }).click();
       await expect(page.getByText("Imported 1 submissions.")).toBeVisible();
-      await expect(page.getByLabel("ID for row 1")).toHaveValue("C-01");
-      await expect(page.getByLabel("Name for row 1")).toHaveValue("Team Orion");
+      await expect(page.locator("tbody tr").first()).toContainText("C-01");
+      await expect(page.locator("tbody tr").first()).toContainText(
+        "Team Orion",
+      );
 
       errors.assertNoErrors();
     } finally {

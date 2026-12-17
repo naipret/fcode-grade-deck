@@ -85,7 +85,7 @@ export default function ZipArchivePreview({
 
   if (loadState?.bytesRef !== bytes) {
     return (
-      <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+      <div className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
         <span className="loading loading-spinner loading-md" />
         <p className="text-xs opacity-75">Inspecting ZIP archive...</p>
       </div>
@@ -94,7 +94,7 @@ export default function ZipArchivePreview({
 
   if (loadState.status === "error" || summary === null) {
     return (
-      <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-8 text-center">
+      <div className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center gap-3 p-8 text-center">
         <p className="text-xs text-error">
           Unable to read {fileName}: {loadState.errorMessage}
         </p>
@@ -147,7 +147,7 @@ export default function ZipArchivePreview({
           tabIndex={0}
           role="region"
           aria-label={`Archive contents for ${fileName}`}
-          className="flex-1 min-h-[60vh] overflow-auto"
+          className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none overflow-auto"
         >
           <table className="table table-xs table-pin-rows">
             <thead>

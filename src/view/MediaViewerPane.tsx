@@ -343,7 +343,7 @@ export function MediaViewerPane({
             {previewKind === "docx" && effectiveState.bytes !== null && (
               <Suspense
                 fallback={
-                  <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+                  <div className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
                     <span className="loading loading-spinner loading-md" />
                     <p className="text-xs opacity-75">
                       Loading Word document viewer...
@@ -360,7 +360,7 @@ export function MediaViewerPane({
             )}
 
             {previewKind === "image" && (
-              <div className="overflow-auto flex-1 min-h-[60vh] p-4 bg-base-200 flex justify-center items-start">
+              <div className="overflow-auto flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none p-4 bg-base-200 flex justify-center items-start">
                 <img
                   src={effectiveState.blobUrl}
                   alt={`Submission image for ${item.name}`}
@@ -373,7 +373,7 @@ export function MediaViewerPane({
             {previewKind === "spreadsheet" && effectiveState.bytes !== null && (
               <Suspense
                 fallback={
-                  <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+                  <div className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
                     <span className="loading loading-spinner loading-md" />
                     <p className="text-xs opacity-75">
                       Loading spreadsheet viewer...
@@ -423,7 +423,7 @@ export function MediaViewerPane({
             {previewKind === "archive" && effectiveState.bytes !== null && (
               <Suspense
                 fallback={
-                  <div className="flex-1 min-h-[60vh] flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
+                  <div className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center gap-3 p-6 bg-base-200/50">
                     <span className="loading loading-spinner loading-md" />
                     <p className="text-xs opacity-75">
                       Loading archive viewer...
@@ -440,7 +440,7 @@ export function MediaViewerPane({
             )}
 
             {previewKind === "unsupported" && (
-              <div className="p-8 text-center space-y-3 flex-1 min-h-[60vh] flex flex-col items-center justify-center">
+              <div className="p-8 text-center space-y-3 flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none flex flex-col items-center justify-center">
                 <p className="text-xs font-mono opacity-80 break-all max-w-md">
                   {effectiveState.fileName}
                 </p>

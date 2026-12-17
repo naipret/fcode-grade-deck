@@ -4,7 +4,6 @@ import { resolveJudgeKey } from "../../controller/ScoringEngine";
 import type { RoomSnapshot } from "../../model/DomainTypes";
 import { toErrorMessage } from "../../util/GuardHelper";
 import { SortableHeader } from "../components/SortableHeader";
-import { TablePaginationFooter } from "../components/TablePaginationFooter";
 
 type JudgeSortKey = "name" | "status" | "graded" | "average";
 type SortDir = "asc" | "desc";
@@ -58,8 +57,6 @@ export function ManageJudgesTab({
   const [judgeSearch, setJudgeSearch] = useState("");
   const [judgeSortKey, setJudgeSortKey] = useState<JudgeSortKey>("status");
   const [judgeSortDir, setJudgeSortDir] = useState<SortDir>("asc");
-  const [pageSize, setPageSize] = useState<number>(50);
-  const [currentPage, setCurrentPage] = useState<number>(1);
 
   const handleUnlockJudgeLock = async (row: JudgeSummaryRow): Promise<void> => {
     if (
@@ -86,7 +83,6 @@ export function ManageJudgesTab({
   };
 
   const handleJudgeSortToggle = (key: JudgeSortKey): void => {
-    setCurrentPage(1);
     if (judgeSortKey !== key) {
       setJudgeSortKey(key);
       setJudgeSortDir("asc");
@@ -136,13 +132,6 @@ export function ManageJudgesTab({
     return (left.averageScore - right.averageScore) * factor;
   });
 
-  const pageCount = Math.max(1, Math.ceil(sortedJudgeRows.length / pageSize));
-  const safeCurrentPage = Math.min(currentPage, pageCount);
-  const visibleJudgeRows = sortedJudgeRows.slice(
-    (safeCurrentPage - 1) * pageSize,
-    safeCurrentPage * pageSize,
-  );
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -154,7 +143,6 @@ export function ManageJudgesTab({
           value={judgeSearch}
           onChange={(event) => {
             setJudgeSearch(event.target.value);
-            setCurrentPage(1);
           }}
         />
       </div>
@@ -221,7 +209,7 @@ export function ManageJudgesTab({
                 </td>
               </tr>
             )}
-            {visibleJudgeRows.map((row) => (
+            {sortedJudgeRows.map((row) => (
               <tr key={row.key} className="hover:bg-base-200/60">
                 <td className="font-medium">{row.judgeName}</td>
                 <td>
@@ -268,19 +256,6 @@ export function ManageJudgesTab({
           </tbody>
         </table>
       </div>
-
-      <TablePaginationFooter
-        totalCount={sortedJudgeRows.length}
-        currentPage={safeCurrentPage}
-        pageSize={pageSize}
-        itemLabel="judges"
-        selectId="manage-judges-page-size"
-        onPageChange={setCurrentPage}
-        onPageSizeChange={(nextSize) => {
-          setPageSize(nextSize);
-          setCurrentPage(1);
-        }}
-      />
     </div>
   );
 }

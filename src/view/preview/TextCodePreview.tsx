@@ -59,7 +59,7 @@ export function TextCodePreview({
           tabIndex={0}
           role="region"
           aria-label={`Text preview for ${fileName}`}
-          className="flex-1 min-h-[60vh] overflow-auto font-mono text-xs bg-base-100"
+          className="flex-1 min-h-[220px] max-h-[45vh] lg:min-h-[60vh] lg:max-h-none overflow-auto font-mono text-xs bg-base-100"
         >
           <table className="w-full border-collapse">
             <tbody>

@@ -10,8 +10,10 @@ import type { RoomSummary } from "../model/DomainTypes";
 import { saveJudgeName } from "../util/DraftStorage";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { FormFieldHeader } from "./components/FormFieldHeader";
 import { ModalDialog } from "./components/ModalDialog";
 import { PasswordInput } from "./components/PasswordInput";
+import { TooltipWrapper } from "./components/TooltipWrapper";
 import { navigateToHash, parseP2PNetworkConfigInput } from "./RouterHelper";
 
 interface HomePageProps {
@@ -39,6 +41,7 @@ export function HomePage({
   const [joinPassword, setJoinPassword] = useState<string>("");
   const [networkExpanded, setNetworkExpanded] = useState<boolean>(false);
   const [networkConfigText, setNetworkConfigText] = useState<string>("");
+  const [networkError, setNetworkError] = useState<string | null>(null);
   const [restoreTarget, setRestoreTarget] = useState<RoomSummary | null>(null);
   const [restorePassword, setRestorePassword] = useState<string>("");
   const [restoreError, setRestoreError] = useState<string | null>(null);
@@ -65,6 +68,7 @@ export function HomePage({
   ): Promise<void> => {
     event.preventDefault();
     setErrorMessage(null);
+    setNetworkError(null);
     const trimmedJudge = judgeName.trim();
     if (trimmedJudge.length === 0) {
       setErrorMessage("Set your display name in the top bar before joining.");
@@ -76,7 +80,11 @@ export function HomePage({
       networkConfigText.trim().length > 0 &&
       networkConfig === null
     ) {
-      setErrorMessage("Network configuration is invalid.");
+      if (networkExpanded) {
+        setNetworkError("Network configuration is invalid.");
+      } else {
+        setErrorMessage("Network configuration is invalid.");
+      }
       return;
     }
     setIsBusy(true);
@@ -203,14 +211,7 @@ export function HomePage({
           <div className="card-body gap-4">
             <h3 className="text-base font-semibold">Join</h3>
             <div className="form-control">
-              <label htmlFor="join-room-id" className="label py-1">
-                <span className="label-text text-xs font-medium">
-                  Room{" "}
-                  <span className="text-error" aria-hidden="true">
-                    *
-                  </span>
-                </span>
-              </label>
+              <FormFieldHeader htmlFor="join-room-id" label="Room" required />
               <input
                 id="join-room-id"
                 type="text"
@@ -226,14 +227,11 @@ export function HomePage({
             </div>
 
             <div className="form-control">
-              <label htmlFor="join-room-password" className="label py-1">
-                <span className="label-text text-xs font-medium">
-                  Room Password{" "}
-                  <span className="text-error" aria-hidden="true">
-                    *
-                  </span>
-                </span>
-              </label>
+              <FormFieldHeader
+                htmlFor="join-room-password"
+                label="Room Password"
+                required
+              />
               <PasswordInput
                 id="join-room-password"
                 autoComplete="current-password"
@@ -268,28 +266,41 @@ export function HomePage({
                       host uses custom network settings.
                     </p>
                     <textarea
-                      className="textarea textarea-bordered w-full font-mono text-xs"
+                      className={`textarea textarea-bordered w-full font-mono text-xs ${
+                        networkError !== null ? "textarea-error" : ""
+                      }`}
                       rows={3}
                       aria-label="Network configuration"
                       placeholder="Share link, cfg token, or JSON"
                       value={networkConfigText}
                       onChange={(event) => {
                         setNetworkConfigText(event.target.value);
+                        setNetworkError(null);
                       }}
                     />
+                    {networkError !== null && (
+                      <p role="alert" className="text-xs text-error">
+                        {networkError}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
             )}
 
             <div className="flex justify-end pt-1">
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={isBusy}
+              <TooltipWrapper
+                text={isBusy ? "Joining room..." : undefined}
+                focusable={isBusy}
               >
-                {isBusy ? "Joining..." : "Enter"}
-              </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={isBusy}
+                >
+                  {isBusy ? "Joining..." : "Enter"}
+                </button>
+              </TooltipWrapper>
             </div>
           </div>
         </form>
@@ -301,7 +312,7 @@ export function HomePage({
             </div>
 
             {storedRooms.length === 0 ? (
-              <div className="bg-base-200 border border-base-300 rounded-lg p-6 text-center text-xs text-base-content/75">
+              <div className="flex-1 flex items-center justify-center bg-base-200 border border-base-300 rounded-lg p-6 text-center text-xs text-base-content/75">
                 No saved host rooms found in this browser or server.
               </div>
             ) : (
@@ -381,18 +392,15 @@ export function HomePage({
           )}
 
           <div className="form-control">
-            <label htmlFor="restore-room-password" className="label py-1">
-              <span className="label-text text-xs font-medium">
-                Host Password{" "}
-                <span className="text-error" aria-hidden="true">
-                  *
-                </span>
-              </span>
-            </label>
+            <FormFieldHeader
+              htmlFor="restore-room-password"
+              label="Host Password"
+              required
+            />
             <PasswordInput
               id="restore-room-password"
               autoComplete="current-password"
-              className="input input-bordered w-full"
+              className="input input-bordered input-sm w-full"
               minLength={MIN_PASSWORD_LENGTH}
               maxLength={MAX_PASSWORD_LENGTH}
               required
@@ -415,13 +423,28 @@ export function HomePage({
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              className="btn btn-sm btn-primary"
-              disabled={isBusy}
+            <TooltipWrapper
+              text={
+                isBusy
+                  ? "Restoring room..."
+                  : restorePassword.trim().length < MIN_PASSWORD_LENGTH
+                    ? `Enter at least ${String(MIN_PASSWORD_LENGTH)} characters.`
+                    : undefined
+              }
+              focusable={
+                isBusy || restorePassword.trim().length < MIN_PASSWORD_LENGTH
+              }
             >
-              {isBusy ? "Restoring..." : "Resume"}
-            </button>
+              <button
+                type="submit"
+                className="btn btn-sm btn-primary"
+                disabled={
+                  isBusy || restorePassword.trim().length < MIN_PASSWORD_LENGTH
+                }
+              >
+                {isBusy ? "Restoring..." : "Resume"}
+              </button>
+            </TooltipWrapper>
           </div>
         </form>
       </ModalDialog>
@@ -437,6 +460,8 @@ export function HomePage({
         confirmLabel={isBusy ? "Deleting..." : "Delete"}
         destructive
         busy={isBusy}
+        confirmDisabled={deletePassword.trim().length < MIN_PASSWORD_LENGTH}
+        confirmDisabledReason={`Enter the Host Password (minimum ${String(MIN_PASSWORD_LENGTH)} characters).`}
         onConfirm={() => {
           void handleConfirmDeleteRoom();
         }}
@@ -451,18 +476,15 @@ export function HomePage({
               <span>{deleteError}</span>
             </div>
           )}
-          <label htmlFor="delete-host-password" className="label py-1">
-            <span className="label-text text-xs font-medium">
-              Host Password{" "}
-              <span className="text-error" aria-hidden="true">
-                *
-              </span>
-            </span>
-          </label>
+          <FormFieldHeader
+            htmlFor="delete-host-password"
+            label="Host Password"
+            required
+          />
           <PasswordInput
             id="delete-host-password"
             autoComplete="current-password"
-            className="input input-bordered w-full"
+            className="input input-bordered input-sm w-full"
             minLength={MIN_PASSWORD_LENGTH}
             maxLength={MAX_PASSWORD_LENGTH}
             value={deletePassword}

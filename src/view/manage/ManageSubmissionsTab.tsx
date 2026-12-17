@@ -14,12 +14,12 @@ import type {
 } from "../../model/DomainTypes";
 import { toErrorMessage } from "../../util/GuardHelper";
 import { detectMediaKind, resolveMimeType } from "../../util/MediaHelper";
-import { CharacterCount } from "../components/CharacterCount";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DisqualifyItemDialog } from "../components/DisqualifyItemDialog";
+import { FormFieldHeader } from "../components/FormFieldHeader";
 import { ModalDialog } from "../components/ModalDialog";
 import { SortableHeader } from "../components/SortableHeader";
-import { TablePaginationFooter } from "../components/TablePaginationFooter";
+import { TooltipWrapper } from "../components/TooltipWrapper";
 
 type SubmissionSortKey = "index" | "id" | "name" | "tag";
 type SortDir = "asc" | "desc";
@@ -58,8 +58,6 @@ export function ManageSubmissionsTab({
   const [submissionSortKey, setSubmissionSortKey] =
     useState<SubmissionSortKey>("index");
   const [submissionSortDir, setSubmissionSortDir] = useState<SortDir>("asc");
-  const [pageSize, setPageSize] = useState<number>(50);
-  const [currentPage, setCurrentPage] = useState<number>(1);
   const addFileInputRef = useRef<HTMLInputElement | null>(null);
   const editFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -302,7 +300,6 @@ export function ManageSubmissionsTab({
   };
 
   const handleSubmissionSortToggle = (key: SubmissionSortKey): void => {
-    setCurrentPage(1);
     if (submissionSortKey !== key) {
       setSubmissionSortKey(key);
       setSubmissionSortDir("asc");
@@ -342,16 +339,6 @@ export function ManageSubmissionsTab({
     });
   }
 
-  const pageCount = Math.max(
-    1,
-    Math.ceil(sortedSubmissionRows.length / pageSize),
-  );
-  const safeCurrentPage = Math.min(currentPage, pageCount);
-  const visibleSubmissionRows = sortedSubmissionRows.slice(
-    (safeCurrentPage - 1) * pageSize,
-    safeCurrentPage * pageSize,
-  );
-
   const editingItemLocked =
     editingItem !== null &&
     snapshot.locks.some((lock) => lock.itemId === editingItem.id);
@@ -386,7 +373,6 @@ export function ManageSubmissionsTab({
           value={submissionSearch}
           onChange={(event) => {
             setSubmissionSearch(event.target.value);
-            setCurrentPage(1);
           }}
         />
         <button
@@ -451,7 +437,7 @@ export function ManageSubmissionsTab({
                 </td>
               </tr>
             )}
-            {visibleSubmissionRows.map(({ item, originalIndex }) => {
+            {sortedSubmissionRows.map(({ item, originalIndex }) => {
               const activeLock = snapshot.locks.find(
                 (lock) => lock.itemId === item.id,
               );
@@ -538,7 +524,10 @@ export function ManageSubmissionsTab({
                           Disqualify
                         </button>
                       )}
-                      <span className="inline-block" title={deleteTitle}>
+                      <TooltipWrapper
+                        text={deleteTitle}
+                        focusable={isBusy || deleteBlocked}
+                      >
                         <button
                           type="button"
                           className="btn btn-xs btn-outline btn-error"
@@ -551,7 +540,7 @@ export function ManageSubmissionsTab({
                         >
                           Delete
                         </button>
-                      </span>
+                      </TooltipWrapper>
                     </div>
                   </td>
                 </tr>
@@ -560,19 +549,6 @@ export function ManageSubmissionsTab({
           </tbody>
         </table>
       </div>
-
-      <TablePaginationFooter
-        totalCount={sortedSubmissionRows.length}
-        currentPage={safeCurrentPage}
-        pageSize={pageSize}
-        itemLabel="items"
-        selectId="manage-submissions-page-size"
-        onPageChange={setCurrentPage}
-        onPageSizeChange={(nextSize) => {
-          setPageSize(nextSize);
-          setCurrentPage(1);
-        }}
-      />
 
       <ModalDialog
         open={addDialogOpen}
@@ -594,13 +570,15 @@ export function ManageSubmissionsTab({
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="form-control">
-              <label className="label py-1" htmlFor="add-item-id">
-                <span className="label-text text-xs">ID</span>
-                <CharacterCount
-                  current={newItemId.length}
-                  max={MAX_ITEM_ID_LENGTH}
-                />
-              </label>
+              <FormFieldHeader
+                htmlFor="add-item-id"
+                label="ID"
+                required
+                count={{
+                  current: newItemId.length,
+                  max: MAX_ITEM_ID_LENGTH,
+                }}
+              />
               <input
                 id="add-item-id"
                 type="text"
@@ -615,13 +593,15 @@ export function ManageSubmissionsTab({
               />
             </div>
             <div className="form-control">
-              <label className="label py-1" htmlFor="add-item-name">
-                <span className="label-text text-xs">Name</span>
-                <CharacterCount
-                  current={newItemName.length}
-                  max={MAX_ITEM_NAME_LENGTH}
-                />
-              </label>
+              <FormFieldHeader
+                htmlFor="add-item-name"
+                label="Name"
+                required
+                count={{
+                  current: newItemName.length,
+                  max: MAX_ITEM_NAME_LENGTH,
+                }}
+              />
               <input
                 id="add-item-name"
                 type="text"
@@ -636,13 +616,14 @@ export function ManageSubmissionsTab({
               />
             </div>
             <div className="form-control">
-              <label className="label py-1" htmlFor="add-item-email">
-                <span className="label-text text-xs">Email</span>
-                <CharacterCount
-                  current={newItemEmail.length}
-                  max={MAX_ITEM_EMAIL_LENGTH}
-                />
-              </label>
+              <FormFieldHeader
+                htmlFor="add-item-email"
+                label="Email"
+                count={{
+                  current: newItemEmail.length,
+                  max: MAX_ITEM_EMAIL_LENGTH,
+                }}
+              />
               <input
                 id="add-item-email"
                 type="email"
@@ -658,13 +639,14 @@ export function ManageSubmissionsTab({
               />
             </div>
             <div className="form-control">
-              <label className="label py-1" htmlFor="add-item-tag">
-                <span className="label-text text-xs">Tag</span>
-                <CharacterCount
-                  current={newItemTag.length}
-                  max={MAX_ITEM_TAG_LENGTH}
-                />
-              </label>
+              <FormFieldHeader
+                htmlFor="add-item-tag"
+                label="Tag"
+                count={{
+                  current: newItemTag.length,
+                  max: MAX_ITEM_TAG_LENGTH,
+                }}
+              />
               <input
                 id="add-item-tag"
                 type="text"
@@ -679,13 +661,14 @@ export function ManageSubmissionsTab({
             </div>
           </div>
           <div className="form-control">
-            <label className="label py-1" htmlFor="add-item-url">
-              <span className="label-text text-xs">External Link</span>
-              <CharacterCount
-                current={newItemUrl.length}
-                max={MAX_EXTERNAL_URL_LENGTH}
-              />
-            </label>
+            <FormFieldHeader
+              htmlFor="add-item-url"
+              label="External Link"
+              count={{
+                current: newItemUrl.length,
+                max: MAX_EXTERNAL_URL_LENGTH,
+              }}
+            />
             <input
               id="add-item-url"
               type="url"
@@ -699,9 +682,7 @@ export function ManageSubmissionsTab({
             />
           </div>
           <div className="form-control">
-            <label className="label py-1" htmlFor="add-item-file">
-              <span className="label-text text-xs">Attachment</span>
-            </label>
+            <FormFieldHeader htmlFor="add-item-file" label="Attachment" />
             <input
               ref={addFileInputRef}
               id="add-item-file"
@@ -767,13 +748,15 @@ export function ManageSubmissionsTab({
             </div>
           )}
           <div className="form-control">
-            <label className="label py-1" htmlFor="edit-item-name">
-              <span className="label-text text-xs">Name</span>
-              <CharacterCount
-                current={editName.length}
-                max={MAX_ITEM_NAME_LENGTH}
-              />
-            </label>
+            <FormFieldHeader
+              htmlFor="edit-item-name"
+              label="Name"
+              required
+              count={{
+                current: editName.length,
+                max: MAX_ITEM_NAME_LENGTH,
+              }}
+            />
             <input
               id="edit-item-name"
               type="text"
@@ -789,13 +772,14 @@ export function ManageSubmissionsTab({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="form-control">
-              <label className="label py-1" htmlFor="edit-item-email">
-                <span className="label-text text-xs">Email</span>
-                <CharacterCount
-                  current={editEmail.length}
-                  max={MAX_ITEM_EMAIL_LENGTH}
-                />
-              </label>
+              <FormFieldHeader
+                htmlFor="edit-item-email"
+                label="Email"
+                count={{
+                  current: editEmail.length,
+                  max: MAX_ITEM_EMAIL_LENGTH,
+                }}
+              />
               <input
                 id="edit-item-email"
                 type="email"
@@ -809,13 +793,14 @@ export function ManageSubmissionsTab({
               />
             </div>
             <div className="form-control">
-              <label className="label py-1" htmlFor="edit-item-tag">
-                <span className="label-text text-xs">Tag</span>
-                <CharacterCount
-                  current={editTag.length}
-                  max={MAX_ITEM_TAG_LENGTH}
-                />
-              </label>
+              <FormFieldHeader
+                htmlFor="edit-item-tag"
+                label="Tag"
+                count={{
+                  current: editTag.length,
+                  max: MAX_ITEM_TAG_LENGTH,
+                }}
+              />
               <input
                 id="edit-item-tag"
                 type="text"
@@ -830,13 +815,14 @@ export function ManageSubmissionsTab({
             </div>
           </div>
           <div className="form-control">
-            <label className="label py-1" htmlFor="edit-item-url">
-              <span className="label-text text-xs">External Link</span>
-              <CharacterCount
-                current={editUrl.length}
-                max={MAX_EXTERNAL_URL_LENGTH}
-              />
-            </label>
+            <FormFieldHeader
+              htmlFor="edit-item-url"
+              label="External Link"
+              count={{
+                current: editUrl.length,
+                max: MAX_EXTERNAL_URL_LENGTH,
+              }}
+            />
             <input
               id="edit-item-url"
               type="url"
@@ -850,9 +836,7 @@ export function ManageSubmissionsTab({
             />
           </div>
           <div className="form-control">
-            <label className="label py-1" htmlFor="edit-item-file">
-              <span className="label-text text-xs">Attachment</span>
-            </label>
+            <FormFieldHeader htmlFor="edit-item-file" label="Attachment" />
             <input
               ref={editFileInputRef}
               id="edit-item-file"
