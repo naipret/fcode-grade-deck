@@ -1,12 +1,23 @@
-import { useState, type JSX, type SyntheticEvent } from "react";
+import {
+  useRef,
+  useState,
+  type ChangeEvent,
+  type JSX,
+  type SyntheticEvent,
+} from "react";
 import {
   MAX_JUDGES_PER_ITEM,
   MIN_JUDGES_PER_ITEM,
 } from "../../config/AppLimits";
+import {
+  parseRoomRulesJson,
+  serializeRoomRules,
+} from "../../config/DefaultRules";
 import type { RoomController } from "../../controller/RoomController";
 import { computeRubricMaxTotal } from "../../controller/ScoringEngine";
 import type { RoomRules, RoomSnapshot } from "../../model/DomainTypes";
 import { toErrorMessage } from "../../util/GuardHelper";
+import { downloadTextFile } from "../components/FileDownloadHelper";
 import {
   RoomRulesFormFields,
   type RoomRulesFieldValues,
@@ -67,6 +78,8 @@ export function ManageSettingsTab({
   );
   const [isSettingsDirty, setIsSettingsDirty] = useState(false);
   const [syncedRules, setSyncedRules] = useState(snapshot.config.rules);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const rulesInputRef = useRef<HTMLInputElement | null>(null);
 
   if (snapshot.config.rules !== syncedRules) {
     setSyncedRules(snapshot.config.rules);
@@ -137,10 +150,49 @@ export function ManageSettingsTab({
       };
       await controller.updateRules(nextRules);
       setIsSettingsDirty(false);
+      setImportNotice(null);
     } catch (error: unknown) {
       onActionError(toErrorMessage(error));
     } finally {
       onBusyChange(false);
+    }
+  };
+
+  const handleImportRulesJson = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file === undefined) {
+      return;
+    }
+    onClearFeedback();
+    setImportNotice(null);
+    try {
+      const imported = parseRoomRulesJson(await file.text());
+      setValues((prev) => ({
+        ...prev,
+        judgesPerItem: String(imported.judgesPerItem),
+        aggregation: imported.aggregation,
+        visibility: imported.visibility,
+        assignmentMode: imported.assignmentMode ?? "random",
+        passCutoff: String(imported.passCutoff),
+        totalDiffThreshold: String(imported.totalDiffThreshold),
+        criterionDiffThreshold: String(imported.criterionDiffThreshold),
+        diffRowHighlight: imported.diffRowHighlight,
+        alertRowHighlight: imported.alertRowHighlight,
+        allowRegrading: imported.allowRegrading,
+        allowNegativeScores: imported.allowNegativeScores,
+        allowBlankScores: imported.allowBlankScores ?? false,
+        itemLockMode: imported.itemLockMode ?? "single",
+        requireComment: imported.requireComment ?? false,
+      }));
+      setIsSettingsDirty(true);
+      setImportNotice(
+        "Loaded editable rules from file. Review and click Save to apply.",
+      );
+    } catch (error: unknown) {
+      onActionError(toErrorMessage(error));
     }
   };
 
@@ -149,6 +201,54 @@ export function ManageSettingsTab({
       onSubmit={(event) => void handleSaveSettings(event)}
       className="space-y-4"
     >
+      <input
+        ref={rulesInputRef}
+        type="file"
+        accept=".json"
+        className="hidden"
+        onChange={(event) => {
+          void handleImportRulesJson(event);
+        }}
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm font-semibold">Rules</span>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            disabled={isBusy}
+            onClick={() => {
+              onClearFeedback();
+              rulesInputRef.current?.click();
+            }}
+          >
+            Import
+          </button>
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            disabled={isBusy}
+            onClick={() => {
+              onClearFeedback();
+              downloadTextFile(
+                serializeRoomRules(snapshot.config.rules),
+                `${snapshot.config.roomId}-rules.json`,
+                "application/json",
+              );
+            }}
+          >
+            Export
+          </button>
+        </div>
+      </div>
+
+      {importNotice !== null && (
+        <div role="status" className="alert alert-info text-xs py-2">
+          <span>{importNotice}</span>
+        </div>
+      )}
+
       <RoomRulesFormFields
         idPrefix="manage-rule"
         values={values}

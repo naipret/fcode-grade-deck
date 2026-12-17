@@ -13,6 +13,7 @@ import {
   type CriterionFormSubmitPayload,
   type CriterionFormValues,
 } from "../components/CriterionFormModal";
+import { exportRubricTabular } from "../components/FileDownloadHelper";
 import { ReorderButtons } from "../components/ReorderButtons";
 import {
   SortableHeader,
@@ -20,6 +21,10 @@ import {
 } from "../components/SortableHeader";
 import { toggleTableSort } from "../components/TableSortHelper";
 import { TableToolbar } from "../components/TableToolbar";
+import {
+  TabularExportModal,
+  type TabularExportFormat,
+} from "../components/TabularExportModal";
 import { TooltipWrapper } from "../components/TooltipWrapper";
 
 type RubricSortKey = "index" | "category" | "name" | "range";
@@ -66,6 +71,8 @@ export function ManageRubricTab({
   const [deletingCriterion, setDeletingCriterion] = useState<Criterion | null>(
     null,
   );
+  const [exportOpen, setExportOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const criteria = snapshot.config.rubric.criteria;
   const isGradingLocked = snapshot.config.rules.gradingLocked === true;
@@ -186,6 +193,23 @@ export function ManageRubricTab({
     setSortDir(next.direction);
   };
 
+  const handleExport = async (format: TabularExportFormat): Promise<void> => {
+    onClearFeedback();
+    setIsExporting(true);
+    try {
+      await exportRubricTabular(
+        snapshot.config.rubric,
+        format,
+        `${snapshot.config.roomId}-rubric`,
+      );
+      setExportOpen(false);
+    } catch (error: unknown) {
+      onActionError(toErrorMessage(error));
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const isSearchActive = normalizedQuery.length > 0;
   const isCustomSort = !(sortKey === "index" && sortDir === "asc");
@@ -256,6 +280,19 @@ export function ManageRubricTab({
   return (
     <div className="space-y-4">
       <TableToolbar
+        rightExtra={
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            disabled={isBusy || criteria.length === 0}
+            onClick={() => {
+              onClearFeedback();
+              setExportOpen(true);
+            }}
+          >
+            Export
+          </button>
+        }
         addButton={{
           onClick: () => {
             onClearFeedback();
@@ -443,6 +480,18 @@ export function ManageRubricTab({
         }}
         onCancel={() => {
           setDeletingCriterion(null);
+        }}
+      />
+
+      <TabularExportModal
+        open={exportOpen}
+        title="Export Rubric"
+        isExporting={isExporting}
+        onExport={(format) => {
+          void handleExport(format);
+        }}
+        onClose={() => {
+          setExportOpen(false);
         }}
       />
     </div>

@@ -23,7 +23,6 @@ import type { RoomController } from "../controller/RoomController";
 import { computeRubricMaxTotal } from "../controller/ScoringEngine";
 import { RoomBackupSchema } from "../model/DomainSchemas";
 import type {
-  ColumnMapping,
   Criterion,
   MediaUploadEntry,
   RoomRules,
@@ -33,26 +32,15 @@ import type {
 } from "../model/DomainTypes";
 import { generateRoomId } from "../util/CryptoHelper";
 import { saveJudgeName } from "../util/DraftStorage";
-import {
-  extractSelectedFolderName,
-  filterDirectFolderFiles,
-  matchFilesToItems,
-  matchFolderFilesByReference,
-} from "../util/FilenameMatcher";
+import { matchFilesToItems } from "../util/FilenameMatcher";
 import { toErrorMessage } from "../util/GuardHelper";
 import { detectMediaKind, resolveMimeType } from "../util/MediaHelper";
 import {
-  buildItemsFromRows,
   buildRubricFromRows,
-  buildRubricWorkbookBytes,
-  buildSubmissionsWorkbookBytes,
-  inferColumnMapping,
   inferRubricColumnMapping,
   loadXlsxWorkbook,
   parseLoadedXlsxWorkbook,
   parseTabularBytes,
-  serializeRubricCsv,
-  serializeSubmissionsCsv,
 } from "../util/TabularParser";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import {
@@ -60,8 +48,12 @@ import {
   type CriterionFormSubmitPayload,
   type CriterionFormValues,
 } from "./components/CriterionFormModal";
+import {
+  downloadTextFile,
+  exportRubricTabular,
+  exportSubmissionsTabular,
+} from "./components/FileDownloadHelper";
 import { FormFieldHeader } from "./components/FormFieldHeader";
-import { HelpTooltip } from "./components/HelpTooltip";
 import { ModalDialog } from "./components/ModalDialog";
 import { PasswordInput } from "./components/PasswordInput";
 import { ReorderButtons } from "./components/ReorderButtons";
@@ -78,8 +70,20 @@ import {
   type SubmissionFormSubmitPayload,
   type SubmissionFormValues,
 } from "./components/SubmissionFormModal";
+import {
+  SubmissionImportModal,
+  type SubmissionImportResult,
+} from "./components/SubmissionImportModal";
 import { toggleTableSort } from "./components/TableSortHelper";
 import { TableToolbar } from "./components/TableToolbar";
+import {
+  TabularExportModal,
+  type TabularExportFormat,
+} from "./components/TabularExportModal";
+import {
+  loadTabularFileForImport,
+  type LoadedTabularSource,
+} from "./components/TabularImportHelper";
 import { TooltipWrapper } from "./components/TooltipWrapper";
 import { navigateToHash } from "./RouterHelper";
 
@@ -175,17 +179,6 @@ function createEmptyRubricMapping(): RubricColumnMapping {
     notes: "",
     maxScore: "",
     minScore: "",
-  };
-}
-
-function createEmptySubmissionMapping(): ColumnMapping {
-  return {
-    id: "",
-    name: "",
-    email: "",
-    tag: "",
-    externalUrl: "",
-    fileReference: "",
   };
 }
 
@@ -299,33 +292,8 @@ export function HostSetupWizard({
   const [pendingRubricMapping, setPendingRubricMapping] =
     useState<RubricColumnMapping>(() => createEmptyRubricMapping());
 
-  const [submissionMappingOpen, setSubmissionMappingOpen] =
-    useState<boolean>(false);
-  const [pendingSubmissionFileName, setPendingSubmissionFileName] =
-    useState<string>("");
-  const [pendingSubmissionBytes, setPendingSubmissionBytes] =
-    useState<Uint8Array | null>(null);
-  const [pendingSubmissionWorkbook, setPendingSubmissionWorkbook] =
-    useState<ExcelJS.Workbook | null>(null);
-  const [pendingSubmissionSheetNames, setPendingSubmissionSheetNames] =
-    useState<string[]>([]);
-  const [pendingSubmissionSheetName, setPendingSubmissionSheetName] =
-    useState<string>("");
-  const [pendingSubmissionHeaderRowInput, setPendingSubmissionHeaderRowInput] =
-    useState<string>("1");
-  const [pendingSubmissionModalError, setPendingSubmissionModalError] =
-    useState<string | null>(null);
-  const [isReparsingSubmission, setIsReparsingSubmission] =
-    useState<boolean>(false);
-  const [pendingHeaders, setPendingHeaders] = useState<string[]>([]);
-  const [pendingRows, setPendingRows] = useState<Record<string, string>[]>([]);
-  const [pendingMapping, setPendingMapping] = useState<ColumnMapping>(() =>
-    createEmptySubmissionMapping(),
-  );
-  const [pendingFolderFiles, setPendingFolderFiles] = useState<File[]>([]);
-  const [pendingFolderName, setPendingFolderName] = useState<string>("");
-  const [pendingFolderSelected, setPendingFolderSelected] =
-    useState<boolean>(false);
+  const [submissionImportSource, setSubmissionImportSource] =
+    useState<LoadedTabularSource | null>(null);
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -341,7 +309,6 @@ export function HostSetupWizard({
   const rubricInputRef = useRef<HTMLInputElement | null>(null);
   const datasetInputRef = useRef<HTMLInputElement | null>(null);
   const filesInputRef = useRef<HTMLInputElement | null>(null);
-  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const rulesInputRef = useRef<HTMLInputElement | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const replaceFileTargetRef = useRef<number | null>(null);
@@ -350,15 +317,11 @@ export function HostSetupWizard({
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const hostPasswordInputRef = useRef<HTMLInputElement | null>(null);
   const rubricReparseTimerRef = useRef<number | null>(null);
-  const submissionReparseTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return (): void => {
       if (rubricReparseTimerRef.current !== null) {
         window.clearTimeout(rubricReparseTimerRef.current);
-      }
-      if (submissionReparseTimerRef.current !== null) {
-        window.clearTimeout(submissionReparseTimerRef.current);
       }
     };
   }, []);
@@ -377,42 +340,6 @@ export function HostSetupWizard({
       ).size,
     [rubric.criteria],
   );
-
-  const folderMatchPreview = useMemo(() => {
-    if (
-      !submissionMappingOpen ||
-      pendingMapping.fileReference.length === 0 ||
-      !pendingFolderSelected
-    ) {
-      return null;
-    }
-    const previewItems = buildItemsFromRows(pendingRows, pendingMapping);
-    const referencedCount = previewItems.filter(
-      (item) => item.fileReference.trim().length > 0,
-    ).length;
-    const result = matchFolderFilesByReference(
-      previewItems,
-      pendingFolderFiles,
-    );
-    return {
-      matchedCount: result.matched.length,
-      referencedCount,
-    };
-  }, [
-    pendingFolderFiles,
-    pendingFolderSelected,
-    pendingMapping,
-    pendingRows,
-    submissionMappingOpen,
-  ]);
-
-  const handleFolderInputRef = (node: HTMLInputElement | null): void => {
-    folderInputRef.current = node;
-    if (node !== null) {
-      node.setAttribute("webkitdirectory", "");
-      node.setAttribute("directory", "");
-    }
-  };
 
   const openAddCriterionModal = (): void => {
     setErrorMessage(null);
@@ -518,13 +445,6 @@ export function HostSetupWizard({
     }
   };
 
-  const clearSubmissionReparseTimer = (): void => {
-    if (submissionReparseTimerRef.current !== null) {
-      window.clearTimeout(submissionReparseTimerRef.current);
-      submissionReparseTimerRef.current = null;
-    }
-  };
-
   const reparseRubricPreview = async (
     workbook: ExcelJS.Workbook | null,
     bytes: Uint8Array | null,
@@ -559,43 +479,6 @@ export function HostSetupWizard({
       setPendingRubricRows([]);
     } finally {
       setIsReparsingRubric(false);
-    }
-  };
-
-  const reparseSubmissionPreview = async (
-    workbook: ExcelJS.Workbook | null,
-    bytes: Uint8Array | null,
-    fileName: string,
-    sheetName: string,
-    headerRowText: string,
-  ): Promise<void> => {
-    const headerRow = parseHeaderRowInput(headerRowText);
-    if (headerRow === null) {
-      setPendingSubmissionModalError(
-        "Header row must be a whole number of at least 1.",
-      );
-      setPendingHeaders([]);
-      setPendingRows([]);
-      setIsReparsingSubmission(false);
-      return;
-    }
-    try {
-      const parsed =
-        workbook !== null
-          ? parseLoadedXlsxWorkbook(workbook, { sheetName, headerRow })
-          : await parseTabularBytes(bytes ?? new Uint8Array(), fileName, {
-              headerRow,
-            });
-      setPendingSubmissionModalError(null);
-      setPendingHeaders(parsed.headers);
-      setPendingRows(parsed.rows);
-      setPendingMapping(inferColumnMapping(parsed.headers));
-    } catch (error: unknown) {
-      setPendingSubmissionModalError(toErrorMessage(error));
-      setPendingHeaders([]);
-      setPendingRows([]);
-    } finally {
-      setIsReparsingSubmission(false);
     }
   };
 
@@ -695,154 +578,70 @@ export function HostSetupWizard({
     if (file === undefined) {
       return;
     }
-    clearSubmissionReparseTimer();
-    setIsReparsingSubmission(false);
     setErrorMessage(null);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const isCsv = file.name.trim().toLowerCase().endsWith(".csv");
-      setPendingSubmissionFileName(file.name);
-      setPendingSubmissionHeaderRowInput("1");
-      setPendingFolderFiles([]);
-      setPendingFolderName("");
-      setPendingFolderSelected(false);
-
-      if (isCsv) {
-        const parsed = await parseTabularBytes(bytes, file.name, {
-          headerRow: 1,
-        });
-        setPendingSubmissionBytes(bytes);
-        setPendingSubmissionWorkbook(null);
-        setPendingSubmissionSheetNames([]);
-        setPendingSubmissionSheetName("");
-        setPendingSubmissionModalError(null);
-        setPendingHeaders(parsed.headers);
-        setPendingRows(parsed.rows);
-        setPendingMapping(inferColumnMapping(parsed.headers));
-        setSubmissionMappingOpen(true);
-        return;
-      }
-
-      const workbook = await loadXlsxWorkbook(bytes);
-      const sheetNames = workbook.worksheets.map((sheet) => sheet.name);
-      if (sheetNames.length === 0) {
-        throw new Error("The spreadsheet contains no worksheets.");
-      }
-      const initialSheet = sheetNames[0] ?? "";
-      setPendingSubmissionBytes(null);
-      setPendingSubmissionWorkbook(workbook);
-      setPendingSubmissionSheetNames(sheetNames);
-      setPendingSubmissionSheetName(initialSheet);
-      try {
-        const parsed = parseLoadedXlsxWorkbook(workbook, {
-          sheetName: initialSheet,
-          headerRow: 1,
-        });
-        setPendingSubmissionModalError(null);
-        setPendingHeaders(parsed.headers);
-        setPendingRows(parsed.rows);
-        setPendingMapping(inferColumnMapping(parsed.headers));
-      } catch (parseError: unknown) {
-        setPendingSubmissionModalError(toErrorMessage(parseError));
-        setPendingHeaders([]);
-        setPendingRows([]);
-        setPendingMapping(createEmptySubmissionMapping());
-      }
-      setSubmissionMappingOpen(true);
+      const loaded = await loadTabularFileForImport(file);
+      setSubmissionImportSource(loaded);
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
     }
   };
 
-  const handleFolderSelected = (event: ChangeEvent<HTMLInputElement>): void => {
-    const fileList = event.target.files;
-    if (fileList === null || fileList.length === 0) {
-      return;
-    }
-    const rawFiles = Array.from(fileList);
-    event.target.value = "";
-    const directFiles = filterDirectFolderFiles(rawFiles);
-    const folderName = extractSelectedFolderName(rawFiles);
-    setPendingFolderFiles(directFiles);
-    setPendingFolderName(folderName);
-    setPendingFolderSelected(true);
-  };
-
-  const handleApplyColumnMapping = (
-    event: SyntheticEvent<HTMLFormElement>,
+  const handleApplySubmissionImport = (
+    result: SubmissionImportResult,
   ): void => {
-    event.preventDefault();
-    if (pendingSubmissionModalError !== null) {
-      return;
-    }
-    const parsedItems = buildItemsFromRows(pendingRows, pendingMapping);
-    const hasFileReferenceMapping = pendingMapping.fileReference.length > 0;
+    const hasFileReferenceMapping = result.mapping.fileReference.length > 0;
 
-    if (hasFileReferenceMapping && pendingFolderSelected) {
-      const matched = matchFolderFilesByReference(
-        parsedItems,
-        pendingFolderFiles,
-      );
-      const fileByItemId = new Map<string, File>();
-      for (const pair of matched.matched) {
-        fileByItemId.set(pair.itemId, pair.file);
-      }
+    if (hasFileReferenceMapping && result.folderSelected) {
       setSubmissionRows(
-        parsedItems.map((item) => ({
+        result.items.map((item) => ({
           rowKey: createSubmissionRowKey(),
           item,
-          attachedFile: fileByItemId.get(item.id) ?? null,
+          attachedFile: result.matchedFilesByItemId.get(item.id) ?? null,
         })),
       );
-      setSubmissionMappingOpen(false);
-      setPendingFolderFiles([]);
-      setPendingFolderName("");
-      setPendingFolderSelected(false);
+      setSubmissionImportSource(null);
       setStatusMessage(
-        `Imported ${String(parsedItems.length)} submissions (${String(matched.matched.length)} files attached).`,
+        `Imported ${String(result.items.length)} submissions (${String(result.matchedFilesByItemId.size)} files attached).`,
       );
       return;
     }
 
     if (hasFileReferenceMapping) {
       setSubmissionRows(
-        parsedItems.map((item) => ({
+        result.items.map((item) => ({
           rowKey: createSubmissionRowKey(),
           item,
           attachedFile: null,
         })),
       );
-      setSubmissionMappingOpen(false);
-      setPendingFolderFiles([]);
-      setPendingFolderName("");
-      setPendingFolderSelected(false);
-      setStatusMessage(`Imported ${String(parsedItems.length)} submissions.`);
+      setSubmissionImportSource(null);
+      setStatusMessage(`Imported ${String(result.items.length)} submissions.`);
       return;
     }
 
     const existingFiles = submissionRows
       .map((row) => row.attachedFile)
       .filter((file): file is File => file !== null);
-    const matched = matchFilesToItems(parsedItems, existingFiles);
+    const matched = matchFilesToItems(result.items, existingFiles);
     const fileByItemId = new Map<string, File>();
     for (const pair of matched.matched) {
       fileByItemId.set(pair.itemId, pair.file);
     }
     setSubmissionRows(
-      parsedItems.map((item) => ({
+      result.items.map((item) => ({
         rowKey: createSubmissionRowKey(),
         item,
         attachedFile: fileByItemId.get(item.id) ?? null,
       })),
     );
-    setSubmissionMappingOpen(false);
-    setPendingFolderFiles([]);
-    setPendingFolderName("");
-    setPendingFolderSelected(false);
-    setStatusMessage(`Imported ${String(parsedItems.length)} submissions.`);
+    setSubmissionImportSource(null);
+    setStatusMessage(`Imported ${String(result.items.length)} submissions.`);
   };
 
-  const handleExportFormat = async (format: "xlsx" | "csv"): Promise<void> => {
+  const handleExportFormat = async (
+    format: TabularExportFormat,
+  ): Promise<void> => {
     if (exportTarget === null) {
       return;
     }
@@ -850,20 +649,7 @@ export function HostSetupWizard({
     setIsExporting(true);
     try {
       if (exportTarget === "rubric") {
-        if (format === "xlsx") {
-          const bytes = await buildRubricWorkbookBytes(rubric);
-          downloadBinaryFile(
-            bytes,
-            "rubric.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-          );
-        } else {
-          downloadTextFile(
-            serializeRubricCsv(rubric),
-            "rubric.csv",
-            "text/csv;charset=utf-8",
-          );
-        }
+        await exportRubricTabular(rubric, format);
         setExportTarget(null);
         return;
       }
@@ -874,20 +660,7 @@ export function HostSetupWizard({
           fileReference: attachedFile?.name ?? item.fileReference,
         }),
       );
-      if (format === "xlsx") {
-        const bytes = await buildSubmissionsWorkbookBytes(exportItems);
-        downloadBinaryFile(
-          bytes,
-          "submissions.xlsx",
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        );
-      } else {
-        downloadTextFile(
-          serializeSubmissionsCsv(exportItems),
-          "submissions.csv",
-          "text/csv;charset=utf-8",
-        );
-      }
+      await exportSubmissionsTabular(exportItems, format);
       setExportTarget(null);
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
@@ -2640,293 +2413,33 @@ export function HostSetupWizard({
         </form>
       </ModalDialog>
 
-      <ModalDialog
-        open={submissionMappingOpen}
-        title="Map Submission Columns"
-        subtitle={`Review detected spreadsheet columns for ${String(pendingRows.length)} imported rows.`}
-        maxWidthClass="max-w-lg"
+      <SubmissionImportModal
+        source={submissionImportSource}
+        idPrefix="submission"
+        noticeMessage={
+          submissionRows.length > 0
+            ? `Applying this import will replace the current ${String(submissionRows.length)} submissions.`
+            : undefined
+        }
+        onApply={handleApplySubmissionImport}
         onClose={() => {
-          clearSubmissionReparseTimer();
-          setIsReparsingSubmission(false);
-          setSubmissionMappingOpen(false);
+          setSubmissionImportSource(null);
         }}
-      >
-        <form onSubmit={handleApplyColumnMapping} className="space-y-4">
-          {submissionRows.length > 0 && (
-            <p className="text-xs text-secondary">
-              Applying this import will replace the current{" "}
-              {submissionRows.length} submissions.
-            </p>
-          )}
+      />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {pendingSubmissionSheetNames.length >= 2 && (
-              <div className="form-control">
-                <label
-                  htmlFor="submission-worksheet-select"
-                  className="label py-1"
-                >
-                  <span className="label-text text-xs">Worksheet</span>
-                </label>
-                <select
-                  id="submission-worksheet-select"
-                  className="select select-bordered select-sm w-full"
-                  value={pendingSubmissionSheetName}
-                  onChange={(event) => {
-                    const nextSheet = event.target.value;
-                    setPendingSubmissionSheetName(nextSheet);
-                    clearSubmissionReparseTimer();
-                    setIsReparsingSubmission(true);
-                    void reparseSubmissionPreview(
-                      pendingSubmissionWorkbook,
-                      pendingSubmissionBytes,
-                      pendingSubmissionFileName,
-                      nextSheet,
-                      pendingSubmissionHeaderRowInput,
-                    );
-                  }}
-                >
-                  {pendingSubmissionSheetNames.map((sheetName) => (
-                    <option key={sheetName} value={sheetName}>
-                      {sheetName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div className="form-control">
-              <label
-                htmlFor="submission-header-row-input"
-                className="label py-1"
-              >
-                <span className="label-text text-xs">Header Row</span>
-              </label>
-              <input
-                id="submission-header-row-input"
-                type="number"
-                min={1}
-                step={1}
-                className="input input-bordered input-sm w-full"
-                value={pendingSubmissionHeaderRowInput}
-                onChange={(event) => {
-                  const nextValue = event.target.value;
-                  setPendingSubmissionHeaderRowInput(nextValue);
-                  setIsReparsingSubmission(true);
-                  clearSubmissionReparseTimer();
-                  submissionReparseTimerRef.current = window.setTimeout(() => {
-                    submissionReparseTimerRef.current = null;
-                    void reparseSubmissionPreview(
-                      pendingSubmissionWorkbook,
-                      pendingSubmissionBytes,
-                      pendingSubmissionFileName,
-                      pendingSubmissionSheetName,
-                      nextValue,
-                    );
-                  }, 150);
-                }}
-              />
-            </div>
-          </div>
-
-          {pendingSubmissionModalError !== null && (
-            <div role="alert" className="alert alert-error text-xs py-2">
-              <span>{pendingSubmissionModalError}</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {(
-              [
-                ["id", "ID"],
-                ["name", "Name"],
-                ["email", "Email"],
-                ["tag", "Tag"],
-                ["externalUrl", "External URL"],
-                ["fileReference", "File Reference"],
-              ] as const
-            ).map(([fieldKey, label]) => (
-              <div key={fieldKey} className="form-control">
-                <label htmlFor={`map-${fieldKey}`} className="label py-1">
-                  <span className="label-text text-xs">{label}</span>
-                </label>
-                <select
-                  id={`map-${fieldKey}`}
-                  className="select select-bordered select-sm w-full"
-                  value={pendingMapping[fieldKey]}
-                  onChange={(event) => {
-                    const nextValue = event.target.value;
-                    setPendingMapping((prev) => ({
-                      ...prev,
-                      [fieldKey]: nextValue,
-                    }));
-                    if (
-                      fieldKey === "fileReference" &&
-                      nextValue.length === 0
-                    ) {
-                      setPendingFolderFiles([]);
-                      setPendingFolderName("");
-                      setPendingFolderSelected(false);
-                    }
-                  }}
-                >
-                  <option value="">Unmapped</option>
-                  {pendingHeaders.map((header) => (
-                    <option key={header} value={header}>
-                      {header}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
-          </div>
-
-          {submissionMappingOpen && pendingMapping.fileReference.length > 0 && (
-            <div className="form-control border-t border-base-300 pt-3">
-              <input
-                ref={handleFolderInputRef}
-                id="submission-folder-input"
-                type="file"
-                multiple
-                className="hidden"
-                onChange={handleFolderSelected}
-              />
-              <label className="label py-1">
-                <span className="label-text text-xs inline-flex items-center gap-1">
-                  Attachment Folder
-                  <HelpTooltip text="Optional folder containing files listed in the mapped File Reference column." />
-                </span>
-              </label>
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-100 px-3 py-2">
-                <div className="min-w-0 flex-1 text-xs">
-                  {!pendingFolderSelected ? (
-                    <span className="opacity-60">
-                      Optional. Leave empty to keep file names only.
-                    </span>
-                  ) : (
-                    <div className="space-y-0.5">
-                      <div className="font-mono truncate">
-                        {pendingFolderName.length > 0
-                          ? `${pendingFolderName} (${String(pendingFolderFiles.length)} files)`
-                          : `${String(pendingFolderFiles.length)} files selected`}
-                      </div>
-                      {folderMatchPreview !== null && (
-                        <div className="text-primary">
-                          Matched {folderMatchPreview.matchedCount} of{" "}
-                          {folderMatchPreview.referencedCount} file references.
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {pendingFolderSelected && (
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-ghost"
-                      onClick={() => {
-                        setPendingFolderFiles([]);
-                        setPendingFolderName("");
-                        setPendingFolderSelected(false);
-                      }}
-                    >
-                      Clear
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-outline"
-                    onClick={() => {
-                      folderInputRef.current?.click();
-                    }}
-                  >
-                    {pendingFolderSelected ? "Change" : "Choose Folder"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              onClick={() => {
-                clearSubmissionReparseTimer();
-                setIsReparsingSubmission(false);
-                setSubmissionMappingOpen(false);
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-sm btn-primary"
-              disabled={
-                isReparsingSubmission ||
-                pendingSubmissionModalError !== null ||
-                pendingHeaders.length === 0
-              }
-            >
-              Apply
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
-
-      <ModalDialog
+      <TabularExportModal
         open={exportTarget !== null}
         title={
           exportTarget === "rubric" ? "Export Rubric" : "Export Submissions"
         }
+        isExporting={isExporting}
+        onExport={(format) => {
+          void handleExportFormat(format);
+        }}
         onClose={() => {
           setExportTarget(null);
         }}
-      >
-        <div className="space-y-2.5">
-          <button
-            type="button"
-            className="btn btn-outline w-full justify-start h-auto py-3 text-left"
-            disabled={isExporting}
-            onClick={() => {
-              void handleExportFormat("xlsx");
-            }}
-          >
-            <div>
-              <div className="text-sm font-semibold">Excel (.xlsx)</div>
-              <div className="text-xs font-normal opacity-75">
-                Standard Excel workbook format.
-              </div>
-            </div>
-          </button>
-          <button
-            type="button"
-            className="btn btn-outline w-full justify-start h-auto py-3 text-left"
-            disabled={isExporting}
-            onClick={() => {
-              void handleExportFormat("csv");
-            }}
-          >
-            <div>
-              <div className="text-sm font-semibold">CSV (.csv)</div>
-              <div className="text-xs font-normal opacity-75">
-                Comma-separated plain text table.
-              </div>
-            </div>
-          </button>
-          <div className="flex justify-end pt-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              disabled={isExporting}
-              onClick={() => {
-                setExportTarget(null);
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      </ModalDialog>
+      />
 
       <ConfirmDialog
         open={confirmClearTarget !== null}
@@ -2956,38 +2469,4 @@ export function HostSetupWizard({
       />
     </div>
   );
-}
-
-function downloadBinaryFile(
-  bytes: Uint8Array,
-  fileName: string,
-  mimeType: string,
-): void {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const blob = new Blob([copy], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
-
-function downloadTextFile(
-  content: string,
-  fileName: string,
-  mimeType: string,
-): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
 }

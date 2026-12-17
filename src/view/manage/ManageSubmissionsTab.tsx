@@ -1,4 +1,4 @@
-import { useState, type JSX } from "react";
+import { useRef, useState, type ChangeEvent, type JSX } from "react";
 import type { RoomController } from "../../controller/RoomController";
 import type {
   MediaUploadEntry,
@@ -10,6 +10,7 @@ import { detectMediaKind, resolveMimeType } from "../../util/MediaHelper";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DisqualifyItemDialog } from "../components/DisqualifyItemDialog";
 import { DisqualifyToggleButton } from "../components/DisqualifyToggleButton";
+import { exportSubmissionsTabular } from "../components/FileDownloadHelper";
 import { ReorderButtons } from "../components/ReorderButtons";
 import {
   SortableHeader,
@@ -19,8 +20,20 @@ import {
   SubmissionFormModal,
   type SubmissionFormSubmitPayload,
 } from "../components/SubmissionFormModal";
+import {
+  SubmissionImportModal,
+  type SubmissionImportResult,
+} from "../components/SubmissionImportModal";
 import { toggleTableSort } from "../components/TableSortHelper";
 import { TableToolbar } from "../components/TableToolbar";
+import {
+  TabularExportModal,
+  type TabularExportFormat,
+} from "../components/TabularExportModal";
+import {
+  loadTabularFileForImport,
+  type LoadedTabularSource,
+} from "../components/TabularImportHelper";
 import { TooltipWrapper } from "../components/TooltipWrapper";
 
 type SubmissionSortKey = "index" | "id" | "name" | "tag";
@@ -39,6 +52,7 @@ export interface ManageSubmissionsTabProps {
 }
 
 const ADD_LOCKED_TOOLTIP = "Lock grading before adding a submission.";
+const IMPORT_LOCKED_TOOLTIP = "Lock grading before importing submissions.";
 
 /**
  * Renders the submission search, creation, reordering, editing, disqualification, and deletion controls.
@@ -72,6 +86,14 @@ export function ManageSubmissionsTab({
   );
   const [disqualifyError, setDisqualifyError] = useState<string | null>(null);
   const [restoreItem, setRestoreItem] = useState<SubmissionItem | null>(null);
+  const [importSource, setImportSource] = useState<LoadedTabularSource | null>(
+    null,
+  );
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const isGradingLocked = snapshot.config.rules.gradingLocked === true;
 
@@ -297,6 +319,116 @@ export function ManageSubmissionsTab({
     setSubmissionSortDir(next.direction);
   };
 
+  const handleImportFile = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file === undefined) {
+      return;
+    }
+    onClearFeedback();
+    setImportNotice(null);
+    try {
+      const loaded = await loadTabularFileForImport(file);
+      setImportSource(loaded);
+    } catch (error: unknown) {
+      onActionError(toErrorMessage(error));
+    }
+  };
+
+  const handleApplyImport = async (
+    result: SubmissionImportResult,
+  ): Promise<void> => {
+    onClearFeedback();
+    setImportNotice(null);
+    const seenIds = new Set(
+      snapshot.items.map((item) => item.id.trim().toLowerCase()),
+    );
+    const newItems: SubmissionItem[] = [];
+    const mediaEntries: MediaUploadEntry[] = [];
+    let skippedCount = 0;
+
+    for (const candidate of result.items) {
+      const normalizedId = candidate.id.trim().toLowerCase();
+      if (normalizedId.length === 0 || seenIds.has(normalizedId)) {
+        skippedCount += 1;
+        continue;
+      }
+      seenIds.add(normalizedId);
+      const matchedFile = result.matchedFilesByItemId.get(candidate.id) ?? null;
+      if (matchedFile !== null) {
+        const fileName = matchedFile.name;
+        const mimeType = resolveMimeType(fileName, matchedFile.type);
+        newItems.push({
+          ...candidate,
+          fileReference: fileName,
+          media: {
+            fileName,
+            mimeType,
+            byteLength: matchedFile.size,
+            kind: detectMediaKind(fileName, mimeType, candidate.externalUrl),
+          },
+        });
+        mediaEntries.push({
+          itemId: candidate.id,
+          file: matchedFile,
+          mimeType,
+          fileName,
+        });
+      } else {
+        newItems.push(candidate);
+      }
+    }
+
+    if (newItems.length === 0) {
+      setImportSource(null);
+      setImportNotice(
+        `No new submissions to import (${String(skippedCount)} existing skipped).`,
+      );
+      return;
+    }
+
+    onBusyChange(true);
+    try {
+      await controller.updateItems(
+        [...snapshot.items, ...newItems],
+        mediaEntries,
+      );
+      setImportSource(null);
+      const skippedSuffix =
+        skippedCount > 0 ? `, ${String(skippedCount)} existing skipped` : "";
+      const fileSuffix =
+        mediaEntries.length > 0
+          ? `, ${String(mediaEntries.length)} files attached`
+          : "";
+      setImportNotice(
+        `Imported ${String(newItems.length)} new submissions${fileSuffix}${skippedSuffix}.`,
+      );
+    } catch (error: unknown) {
+      onActionError(toErrorMessage(error));
+    } finally {
+      onBusyChange(false);
+    }
+  };
+
+  const handleExport = async (format: TabularExportFormat): Promise<void> => {
+    onClearFeedback();
+    setIsExporting(true);
+    try {
+      await exportSubmissionsTabular(
+        snapshot.items,
+        format,
+        `${snapshot.config.roomId}-submissions`,
+      );
+      setExportOpen(false);
+    } catch (error: unknown) {
+      onActionError(toErrorMessage(error));
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const normalizedSubmissionQuery = submissionSearch.trim().toLowerCase();
   const isSearchActive = normalizedSubmissionQuery.length > 0;
   const isCustomSort = !(
@@ -344,7 +476,64 @@ export function ManageSubmissionsTab({
 
   return (
     <div className="space-y-4">
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".xlsx,.csv"
+        className="hidden"
+        onChange={(event) => {
+          void handleImportFile(event);
+        }}
+      />
+
+      {importNotice !== null && (
+        <div role="status" className="alert alert-info text-xs py-2">
+          <span>{importNotice}</span>
+        </div>
+      )}
+
       <TableToolbar
+        rightExtra={
+          <>
+            <TooltipWrapper
+              text={!isGradingLocked ? IMPORT_LOCKED_TOOLTIP : undefined}
+              focusable={!isGradingLocked}
+            >
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                disabled={isBusy || !isGradingLocked}
+                title={!isGradingLocked ? IMPORT_LOCKED_TOOLTIP : undefined}
+                onClick={() => {
+                  onClearFeedback();
+                  importInputRef.current?.click();
+                }}
+              >
+                Import
+              </button>
+            </TooltipWrapper>
+            <TooltipWrapper
+              text={
+                snapshot.items.length === 0
+                  ? "Add at least one submission first."
+                  : undefined
+              }
+              focusable={snapshot.items.length === 0}
+            >
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                disabled={isBusy || snapshot.items.length === 0}
+                onClick={() => {
+                  onClearFeedback();
+                  setExportOpen(true);
+                }}
+              >
+                Export
+              </button>
+            </TooltipWrapper>
+          </>
+        }
         addButton={{
           onClick: () => {
             onClearFeedback();
@@ -628,6 +817,29 @@ export function ManageSubmissionsTab({
         }}
         onCancel={() => {
           setRestoreItem(null);
+        }}
+      />
+
+      <SubmissionImportModal
+        source={importSource}
+        idPrefix="manage-submission"
+        noticeMessage="Only submissions with new IDs will be appended. Existing submissions, reviews, and disqualification states will remain unchanged."
+        isBusy={isBusy}
+        onApply={handleApplyImport}
+        onClose={() => {
+          setImportSource(null);
+        }}
+      />
+
+      <TabularExportModal
+        open={exportOpen}
+        title="Export Submissions"
+        isExporting={isExporting}
+        onExport={(format) => {
+          void handleExport(format);
+        }}
+        onClose={() => {
+          setExportOpen(false);
         }}
       />
     </div>
