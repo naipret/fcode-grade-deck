@@ -18,7 +18,7 @@ export const RULE_HELP_TEXT = {
   criterionDiffThreshold:
     "Difference between the highest and lowest scores on one rubric criterion. An item reaches this warning threshold when any criterion does.",
   diffRowHighlight:
-    "Controls when submission rows receive a yellow background highlight based on score spread.",
+    "Controls when submission rows receive a yellow background highlight based on score diff.",
   alertRowHighlight:
     "Controls when submission rows receive a red background highlight for disqualified or failing submissions.",
   lockTimeoutSeconds:

@@ -33,10 +33,10 @@ import { HomePage } from "./HomePage";
 import { HostSetupWizard } from "./HostSetupWizard";
 import { RoomWorkspacePage } from "./RoomWorkspacePage";
 import {
+  buildRoomHash,
   navigateToHash,
   parseAppHash,
   type AppRoute,
-  type RoomRouteSection,
 } from "./RouterHelper";
 
 /**
@@ -163,13 +163,15 @@ export function App(): ReactElement {
     }
   };
 
-  const navigateRoomSection = (section: RoomRouteSection): void => {
+  const navigateRoomSection = (
+    section: "dashboard" | "diff" | "manage",
+  ): void => {
     if (route.name !== "room") {
       return;
     }
-    const base = `/room/${encodeURIComponent(route.roomId)}`;
-    const suffix = section === "dashboard" ? "" : `/${section}`;
-    navigateToHash(`${base}${suffix}`);
+    navigateToHash(
+      buildRoomHash(route.roomId, section, undefined, route.rawQuery),
+    );
     setMobileDrawerOpen(false);
   };
 
@@ -369,7 +371,7 @@ export function App(): ReactElement {
                 </span>
                 <span
                   className={`badge badge-sm shrink-0 ${
-                    isHost ? "badge-primary" : "badge-outline"
+                    isHost ? "badge-secondary" : "badge-outline"
                   }`}
                 >
                   {isHost ? "Host" : "Judge"}
@@ -459,6 +461,8 @@ export function App(): ReactElement {
               controller={controller}
               roomId={route.roomId}
               routeSection={route.section}
+              routeItemId={route.itemId}
+              routeQuery={route.rawQuery}
               judgeName={judgeName}
               judgeId={judgeId}
               networkConfig={route.networkConfig}

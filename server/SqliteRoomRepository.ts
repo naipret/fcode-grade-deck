@@ -19,6 +19,8 @@ import {
   computeGradeTotal,
   hasRequiredComment,
   reconcileGradesForRubricUpdate,
+  requiresGradingLockForItemsUpdate,
+  requiresGradingLockForRubricUpdate,
   resolveJudgeKey,
   sanitizeCriterionComments,
   validateGradeScores,
@@ -308,10 +310,15 @@ export class SqliteRoomRepository {
     rescaleMode: RubricRescaleMode = "clamp",
   ): RoomSnapshot {
     const existing = this.requireSnapshot(roomId);
-    if (existing.config.rules.gradingLocked !== true) {
-      throw new Error("Lock grading before editing the rubric.");
-    }
     const validated = validateRubricUpdate(existing.config.rubric, rubric);
+    if (
+      existing.config.rules.gradingLocked !== true &&
+      requiresGradingLockForRubricUpdate(existing.config.rubric, validated)
+    ) {
+      throw new Error(
+        "Lock grading before adding, deleting, or changing criterion score bounds.",
+      );
+    }
     const updatedGrades = reconcileGradesForRubricUpdate(
       existing.grades,
       existing.config.rubric,
@@ -347,6 +354,12 @@ export class SqliteRoomRepository {
       if (!incomingIds.has(currentItem.id)) {
         throw new Error("Existing submissions cannot be deleted mid-session.");
       }
+    }
+    if (
+      existing.config.rules.gradingLocked !== true &&
+      requiresGradingLockForItemsUpdate(existing.items, items)
+    ) {
+      throw new Error("Lock grading before adding a submission.");
     }
     const existingById = new Map(existing.items.map((item) => [item.id, item]));
     const mergedItems: SubmissionItem[] = items.map((item) => {
@@ -679,10 +692,7 @@ export class SqliteRoomRepository {
     itemId: string,
     gradeId: string,
   ): RoomSnapshot {
-    const snapshot = this.requireSnapshot(roomId);
-    if (snapshot.config.rules.gradingLocked !== true) {
-      throw new Error("Lock grading before deleting a review.");
-    }
+    this.requireSnapshot(roomId);
     this.db
       .prepare(
         "DELETE FROM grades WHERE room_id = ? AND item_id = ? AND grade_id = ?",

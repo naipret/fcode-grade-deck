@@ -17,22 +17,18 @@ import { DiffView } from "./DiffView";
 import { GradingView } from "./GradingView";
 import { ManageView } from "./ManageView";
 import {
+  buildRoomHash,
   navigateToHash,
   type P2PNetworkConfig,
   type RoomRouteSection,
 } from "./RouterHelper";
 
-type WorkspaceSubView =
-  | { kind: "dashboard" }
-  | { kind: "grading"; itemId: string }
-  | { kind: "item_diff"; itemId: string }
-  | { kind: "global_diff" }
-  | { kind: "manage" };
-
 interface RoomWorkspacePageProps {
   controller: RoomController;
   roomId: string;
   routeSection: RoomRouteSection;
+  routeItemId?: string;
+  routeQuery?: string;
   judgeName: string;
   judgeId: string;
   networkConfig?: P2PNetworkConfig;
@@ -54,6 +50,8 @@ export function RoomWorkspacePage({
   controller,
   roomId,
   routeSection,
+  routeItemId,
+  routeQuery,
   judgeName,
   judgeId,
   networkConfig,
@@ -68,16 +66,9 @@ export function RoomWorkspacePage({
   );
   const [lastController, setLastController] =
     useState<RoomController>(controller);
-  const [subView, setSubView] = useState<WorkspaceSubView>({
-    kind:
-      routeSection === "diff"
-        ? "global_diff"
-        : routeSection === "manage"
-          ? "manage"
-          : "dashboard",
-  });
-  const [lastRouteSection, setLastRouteSection] =
-    useState<RoomRouteSection>(routeSection);
+  const [returnSection, setReturnSection] = useState<"dashboard" | "diff">(
+    "dashboard",
+  );
   const [roomPasswordInput, setRoomPasswordInput] = useState<string>("");
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
@@ -88,41 +79,39 @@ export function RoomWorkspacePage({
     setConnectionStatus(controller.getConnectionStatus());
   }
 
-  if (routeSection !== lastRouteSection) {
-    setLastRouteSection(routeSection);
-    setSubView({
-      kind:
-        routeSection === "diff"
-          ? "global_diff"
-          : routeSection === "manage"
-            ? "manage"
-            : "dashboard",
-    });
-  }
-
-  if (
-    snapshot !== null &&
-    (subView.kind === "grading" || subView.kind === "item_diff") &&
-    !snapshot.items.some((entry) => entry.id === subView.itemId)
-  ) {
-    setSubView({ kind: "dashboard" });
-  }
+  const navigateSection = (
+    section: RoomRouteSection,
+    itemId?: string,
+  ): void => {
+    navigateToHash(buildRoomHash(roomId, section, itemId, routeQuery));
+  };
 
   useEffect(() => {
-    if (subView.kind === "grading") {
+    if (
+      snapshot !== null &&
+      routeItemId !== undefined &&
+      (routeSection === "grade" || routeSection === "diff") &&
+      !snapshot.items.some((entry) => entry.id === routeItemId)
+    ) {
+      navigateToHash(buildRoomHash(roomId, "dashboard", undefined, routeQuery));
+    }
+  }, [roomId, routeItemId, routeQuery, routeSection, snapshot]);
+
+  useEffect(() => {
+    if (routeSection === "grade") {
       onActiveSectionChange("grading");
       return;
     }
-    if (subView.kind === "item_diff" || subView.kind === "global_diff") {
+    if (routeSection === "diff") {
       onActiveSectionChange("diff");
       return;
     }
-    if (subView.kind === "manage") {
+    if (routeSection === "manage") {
       onActiveSectionChange("manage");
       return;
     }
     onActiveSectionChange("dashboard");
-  }, [onActiveSectionChange, subView.kind]);
+  }, [onActiveSectionChange, routeSection]);
 
   useEffect(() => {
     let active = true;
@@ -317,10 +306,8 @@ export function RoomWorkspacePage({
     );
   };
 
-  if (subView.kind === "grading") {
-    const activeItem = snapshot.items.find(
-      (entry) => entry.id === subView.itemId,
-    );
+  if (routeSection === "grade" && routeItemId !== undefined) {
+    const activeItem = snapshot.items.find((entry) => entry.id === routeItemId);
     if (activeItem !== undefined) {
       return (
         <div className="flex flex-col gap-3 lg:h-[calc(100vh-5.5rem)]">
@@ -334,10 +321,10 @@ export function RoomWorkspacePage({
             judgeId={judgeId}
             isHost={isHost}
             onFinished={() => {
-              setSubView({ kind: "dashboard" });
+              navigateSection(returnSection);
             }}
             onCancel={() => {
-              setSubView({ kind: "dashboard" });
+              navigateSection(returnSection);
             }}
           />
         </div>
@@ -345,7 +332,7 @@ export function RoomWorkspacePage({
     }
   }
 
-  if (subView.kind === "manage") {
+  if (routeSection === "manage") {
     return (
       <>
         {renderWorkspaceBanners()}
@@ -359,17 +346,15 @@ export function RoomWorkspacePage({
             onSessionStateChange(true);
           }}
           onBackToDashboard={() => {
-            setSubView({ kind: "dashboard" });
+            navigateSection("dashboard");
           }}
         />
       </>
     );
   }
 
-  if (subView.kind === "item_diff") {
-    const activeItem = snapshot.items.find(
-      (entry) => entry.id === subView.itemId,
-    );
+  if (routeSection === "diff" && routeItemId !== undefined) {
+    const activeItem = snapshot.items.find((entry) => entry.id === routeItemId);
     if (activeItem !== undefined) {
       return (
         <>
@@ -383,13 +368,15 @@ export function RoomWorkspacePage({
             judgeId={judgeId}
             isHost={isHost}
             onSelectItem={(item) => {
-              setSubView({ kind: "item_diff", itemId: item.id });
+              setReturnSection("diff");
+              navigateSection("diff", item.id);
             }}
             onRegradeItem={(item) => {
-              setSubView({ kind: "grading", itemId: item.id });
+              setReturnSection("diff");
+              navigateSection("grade", item.id);
             }}
             onBackToDashboard={() => {
-              setSubView({ kind: "dashboard" });
+              navigateSection(returnSection);
             }}
           />
         </>
@@ -397,7 +384,7 @@ export function RoomWorkspacePage({
     }
   }
 
-  if (subView.kind === "global_diff") {
+  if (routeSection === "diff") {
     return (
       <>
         {renderWorkspaceBanners()}
@@ -409,13 +396,15 @@ export function RoomWorkspacePage({
           judgeId={judgeId}
           isHost={isHost}
           onSelectItem={(item) => {
-            setSubView({ kind: "item_diff", itemId: item.id });
+            setReturnSection("diff");
+            navigateSection("diff", item.id);
           }}
           onRegradeItem={(item) => {
-            setSubView({ kind: "grading", itemId: item.id });
+            setReturnSection("diff");
+            navigateSection("grade", item.id);
           }}
           onBackToDashboard={() => {
-            setSubView({ kind: "dashboard" });
+            navigateSection("dashboard");
           }}
         />
       </>
@@ -432,10 +421,12 @@ export function RoomWorkspacePage({
         judgeId={judgeId}
         isHost={isHost}
         onStartGradingItem={(item) => {
-          setSubView({ kind: "grading", itemId: item.id });
+          setReturnSection("dashboard");
+          navigateSection("grade", item.id);
         }}
         onOpenItemDiff={(item) => {
-          setSubView({ kind: "item_diff", itemId: item.id });
+          setReturnSection("dashboard");
+          navigateSection("diff", item.id);
         }}
         onLeaveRoom={() => {
           setConfirmLeaveOpen(true);

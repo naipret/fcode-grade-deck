@@ -8,6 +8,7 @@ import type {
   RoomSnapshot,
   Rubric,
   RubricRescaleMode,
+  SubmissionItem,
 } from "../model/DomainTypes";
 
 /**
@@ -553,6 +554,61 @@ export function validateRubricUpdate(
     id: existing.id,
     criteria: nextCriteria,
   };
+}
+
+/**
+ * Checks whether a rubric update introduces structural changes requiring an active grading lock.
+ *
+ * @param existing current room rubric
+ * @param next candidate updated rubric
+ * @returns true when criteria are added, deleted, or have modified score bounds
+ */
+export function requiresGradingLockForRubricUpdate(
+  existing: Rubric,
+  next: Rubric,
+): boolean {
+  if (existing.criteria.length !== next.criteria.length) {
+    return true;
+  }
+  const existingById = new Map(
+    existing.criteria.map((criterion) => [criterion.id, criterion]),
+  );
+  for (const nextCriterion of next.criteria) {
+    const previous = existingById.get(nextCriterion.id);
+    if (previous === undefined) {
+      return true;
+    }
+    if (
+      previous.minScore !== nextCriterion.minScore ||
+      previous.maxScore !== nextCriterion.maxScore
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks whether a submission list update adds or removes submissions, requiring an active grading lock.
+ *
+ * @param existing current room submissions
+ * @param next candidate updated submissions
+ * @returns true when any submission is added or removed
+ */
+export function requiresGradingLockForItemsUpdate(
+  existing: readonly SubmissionItem[],
+  next: readonly SubmissionItem[],
+): boolean {
+  if (existing.length !== next.length) {
+    return true;
+  }
+  const existingIds = new Set(existing.map((item) => item.id));
+  for (const item of next) {
+    if (!existingIds.has(item.id)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

@@ -19,7 +19,7 @@ export interface P2PNetworkConfig {
 /**
  * Active section within a room workspace hash route.
  */
-export type RoomRouteSection = "dashboard" | "diff" | "manage";
+export type RoomRouteSection = "dashboard" | "diff" | "manage" | "grade";
 
 /**
  * Parsed hash route variants supported by the application.
@@ -31,6 +31,8 @@ export type AppRoute =
       name: "room";
       roomId: string;
       section: RoomRouteSection;
+      itemId?: string;
+      rawQuery?: string;
       networkConfig?: P2PNetworkConfig;
     };
 
@@ -45,27 +47,67 @@ export function parseAppHash(hash: string): AppRoute {
   if (normalized === "/create" || normalized === "/host") {
     return { name: "create" };
   }
-  const roomMatch = /^\/room\/([^/?#]+)(?:\/(diff|manage))?(?:\?([^#]*))?/.exec(
-    normalized,
-  );
+  const roomMatch =
+    /^\/room\/([^/?#]+)(?:\/(diff|manage|grade)(?:\/([^/?#]+))?)?(?:\?([^#]*))?/.exec(
+      normalized,
+    );
   if (roomMatch?.[1] !== undefined) {
-    const configValue = new URLSearchParams(roomMatch[3] ?? "").get("cfg");
+    const rawQuery = roomMatch[4] ?? "";
+    const configValue = new URLSearchParams(rawQuery).get("cfg");
     const networkConfig =
       configValue === null ? null : decodeP2PNetworkConfig(configValue);
+    const rawSection = roomMatch[2];
+    const rawItemId = roomMatch[3];
     const section: RoomRouteSection =
-      roomMatch[2] === "diff"
+      rawSection === "diff"
         ? "diff"
-        : roomMatch[2] === "manage"
+        : rawSection === "manage"
           ? "manage"
-          : "dashboard";
+          : rawSection === "grade" && rawItemId !== undefined
+            ? "grade"
+            : "dashboard";
+    const itemId =
+      (section === "diff" || section === "grade") && rawItemId !== undefined
+        ? decodeURIComponent(rawItemId)
+        : undefined;
     return {
       name: "room",
       roomId: decodeURIComponent(roomMatch[1]),
       section,
+      ...(itemId !== undefined ? { itemId } : {}),
+      ...(rawQuery.length > 0 ? { rawQuery } : {}),
       ...(networkConfig !== null ? { networkConfig } : {}),
     };
   }
   return { name: "home" };
+}
+
+/**
+ * Builds a room workspace hash path while preserving optional item targets and query parameters.
+ *
+ * @param roomId room identifier
+ * @param section target workspace section
+ * @param itemId optional item identifier for diff or grade routes
+ * @param rawQuery optional raw query string without leading question mark
+ * @returns route path beginning with slash
+ */
+export function buildRoomHash(
+  roomId: string,
+  section: RoomRouteSection,
+  itemId?: string,
+  rawQuery?: string,
+): string {
+  const base = `/room/${encodeURIComponent(roomId)}`;
+  const path =
+    section === "dashboard"
+      ? base
+      : itemId !== undefined
+        ? `${base}/${section}/${encodeURIComponent(itemId)}`
+        : `${base}/${section}`;
+  if (rawQuery !== undefined && rawQuery.length > 0) {
+    return `${path}?${rawQuery}`;
+  }
+  return path;
 }
 
 /**

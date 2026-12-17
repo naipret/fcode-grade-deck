@@ -14,6 +14,8 @@ import {
   filterSnapshotForViewer,
   hasRequiredComment,
   reconcileGradesForRubricUpdate,
+  requiresGradingLockForItemsUpdate,
+  requiresGradingLockForRubricUpdate,
   resolveJudgeKey,
   sanitizeCriterionComments,
   validateGradeScores,
@@ -432,10 +434,15 @@ export class P2PRoomTransport implements IRoomTransport {
     rescaleMode: RubricRescaleMode = "clamp",
   ): Promise<RoomSnapshot> {
     const current = this.requireHostSnapshot();
-    if (current.config.rules.gradingLocked !== true) {
-      throw new Error("Lock grading before editing the rubric.");
-    }
     const validated = validateRubricUpdate(current.config.rubric, rubric);
+    if (
+      current.config.rules.gradingLocked !== true &&
+      requiresGradingLockForRubricUpdate(current.config.rubric, validated)
+    ) {
+      throw new Error(
+        "Lock grading before adding, deleting, or changing criterion score bounds.",
+      );
+    }
     current.grades = reconcileGradesForRubricUpdate(
       current.grades,
       current.config.rubric,
@@ -461,6 +468,12 @@ export class P2PRoomTransport implements IRoomTransport {
       if (!incomingIds.has(existing.id)) {
         throw new Error("Existing submissions cannot be deleted mid-session.");
       }
+    }
+    if (
+      current.config.rules.gradingLocked !== true &&
+      requiresGradingLockForItemsUpdate(current.items, items)
+    ) {
+      throw new Error("Lock grading before adding a submission.");
     }
     const existingById = new Map(
       current.items.map((existing) => [existing.id, existing]),
@@ -779,9 +792,6 @@ export class P2PRoomTransport implements IRoomTransport {
     gradeId: string,
   ): Promise<RoomSnapshot> {
     const current = this.requireHostSnapshot();
-    if (current.config.rules.gradingLocked !== true) {
-      throw new Error("Lock grading before deleting a review.");
-    }
     current.grades = current.grades.filter(
       (grade) => !(grade.itemId === itemId && grade.id === gradeId),
     );

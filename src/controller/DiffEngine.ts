@@ -241,3 +241,50 @@ function computeNumericSpread(values: readonly number[]): number {
 export function isItemDiffFlagged(diff: ItemDiffSummary): boolean {
   return diff.hasTotalDiffWarning || diff.hasCriterionDiffWarning;
 }
+
+/**
+ * Determines whether a submission row should receive the warning highlight based on room diff rules.
+ *
+ * @param diff computed item diff summary or null when fewer than two reviews exist
+ * @param rules active room rules
+ * @returns true when the row matches the configured diff highlight rule
+ */
+export function shouldHighlightDiffRow(
+  diff: ItemDiffSummary | null,
+  rules: RoomRules,
+): boolean {
+  if (diff === null) {
+    return false;
+  }
+  const mode = rules.diffRowHighlight;
+  if (mode === "none") {
+    return false;
+  }
+  if (mode === "total") {
+    return diff.hasTotalDiffWarning;
+  }
+  return diff.hasTotalDiffWarning || diff.hasCriterionDiffWarning;
+}
+
+/**
+ * Determines whether a submission row should receive the alert highlight based on disqualification or failure status.
+ *
+ * @param isDisqualified whether the submission is disqualified
+ * @param passStatus pass evaluation result or null when pending
+ * @param rules active room rules
+ * @returns true when the row matches the configured alert highlight rule
+ */
+export function shouldHighlightAlertRow(
+  isDisqualified: boolean,
+  passStatus: boolean | null,
+  rules: RoomRules,
+): boolean {
+  const mode = rules.alertRowHighlight;
+  if (mode === "none") {
+    return false;
+  }
+  if (mode === "disqualified") {
+    return isDisqualified;
+  }
+  return isDisqualified || passStatus === false;
+}

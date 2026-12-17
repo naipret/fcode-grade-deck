@@ -214,6 +214,7 @@ export class HttpRoomTransport implements IRoomTransport {
     const fresh = await this.fetchRoomSnapshot(roomId, token);
     if (fresh !== null) {
       this.snapshot = fresh;
+      this.emitSnapshot();
     }
     if (this.snapshot === null) {
       throw new Error("Room state is unavailable.");

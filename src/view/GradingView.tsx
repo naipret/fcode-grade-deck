@@ -94,14 +94,8 @@ function buildInitialScores(
       restoredDraft: false,
     };
   }
-  const defaults: Record<string, number> = {};
-  if (snapshot.config.rules.allowBlankScores !== true) {
-    for (const criterion of snapshot.config.rubric.criteria) {
-      defaults[criterion.id] = 0;
-    }
-  }
   return {
-    scores: defaults,
+    scores: {},
     comment: "",
     criterionComments: {},
     restoredDraft: false,
@@ -113,7 +107,6 @@ function getCriterionScoreError(
   draftValue: string | undefined,
   currentScore: number | undefined,
   allowNegativeScores: boolean,
-  allowBlankScores: boolean,
 ): string | null {
   const effectiveMin = allowNegativeScores
     ? criterion.minScore
@@ -123,27 +116,17 @@ function getCriterionScoreError(
       return "Enter a valid number.";
     }
     if (draftValue === "") {
-      if (allowBlankScores) {
-        return null;
-      }
-      if (effectiveMin !== null && 0 < effectiveMin) {
-        return `Must be between ${String(effectiveMin)} and ${String(criterion.maxScore)}.`;
-      }
       return null;
     }
   }
-  if (
-    allowBlankScores &&
-    currentScore === undefined &&
-    draftValue === undefined
-  ) {
+  if (currentScore === undefined && draftValue === undefined) {
     return null;
   }
   const numericValue =
     draftValue !== undefined && draftValue !== ""
       ? Number(draftValue)
-      : (currentScore ?? 0);
-  if (!Number.isFinite(numericValue)) {
+      : currentScore;
+  if (numericValue === undefined || !Number.isFinite(numericValue)) {
     return "Enter a valid number.";
   }
   if (effectiveMin !== null && numericValue < effectiveMin) {
@@ -226,6 +209,8 @@ export function GradingView({
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
   const hasUnsavedChangesRef = useRef<boolean>(false);
+  const lockHeldRef = useRef<boolean>(false);
+  const lockReleasedRef = useRef<boolean>(false);
 
   useEffect(() => {
     hasUnsavedChangesRef.current = hasUnsavedChanges;
@@ -267,15 +252,24 @@ export function GradingView({
     let active = true;
 
     if (!isConcurrentMode && !isItemDisqualified && !isSessionLockedForJudge) {
+      lockReleasedRef.current = false;
       void controller
         .acquireLock(item.id, judgeName, judgeId)
         .then((result) => {
           if (!active) {
+            if (result.acquired && !lockReleasedRef.current) {
+              lockReleasedRef.current = true;
+              void controller
+                .releaseLock(item.id, judgeName, false, judgeId)
+                .catch(() => undefined);
+            }
             return;
           }
           if (result.acquired) {
+            lockHeldRef.current = true;
             setLockState({ status: "held" });
           } else {
+            lockHeldRef.current = false;
             setLockState({
               status: "conflict",
               holder: result.holder,
@@ -287,6 +281,7 @@ export function GradingView({
           if (!active) {
             return;
           }
+          lockHeldRef.current = false;
           setLockState({
             status: "conflict",
             message: toErrorMessage(error),
@@ -345,6 +340,17 @@ export function GradingView({
       }
       window.removeEventListener("beforeunload", handleBeforeUnload);
       window.removeEventListener("pagehide", handlePageHide);
+      if (
+        !isConcurrentMode &&
+        lockHeldRef.current &&
+        !lockReleasedRef.current
+      ) {
+        lockHeldRef.current = false;
+        lockReleasedRef.current = true;
+        void controller
+          .releaseLock(item.id, judgeName, false, judgeId)
+          .catch(() => undefined);
+      }
     };
   }, [
     controller,
@@ -423,7 +429,6 @@ export function GradingView({
         scoreDrafts[criterion.id],
         scores[criterion.id],
         snapshot.config.rules.allowNegativeScores,
-        allowBlankScores,
       );
       if (error !== null) {
         errors[criterion.id] = error;
@@ -431,7 +436,6 @@ export function GradingView({
     }
     return errors;
   }, [
-    allowBlankScores,
     scoreDrafts,
     scores,
     snapshot.config.rubric.criteria,
@@ -447,6 +451,8 @@ export function GradingView({
     [scores, snapshot.config.rubric.criteria],
   );
   const hasNoScoredCriteria = allowBlankScores && scoredCount === 0;
+  const hasMissingRequiredScores =
+    !allowBlankScores && scoredCount < snapshot.config.rubric.criteria.length;
   const hasScoreErrors = Object.keys(scoreErrorsByCriterionId).length > 0;
   const hasCommentLengthError =
     comment.length > MAX_COMMENT_LENGTH ||
@@ -466,7 +472,8 @@ export function GradingView({
     !hasScoreErrors &&
     !hasCommentLengthError &&
     !missingRequiredComment &&
-    !hasNoScoredCriteria;
+    !hasNoScoredCriteria &&
+    !hasMissingRequiredScores;
 
   const disabledSaveReason = isItemDisqualified
     ? "This submission has been disqualified."
@@ -478,11 +485,13 @@ export function GradingView({
           ? "Fix invalid criterion scores before saving."
           : hasNoScoredCriteria
             ? "Score at least one criterion before saving."
-            : missingRequiredComment
-              ? "Enter an overall comment or at least one criterion note."
-              : hasCommentLengthError
-                ? "Shorten comments that exceed the character limit."
-                : undefined;
+            : hasMissingRequiredScores
+              ? "Score every criterion before saving."
+              : missingRequiredComment
+                ? "Enter an overall comment or at least one criterion note."
+                : hasCommentLengthError
+                  ? "Shorten comments that exceed the character limit."
+                  : undefined;
 
   const submitEvaluation = async (): Promise<void> => {
     if (isItemDisqualified) {
@@ -495,6 +504,10 @@ export function GradingView({
     }
     if (hasNoScoredCriteria) {
       setSaveError("Score at least one criterion before saving.");
+      return;
+    }
+    if (hasMissingRequiredScores) {
+      setSaveError("Score every criterion before saving.");
       return;
     }
     if (hasScoreErrors) {
@@ -526,6 +539,8 @@ export function GradingView({
         comment,
         criterionComments: sanitizedCriterionComments,
       });
+      lockReleasedRef.current = true;
+      lockHeldRef.current = false;
       setHasUnsavedChanges(false);
       onFinished();
     } catch (error: unknown) {
@@ -553,6 +568,8 @@ export function GradingView({
   };
 
   const handleCancelAndRelease = async (): Promise<void> => {
+    lockReleasedRef.current = true;
+    lockHeldRef.current = false;
     if (isConcurrentMode) {
       onCancel();
       return;
@@ -896,11 +913,7 @@ export function GradingView({
                                 [criterion.id]: "",
                               }));
                               setHasUnsavedChanges(true);
-                              if (allowBlankScores) {
-                                handleCriterionScoreClear(criterion);
-                              } else {
-                                handleCriterionScoreChange(criterion, 0);
-                              }
+                              handleCriterionScoreClear(criterion);
                               return;
                             }
                             if (raw === "-" || raw === "." || raw === "-.") {
