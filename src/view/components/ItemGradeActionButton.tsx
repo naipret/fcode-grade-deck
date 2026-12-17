@@ -24,7 +24,9 @@ export function ItemGradeActionButton({
     <TooltipWrapper text={title} focusable={disabled}>
       <button
         type="button"
-        className="btn btn-xs btn-primary w-14"
+        className={`btn btn-xs w-14 ${
+          hasExistingGrade ? "btn-outline" : "btn-primary"
+        }`}
         disabled={disabled}
         title={title}
         onClick={onClick}
