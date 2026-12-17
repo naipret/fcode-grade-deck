@@ -60,7 +60,7 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
         .getByRole("button", { name: "Lock Grading" })
         .click();
       await expect(
-        page.getByText("Grading is now locked for judges."),
+        page.getByRole("button", { name: "Unlock Grading" }),
       ).toBeVisible();
 
       await page.getByRole("button", { name: "Submissions" }).click();
@@ -73,7 +73,7 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       ).toBeVisible();
       await expect(
         page.getByText(
-          /Permanently delete submission "Alpha Applicant" \(SUB-1\) and 1 existing review\?/,
+          /Delete submission "Alpha Applicant" \(SUB-1\)\? 1 existing review will also be permanently deleted\./,
         ),
       ).toBeVisible();
       await page
@@ -81,7 +81,6 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
         .getByRole("button", { name: "Delete" })
         .click();
 
-      await expect(page.getByText("Deleted submission SUB-1.")).toBeVisible();
       await expect(page.locator("tr", { hasText: "SUB-1" })).toHaveCount(0);
 
       await page.getByRole("button", { name: "Rubric", exact: true }).click();
@@ -93,27 +92,29 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       await firstCriterionRow.getByRole("button", { name: "Edit" }).click();
       const editCriterionDialog = page.locator("dialog[open]");
       await editCriterionDialog
-        .locator("#criterion-modal-name")
+        .locator("#manage-criterion-name")
         .fill("Clarified Criterion");
       await editCriterionDialog
-        .locator("#criterion-modal-notes")
+        .locator("#manage-criterion-notes")
         .fill("Updated evaluator note");
       await editCriterionDialog
         .getByRole("button", { name: "Update", exact: true })
         .click();
-      await page.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(page.getByText("Rubric updated.")).toBeVisible();
+      await expect(editCriterionDialog).toHaveCount(0);
+      await expect(
+        page.locator("tbody tr", { hasText: "Clarified Criterion" }),
+      ).toBeVisible();
 
       await page.getByRole("button", { name: "Unlock Grading" }).click();
       await expect(
-        page.getByText("Grading is now unlocked for judges."),
+        page.getByRole("button", { name: "Lock Grading" }),
       ).toBeVisible();
 
       await page.getByRole("button", { name: "Dashboard" }).click();
       await expect(page.locator("tr", { hasText: "SUB-1" })).toHaveCount(0);
 
       const sub2Row = page.locator("tr", { hasText: "SUB-2" });
-      await sub2Row.getByRole("button", { name: "Disqualify" }).click();
+      await sub2Row.getByRole("button", { name: "Disq", exact: true }).click();
       const disqualifyDialog = page.locator("dialog[open]");
       await expect(
         disqualifyDialog.getByRole("button", { name: "Absent" }),
@@ -122,7 +123,7 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       await disqualifyDialog
         .getByRole("button", { name: "Disqualify" })
         .click();
-      await expect(sub2Row.getByText("Disqualified")).toBeVisible();
+      await expect(sub2Row.getByText("DISQ", { exact: true })).toBeVisible();
       await expect(
         sub2Row.getByRole("button", { name: "Grade" }),
       ).toBeDisabled();
@@ -130,12 +131,12 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
         sub2Row.getByRole("button", { name: "Grade" }),
       ).toHaveAttribute("title", "This submission has been disqualified.");
 
-      await sub2Row.getByRole("button", { name: "Restore" }).click();
+      await sub2Row.getByRole("button", { name: "Undo", exact: true }).click();
       await page
         .locator("dialog[open]")
         .getByRole("button", { name: "Restore" })
         .click();
-      await expect(sub2Row.getByText("Disqualified")).toHaveCount(0);
+      await expect(sub2Row.getByText("DISQ", { exact: true })).toHaveCount(0);
 
       await openItemGrading(page, "SUB-2");
       await expect(page.getByText("Clarified Criterion")).toBeVisible();
@@ -251,23 +252,45 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
         .getByRole("button", { name: "Edit" })
         .click();
       const editBoundsDialog = hostPage.locator("dialog[open]");
-      const maxInput = editBoundsDialog.locator("#criterion-modal-max");
+      const maxInput = editBoundsDialog.locator("#manage-criterion-max");
       await maxInput.fill("40");
+      await expect(
+        editBoundsDialog.getByLabel("Scale proportionally", { exact: false }),
+      ).toBeChecked();
       await editBoundsDialog
         .getByRole("button", { name: "Update", exact: true })
         .click();
-      await hostPage.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(editBoundsDialog).toHaveCount(0);
 
-      const rescaleDialog = hostPage.locator("dialog[open]");
-      await expect(rescaleDialog).toContainText("Adjust Existing Scores");
-      await expect(
-        rescaleDialog.getByLabel("Scale proportionally", { exact: false }),
-      ).toBeChecked();
-      await rescaleDialog.getByRole("button", { name: "Apply" }).click();
-      await expect(hostPage.getByText("Rubric updated.")).toBeVisible();
+      await hostPage.getByRole("button", { name: "Add", exact: true }).click();
+      const addCriterionDialog = hostPage.locator("dialog[open]");
+      await addCriterionDialog
+        .locator("#manage-criterion-name")
+        .fill("Presentation");
+      await addCriterionDialog.locator("#manage-criterion-max").fill("10");
+      await addCriterionDialog
+        .getByRole("button", { name: "Add", exact: true })
+        .click();
+      await expect(addCriterionDialog).toHaveCount(0);
 
       await hostPage.getByRole("button", { name: "Unlock Grading" }).click();
+      await hostPage
+        .getByRole("button", { name: "Move Presentation up" })
+        .click();
+      await expect(hostPage.locator("tbody tr").first()).toContainText(
+        "Presentation",
+      );
+
+      await hostPage.getByRole("button", { name: "Submissions" }).click();
+      await hostPage.getByRole("button", { name: "Move Beta Team up" }).click();
+      await expect(hostPage.locator("tbody tr").first()).toContainText(
+        "LIVE-2",
+      );
+
       await hostPage.getByRole("button", { name: "Dashboard" }).click();
+      await expect(hostPage.locator("tbody tr").first()).toContainText(
+        "LIVE-2",
+      );
       await expect(
         hostPage.locator("tbody tr", { hasText: "LIVE-1" }),
       ).toContainText("20");
@@ -276,18 +299,28 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       await completeJudgeNameModal(judgePage, "Live Judge");
       await judgePage.locator("#direct-room-password").fill("live-room-pw");
       await judgePage.getByRole("button", { name: "Join" }).click();
-      await expect(
-        judgePage.locator("tbody tr", { hasText: "LIVE-2" }),
-      ).toBeVisible();
+      await expect(judgePage.locator("tbody tr").first()).toContainText(
+        "LIVE-2",
+      );
 
       await openItemGrading(judgePage, "LIVE-2");
+      await expect(judgePage.locator("fieldset label").first()).toHaveText(
+        "Presentation",
+      );
+      await expect(
+        judgePage.getByRole("button", { name: "Save" }),
+      ).toBeDisabled();
+      await judgePage.getByLabel("Presentation", { exact: true }).fill("5");
+      await judgePage.getByLabel("Execution", { exact: true }).fill("20");
       await expect(
         judgePage.getByRole("button", { name: "Save" }),
       ).toBeEnabled();
 
       const live2HostRow = hostPage.locator("tbody tr", { hasText: "LIVE-2" });
       await expect(live2HostRow).toContainText("Live Judge");
-      await live2HostRow.getByRole("button", { name: "Disqualify" }).click();
+      await live2HostRow
+        .getByRole("button", { name: "Disq", exact: true })
+        .click();
       await hostPage
         .locator("dialog[open]")
         .locator("#disqualify-reason-input")
@@ -296,7 +329,9 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
         .locator("dialog[open]")
         .getByRole("button", { name: "Disqualify" })
         .click();
-      await expect(live2HostRow.getByText("Disqualified")).toBeVisible();
+      await expect(
+        live2HostRow.getByText("DISQ", { exact: true }),
+      ).toBeVisible();
 
       await expect(
         judgePage.getByText(

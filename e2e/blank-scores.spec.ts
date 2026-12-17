@@ -83,7 +83,7 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
     await expect(page.locator("#manage-rule-aggregation")).toBeDisabled();
     await page.locator("#manage-rule-item-lock").selectOption("concurrent");
     await page.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText("Room settings saved.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
     await page.getByRole("button", { name: "Dashboard" }).click();
 
     const submitJudgePartial = async (
@@ -143,8 +143,8 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
 
     const hostRow = page.locator("tbody tr", { hasText: "SPLIT-1" });
     await expect(hostRow).toContainText("2 / 2");
-    await expect(hostRow).toContainText("Pending");
-    await expect(hostRow.getByText("Pending")).toHaveAttribute(
+    await expect(hostRow).toContainText("PEND");
+    await expect(hostRow.getByText("PEND", { exact: true })).toHaveAttribute(
       "title",
       "1 of 2 criteria scored",
     );
@@ -155,7 +155,7 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
 
     await expect(hostRow).toContainText("5 / 2");
     await expect(hostRow).toContainText("75");
-    await expect(hostRow).toContainText("Pass");
+    await expect(hostRow).toContainText("PASS");
     await expect(hostRow).toContainText("Judge1: 40 (1/2)");
 
     await hostRow.getByRole("button", { name: "Compare" }).click();
@@ -218,7 +218,7 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
     await page.getByRole("button", { name: "Rules" }).click();
     await page.locator("#manage-rule-item-lock").selectOption("concurrent");
     await page.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText("Room settings saved.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
     await page.getByRole("button", { name: "Dashboard" }).click();
 
     await openItemGrading(page, "DJ-1");
@@ -244,9 +244,12 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
     await expect(row).toContainText("75");
     await expect(row.locator("td").nth(5)).toHaveText("—");
 
+    await row.getByRole("button", { name: "Compare" }).click();
+    await expect(page.getByText("Total Diff: —")).toBeVisible();
     await page.locator("aside").getByRole("button", { name: "Diff" }).click();
-    const diffRow = page.locator("tbody tr", { hasText: "DJ-1" });
-    await expect(diffRow.locator("td").nth(4)).toHaveText("—");
+    await expect(
+      page.getByText("No items currently exceed disagreement thresholds."),
+    ).toBeVisible();
 
     errors.assertNoErrors();
   });

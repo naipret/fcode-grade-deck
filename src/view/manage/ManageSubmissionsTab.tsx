@@ -11,7 +11,10 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DisqualifyItemDialog } from "../components/DisqualifyItemDialog";
 import { DisqualifyToggleButton } from "../components/DisqualifyToggleButton";
 import { ReorderButtons } from "../components/ReorderButtons";
-import { SortableHeader, type SortDirection } from "../components/SortableHeader";
+import {
+  SortableHeader,
+  type SortDirection,
+} from "../components/SortableHeader";
 import {
   SubmissionFormModal,
   type SubmissionFormSubmitPayload,
@@ -101,9 +104,7 @@ export function ManageSubmissionsTab({
 
     const fileName = payload.file?.name ?? "";
     const mimeType =
-      payload.file !== null
-        ? resolveMimeType(fileName, payload.file.type)
-        : "";
+      payload.file !== null ? resolveMimeType(fileName, payload.file.type) : "";
 
     const createdItem: SubmissionItem = {
       id: payload.id,

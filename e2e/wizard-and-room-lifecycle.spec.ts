@@ -67,21 +67,25 @@ test.describe("Wizard and room lifecycle", () => {
       await page.locator("#host-room-title").fill("Validation Room");
       await page.getByRole("button", { name: "3. Rules" }).click();
       await page.getByRole("button", { name: "Launch" }).click();
-      await expect(
-        page.getByText("Enter a room password (minimum 4 characters)."),
-      ).toBeVisible();
-      await expect(
-        page.getByText("Enter a host password (minimum 4 characters)."),
-      ).toBeVisible();
+      await expect(page.locator("#host-room-password")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      await expect(page.locator("#host-host-password")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
 
       await page.locator("#host-room-password").fill("room-123");
-      await expect(
-        page.getByText("Enter a room password (minimum 4 characters)."),
-      ).toHaveCount(0);
+      await expect(page.locator("#host-room-password")).toHaveAttribute(
+        "aria-invalid",
+        "false",
+      );
       await page.locator("#host-host-password").fill("host-123");
-      await expect(
-        page.getByText("Enter a host password (minimum 4 characters)."),
-      ).toHaveCount(0);
+      await expect(page.locator("#host-host-password")).toHaveAttribute(
+        "aria-invalid",
+        "false",
+      );
 
       await page.getByRole("button", { name: "Launch" }).click();
       await expect(

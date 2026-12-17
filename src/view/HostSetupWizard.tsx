@@ -69,7 +69,10 @@ import {
   RoomRulesFormFields,
   type RoomRulesFieldValues,
 } from "./components/RoomRulesFormFields";
-import { SortableHeader, type SortDirection } from "./components/SortableHeader";
+import {
+  SortableHeader,
+  type SortDirection,
+} from "./components/SortableHeader";
 import {
   SubmissionFormModal,
   type SubmissionFormSubmitPayload,
@@ -2913,4 +2916,3 @@ function downloadTextFile(
   anchor.remove();
   URL.revokeObjectURL(url);
 }
-

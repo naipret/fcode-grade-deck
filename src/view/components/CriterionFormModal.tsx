@@ -158,259 +158,262 @@ export function CriterionFormModal({
         }
       }}
     >
-      <form onSubmit={handleSubmit} className="space-y-3">
-        {displayError !== null && (
-          <div role="alert" className="alert alert-error text-xs">
-            <span>{displayError}</span>
+      {open && (
+        <form onSubmit={handleSubmit} className="space-y-3">
+          {displayError !== null && (
+            <div role="alert" className="alert alert-error text-xs">
+              <span>{displayError}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="form-control">
+              <FormFieldHeader
+                htmlFor={`${idPrefix}-category`}
+                label="Category"
+                count={{
+                  current: values.category.length,
+                  max: MAX_CRITERION_CATEGORY_LENGTH,
+                }}
+              />
+              <input
+                id={`${idPrefix}-category`}
+                type="text"
+                className={`input input-bordered input-sm w-full ${
+                  values.category.length > MAX_CRITERION_CATEGORY_LENGTH
+                    ? "input-error"
+                    : ""
+                }`}
+                value={values.category}
+                onChange={(event) => {
+                  setValues((prev) => ({
+                    ...prev,
+                    category: event.target.value,
+                  }));
+                }}
+              />
+            </div>
+            <div className="form-control">
+              <FormFieldHeader
+                htmlFor={`${idPrefix}-name`}
+                label="Name"
+                required
+                count={{
+                  current: values.name.length,
+                  max: MAX_CRITERION_NAME_LENGTH,
+                }}
+              />
+              <input
+                id={`${idPrefix}-name`}
+                type="text"
+                className={`input input-bordered input-sm w-full ${
+                  values.name.length > MAX_CRITERION_NAME_LENGTH
+                    ? "input-error"
+                    : ""
+                }`}
+                value={values.name}
+                onChange={(event) => {
+                  setValues((prev) => ({ ...prev, name: event.target.value }));
+                }}
+                required
+              />
+            </div>
+            <div className="form-control">
+              <FormFieldHeader
+                htmlFor={`${idPrefix}-min`}
+                label="Min"
+                required
+              />
+              <TooltipWrapper
+                text={boundsLocked ? boundsLockedTooltip : undefined}
+                className="w-full"
+                focusable={boundsLocked}
+              >
+                <input
+                  id={`${idPrefix}-min`}
+                  type="text"
+                  inputMode="decimal"
+                  disabled={boundsLocked}
+                  title={boundsLocked ? boundsLockedTooltip : undefined}
+                  className={`input input-bordered input-sm font-mono text-right w-full ${
+                    parsedMin.kind === "invalid" || boundsInverted
+                      ? "input-error"
+                      : ""
+                  }`}
+                  value={values.minText}
+                  onChange={(event) => {
+                    const raw = event.target.value.trim();
+                    if (
+                      raw !== "" &&
+                      raw !== "?" &&
+                      raw !== "-" &&
+                      raw !== "." &&
+                      raw !== "-." &&
+                      !/^-?\d*\.?\d*$/.test(raw)
+                    ) {
+                      return;
+                    }
+                    setValues((prev) => ({ ...prev, minText: raw }));
+                  }}
+                />
+              </TooltipWrapper>
+            </div>
+            <div className="form-control">
+              <FormFieldHeader
+                htmlFor={`${idPrefix}-max`}
+                label="Max"
+                required
+              />
+              <TooltipWrapper
+                text={boundsLocked ? boundsLockedTooltip : undefined}
+                className="w-full"
+                focusable={boundsLocked}
+              >
+                <input
+                  id={`${idPrefix}-max`}
+                  type="text"
+                  inputMode="decimal"
+                  disabled={boundsLocked}
+                  title={boundsLocked ? boundsLockedTooltip : undefined}
+                  className={`input input-bordered input-sm font-mono text-right w-full ${
+                    parsedMax === null || boundsInverted ? "input-error" : ""
+                  }`}
+                  value={values.maxText}
+                  onChange={(event) => {
+                    const raw = event.target.value.trim();
+                    if (
+                      raw !== "" &&
+                      raw !== "-" &&
+                      raw !== "." &&
+                      raw !== "-." &&
+                      !/^-?\d*\.?\d*$/.test(raw)
+                    ) {
+                      return;
+                    }
+                    setValues((prev) => ({ ...prev, maxText: raw }));
+                  }}
+                />
+              </TooltipWrapper>
+            </div>
           </div>
-        )}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+          {showRescaleSelector && (
+            <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 space-y-2">
+              <div className="text-xs font-semibold">
+                Existing scores found for this criterion
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="flex items-start gap-2 p-2 rounded-md border border-base-300 bg-base-100 cursor-pointer hover:bg-base-200/50">
+                  <input
+                    type="radio"
+                    name={`${idPrefix}-rescale-mode`}
+                    className="radio radio-primary radio-xs mt-0.5"
+                    checked={rescaleMode === "scale"}
+                    onChange={() => {
+                      setRescaleMode("scale");
+                    }}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">
+                      Scale proportionally
+                    </div>
+                    <div className="text-[11px] opacity-75">
+                      Map existing scores proportionally into the updated
+                      bounds.
+                    </div>
+                  </div>
+                </label>
+                <label className="flex items-start gap-2 p-2 rounded-md border border-base-300 bg-base-100 cursor-pointer hover:bg-base-200/50">
+                  <input
+                    type="radio"
+                    name={`${idPrefix}-rescale-mode`}
+                    className="radio radio-primary radio-xs mt-0.5"
+                    checked={rescaleMode === "clamp"}
+                    onChange={() => {
+                      setRescaleMode("clamp");
+                    }}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">
+                      Clamp to new bounds
+                    </div>
+                    <div className="text-[11px] opacity-75">
+                      Keep scores unchanged unless they fall outside the new
+                      bounds.
+                    </div>
+                  </div>
+                </label>
+              </div>
+            </div>
+          )}
+
           <div className="form-control">
             <FormFieldHeader
-              htmlFor={`${idPrefix}-category`}
-              label="Category"
+              htmlFor={`${idPrefix}-description`}
+              label="Description"
               count={{
-                current: values.category.length,
-                max: MAX_CRITERION_CATEGORY_LENGTH,
+                current: values.description.length,
+                max: MAX_CRITERION_TEXT_LENGTH,
               }}
             />
-            <input
-              id={`${idPrefix}-category`}
-              type="text"
-              className={`input input-bordered input-sm w-full ${
-                values.category.length > MAX_CRITERION_CATEGORY_LENGTH
-                  ? "input-error"
+            <textarea
+              id={`${idPrefix}-description`}
+              rows={2}
+              className={`textarea textarea-bordered text-xs w-full resize-y ${
+                values.description.length > MAX_CRITERION_TEXT_LENGTH
+                  ? "textarea-error"
                   : ""
               }`}
-              value={values.category}
+              value={values.description}
               onChange={(event) => {
                 setValues((prev) => ({
                   ...prev,
-                  category: event.target.value,
+                  description: event.target.value,
                 }));
               }}
             />
           </div>
           <div className="form-control">
             <FormFieldHeader
-              htmlFor={`${idPrefix}-name`}
-              label="Name"
-              required
+              htmlFor={`${idPrefix}-notes`}
+              label="Notes"
               count={{
-                current: values.name.length,
-                max: MAX_CRITERION_NAME_LENGTH,
+                current: values.notes.length,
+                max: MAX_CRITERION_TEXT_LENGTH,
               }}
             />
-            <input
-              id={`${idPrefix}-name`}
-              type="text"
-              className={`input input-bordered input-sm w-full ${
-                values.name.length > MAX_CRITERION_NAME_LENGTH
-                  ? "input-error"
+            <textarea
+              id={`${idPrefix}-notes`}
+              rows={2}
+              className={`textarea textarea-bordered text-xs w-full resize-y ${
+                values.notes.length > MAX_CRITERION_TEXT_LENGTH
+                  ? "textarea-error"
                   : ""
               }`}
-              value={values.name}
+              value={values.notes}
               onChange={(event) => {
-                setValues((prev) => ({ ...prev, name: event.target.value }));
+                setValues((prev) => ({ ...prev, notes: event.target.value }));
               }}
-              required
             />
           </div>
-          <div className="form-control">
-            <FormFieldHeader
-              htmlFor={`${idPrefix}-min`}
-              label="Min"
-              required
-            />
-            <TooltipWrapper
-              text={boundsLocked ? boundsLockedTooltip : undefined}
-              className="w-full"
-              focusable={boundsLocked}
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline"
+              disabled={isBusy}
+              onClick={onClose}
             >
-              <input
-                id={`${idPrefix}-min`}
-                type="text"
-                inputMode="decimal"
-                disabled={boundsLocked}
-                title={boundsLocked ? boundsLockedTooltip : undefined}
-                className={`input input-bordered input-sm font-mono text-right w-full ${
-                  parsedMin.kind === "invalid" || boundsInverted
-                    ? "input-error"
-                    : ""
-                }`}
-                value={values.minText}
-                onChange={(event) => {
-                  const raw = event.target.value.trim();
-                  if (
-                    raw !== "" &&
-                    raw !== "?" &&
-                    raw !== "-" &&
-                    raw !== "." &&
-                    raw !== "-." &&
-                    !/^-?\d*\.?\d*$/.test(raw)
-                  ) {
-                    return;
-                  }
-                  setValues((prev) => ({ ...prev, minText: raw }));
-                }}
-              />
-            </TooltipWrapper>
-          </div>
-          <div className="form-control">
-            <FormFieldHeader
-              htmlFor={`${idPrefix}-max`}
-              label="Max"
-              required
-            />
-            <TooltipWrapper
-              text={boundsLocked ? boundsLockedTooltip : undefined}
-              className="w-full"
-              focusable={boundsLocked}
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn btn-sm btn-primary"
+              disabled={isBusy || hasErrors}
             >
-              <input
-                id={`${idPrefix}-max`}
-                type="text"
-                inputMode="decimal"
-                disabled={boundsLocked}
-                title={boundsLocked ? boundsLockedTooltip : undefined}
-                className={`input input-bordered input-sm font-mono text-right w-full ${
-                  parsedMax === null || boundsInverted ? "input-error" : ""
-                }`}
-                value={values.maxText}
-                onChange={(event) => {
-                  const raw = event.target.value.trim();
-                  if (
-                    raw !== "" &&
-                    raw !== "-" &&
-                    raw !== "." &&
-                    raw !== "-." &&
-                    !/^-?\d*\.?\d*$/.test(raw)
-                  ) {
-                    return;
-                  }
-                  setValues((prev) => ({ ...prev, maxText: raw }));
-                }}
-              />
-            </TooltipWrapper>
+              {isBusy ? "Saving..." : mode === "edit" ? "Update" : "Add"}
+            </button>
           </div>
-        </div>
-
-        {showRescaleSelector && (
-          <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 space-y-2">
-            <div className="text-xs font-semibold">
-              Existing scores found for this criterion
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label className="flex items-start gap-2 p-2 rounded-md border border-base-300 bg-base-100 cursor-pointer hover:bg-base-200/50">
-                <input
-                  type="radio"
-                  name={`${idPrefix}-rescale-mode`}
-                  className="radio radio-primary radio-xs mt-0.5"
-                  checked={rescaleMode === "scale"}
-                  onChange={() => {
-                    setRescaleMode("scale");
-                  }}
-                />
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold">
-                    Scale proportionally
-                  </div>
-                  <div className="text-[11px] opacity-75">
-                    Map existing scores proportionally into the updated bounds.
-                  </div>
-                </div>
-              </label>
-              <label className="flex items-start gap-2 p-2 rounded-md border border-base-300 bg-base-100 cursor-pointer hover:bg-base-200/50">
-                <input
-                  type="radio"
-                  name={`${idPrefix}-rescale-mode`}
-                  className="radio radio-primary radio-xs mt-0.5"
-                  checked={rescaleMode === "clamp"}
-                  onChange={() => {
-                    setRescaleMode("clamp");
-                  }}
-                />
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold">
-                    Clamp to new bounds
-                  </div>
-                  <div className="text-[11px] opacity-75">
-                    Keep scores unchanged unless they fall outside the new
-                    bounds.
-                  </div>
-                </div>
-              </label>
-            </div>
-          </div>
-        )}
-
-        <div className="form-control">
-          <FormFieldHeader
-            htmlFor={`${idPrefix}-description`}
-            label="Description"
-            count={{
-              current: values.description.length,
-              max: MAX_CRITERION_TEXT_LENGTH,
-            }}
-          />
-          <textarea
-            id={`${idPrefix}-description`}
-            rows={2}
-            className={`textarea textarea-bordered text-xs w-full resize-y ${
-              values.description.length > MAX_CRITERION_TEXT_LENGTH
-                ? "textarea-error"
-                : ""
-            }`}
-            value={values.description}
-            onChange={(event) => {
-              setValues((prev) => ({
-                ...prev,
-                description: event.target.value,
-              }));
-            }}
-          />
-        </div>
-        <div className="form-control">
-          <FormFieldHeader
-            htmlFor={`${idPrefix}-notes`}
-            label="Notes"
-            count={{
-              current: values.notes.length,
-              max: MAX_CRITERION_TEXT_LENGTH,
-            }}
-          />
-          <textarea
-            id={`${idPrefix}-notes`}
-            rows={2}
-            className={`textarea textarea-bordered text-xs w-full resize-y ${
-              values.notes.length > MAX_CRITERION_TEXT_LENGTH
-                ? "textarea-error"
-                : ""
-            }`}
-            value={values.notes}
-            onChange={(event) => {
-              setValues((prev) => ({ ...prev, notes: event.target.value }));
-            }}
-          />
-        </div>
-        <div className="flex justify-end gap-2 pt-2">
-          <button
-            type="button"
-            className="btn btn-sm btn-outline"
-            disabled={isBusy}
-            onClick={onClose}
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="btn btn-sm btn-primary"
-            disabled={isBusy || hasErrors}
-          >
-            {isBusy ? "Saving..." : mode === "edit" ? "Update" : "Add"}
-          </button>
-        </div>
-      </form>
+        </form>
+      )}
     </ModalDialog>
   );
 }

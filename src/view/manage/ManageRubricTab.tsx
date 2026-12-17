@@ -14,7 +14,10 @@ import {
   type CriterionFormValues,
 } from "../components/CriterionFormModal";
 import { ReorderButtons } from "../components/ReorderButtons";
-import { SortableHeader, type SortDirection } from "../components/SortableHeader";
+import {
+  SortableHeader,
+  type SortDirection,
+} from "../components/SortableHeader";
 import { toggleTableSort } from "../components/TableSortHelper";
 import { TableToolbar } from "../components/TableToolbar";
 import { TooltipWrapper } from "../components/TooltipWrapper";

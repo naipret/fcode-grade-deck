@@ -55,7 +55,7 @@ test.describe("Wave 2 score typing, criterion notes, and multi-purpose rules", (
         .locator("#manage-rule-require-comment")
         .selectOption("required");
       await page.getByRole("button", { name: "Save" }).click();
-      await expect(page.getByText("Room settings saved.")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
 
       await page.getByRole("button", { name: "Judges", exact: true }).click();
       await expect(
@@ -76,9 +76,9 @@ test.describe("Wave 2 score typing, criterion notes, and multi-purpose rules", (
 
       await page.getByRole("button", { name: "Expand", exact: true }).click();
       await expect(
-        page.getByRole("button", { name: "Show Preview" }),
+        page.getByRole("button", { name: "Split", exact: true }),
       ).toBeVisible();
-      await page.getByRole("button", { name: "Show Preview" }).click();
+      await page.getByRole("button", { name: "Split", exact: true }).click();
       await expect(
         page.getByRole("button", { name: "Expand", exact: true }),
       ).toBeVisible();
@@ -105,7 +105,6 @@ test.describe("Wave 2 score typing, criterion notes, and multi-purpose rules", (
       await page.reload();
       await page.getByLabel("Room Password").fill("wave2-room-pw");
       await page.getByRole("button", { name: "Join", exact: true }).click();
-      await openItemGrading(page, "CAND-1");
       await expect(page.getByLabel("Execution", { exact: true })).toHaveValue(
         "12",
       );
@@ -191,7 +190,9 @@ test.describe("Wave 2 score typing, criterion notes, and multi-purpose rules", (
         .locator("#manage-rule-item-lock")
         .selectOption("concurrent");
       await hostPage.getByRole("button", { name: "Save" }).click();
-      await expect(hostPage.getByText("Room settings saved.")).toBeVisible();
+      await expect(
+        hostPage.getByRole("button", { name: "Save" }),
+      ).toBeDisabled();
 
       await expect(judgePage.getByText("Locked", { exact: true })).toHaveCount(
         0,
