@@ -334,43 +334,46 @@ export function SubmissionImportModal({
                 ["externalUrl", "External URL"],
                 ["fileReference", "File Reference"],
               ] as const
-            ).map(([fieldKey, label]) => (
-              <div key={fieldKey} className="form-control">
-                <label
-                  htmlFor={`${idPrefix}-map-${fieldKey}`}
-                  className="label py-1"
-                >
-                  <span className="label-text text-xs">{label}</span>
-                </label>
-                <select
-                  id={`${idPrefix}-map-${fieldKey}`}
-                  className="select select-bordered select-sm w-full"
-                  value={mapping[fieldKey]}
-                  onChange={(event) => {
-                    const nextValue = event.target.value;
-                    setMapping((prev) => ({
-                      ...prev,
-                      [fieldKey]: nextValue,
-                    }));
-                    if (
-                      fieldKey === "fileReference" &&
-                      nextValue.length === 0
-                    ) {
-                      setFolderFiles([]);
-                      setFolderName("");
-                      setFolderSelected(false);
-                    }
-                  }}
-                >
-                  <option value="">Unmapped</option>
-                  {headers.map((header) => (
-                    <option key={header} value={header}>
-                      {header}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
+            ).map(([fieldKey, label]) => {
+              const selectId =
+                idPrefix === "submission"
+                  ? `map-${fieldKey}`
+                  : `${idPrefix}-map-${fieldKey}`;
+              return (
+                <div key={fieldKey} className="form-control">
+                  <label htmlFor={selectId} className="label py-1">
+                    <span className="label-text text-xs">{label}</span>
+                  </label>
+                  <select
+                    id={selectId}
+                    className="select select-bordered select-sm w-full"
+                    value={mapping[fieldKey]}
+                    onChange={(event) => {
+                      const nextValue = event.target.value;
+                      setMapping((prev) => ({
+                        ...prev,
+                        [fieldKey]: nextValue,
+                      }));
+                      if (
+                        fieldKey === "fileReference" &&
+                        nextValue.length === 0
+                      ) {
+                        setFolderFiles([]);
+                        setFolderName("");
+                        setFolderSelected(false);
+                      }
+                    }}
+                  >
+                    <option value="">Unmapped</option>
+                    {headers.map((header) => (
+                      <option key={header} value={header}>
+                        {header}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
           </div>
 
           {mapping.fileReference.length > 0 && (

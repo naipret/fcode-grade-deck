@@ -156,6 +156,8 @@ test.describe("Blank Scores and Trimmed Mean removal", () => {
     await expect(hostRow).toContainText("5 / 2");
     await expect(hostRow).toContainText("75");
     await expect(hostRow).toContainText("PASS");
+    await expect(hostRow).toContainText("Judge5: 50 (1/2)");
+    await hostRow.getByRole("button", { name: "+2 more" }).click();
     await expect(hostRow).toContainText("Judge1: 40 (1/2)");
 
     await hostRow.getByRole("button", { name: "Compare" }).click();

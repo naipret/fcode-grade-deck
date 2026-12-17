@@ -24,6 +24,8 @@ import {
   requiresGradingLockForRubricUpdate,
   resolveJudgeKey,
   sanitizeCriterionComments,
+  selectDisplayedReviews,
+  sortGradesChronologically,
   validateGradeScores,
   validateRubricUpdate,
 } from "../src/controller/ScoringEngine";
@@ -960,5 +962,81 @@ describe("DiffEngine", () => {
         alertRowHighlight: "fail_and_disqualified",
       }),
     ).toBe(false);
+  });
+
+  it("sorts reviews chronologically and displays the 3 most recent in ascending order when collapsed", () => {
+    const rawGrades: GradeRecord[] = [
+      {
+        ...makeGrade("ITEM-1", "Judge4", 40, 20, 0),
+        submittedAt: 400,
+        updatedAt: 400,
+      },
+      {
+        ...makeGrade("ITEM-1", "Judge2", 30, 20, 0),
+        submittedAt: 200,
+        updatedAt: 200,
+      },
+      {
+        ...makeGrade("ITEM-1", "Judge5", 45, 25, 0),
+        submittedAt: 500,
+        updatedAt: 500,
+      },
+      {
+        ...makeGrade("ITEM-1", "Judge1", 25, 15, 0),
+        submittedAt: 100,
+        updatedAt: 100,
+      },
+      {
+        ...makeGrade("ITEM-1", "Judge3", 35, 20, 0),
+        submittedAt: 300,
+        updatedAt: 300,
+      },
+    ];
+
+    const sorted = sortGradesChronologically(rawGrades);
+    expect(sorted.map((grade) => grade.judgeName)).toEqual([
+      "Judge1",
+      "Judge2",
+      "Judge3",
+      "Judge4",
+      "Judge5",
+    ]);
+
+    const threeOnly = selectDisplayedReviews(sorted.slice(0, 3), false);
+    expect(threeOnly.hiddenCount).toBe(0);
+    expect(threeOnly.displayed.map((grade) => grade.judgeName)).toEqual([
+      "Judge1",
+      "Judge2",
+      "Judge3",
+    ]);
+
+    const fiveCollapsed = selectDisplayedReviews(sorted, false);
+    expect(fiveCollapsed.hiddenCount).toBe(2);
+    expect(fiveCollapsed.displayed.map((grade) => grade.judgeName)).toEqual([
+      "Judge3",
+      "Judge4",
+      "Judge5",
+    ]);
+
+    const fiveExpanded = selectDisplayedReviews(sorted, true);
+    expect(fiveExpanded.hiddenCount).toBe(2);
+    expect(fiveExpanded.displayed.map((grade) => grade.judgeName)).toEqual([
+      "Judge1",
+      "Judge2",
+      "Judge3",
+      "Judge4",
+      "Judge5",
+    ]);
+
+    const regraded = sortGradesChronologically(
+      rawGrades.map((grade) =>
+        grade.judgeName === "Judge1" ? { ...grade, updatedAt: 600 } : grade,
+      ),
+    );
+    expect(
+      selectDisplayedReviews(regraded, false).displayed.map(
+        (grade) => grade.judgeName,
+      ),
+    ).toEqual(["Judge4", "Judge5", "Judge1"]);
   });
 });

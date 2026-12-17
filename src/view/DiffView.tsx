@@ -32,12 +32,7 @@ import { MediaViewerPane } from "./MediaViewerPane";
 
 type DiffSortKey = "index" | "id" | "name" | "reviews" | "total" | "criterion";
 type CompareSortKey =
-  | "index"
-  | "criterion"
-  | "range"
-  | "avg"
-  | "diff"
-  | `grade:${string}`;
+  "index" | "criterion" | "range" | "avg" | "diff" | `grade:${string}`;
 type DiffFilterTab = "all" | "total" | "criterion";
 type SortDir = "asc" | "desc";
 
@@ -883,10 +878,7 @@ export function DiffView({
                 </td>
                 <td />
                 {itemGrades.map((grade) => (
-                  <td
-                    key={grade.id}
-                    className="text-center whitespace-nowrap"
-                  >
+                  <td key={grade.id} className="text-center whitespace-nowrap">
                     <button
                       type="button"
                       className="btn btn-xs btn-error btn-outline"

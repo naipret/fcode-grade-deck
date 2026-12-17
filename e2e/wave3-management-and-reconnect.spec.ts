@@ -352,4 +352,312 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  test("supports Dashboard 3-most-recent reviews toggle, Compare sorting and Range, ONLN badges, and Manage Import and Export parity", async ({
+    page,
+    browser,
+  }) => {
+    const errors = attachErrorCollectors(page);
+    const tempDir = mkdtempSync(
+      path.join(os.tmpdir(), "grade-deck-scalability-e2e-"),
+    );
+    const initialCsvPath = path.join(tempDir, "initial.csv");
+    const appendCsvPath = path.join(tempDir, "append.csv");
+    const rulesJsonPath = path.join(tempDir, "custom-rules.json");
+
+    writeFileSync(
+      initialCsvPath,
+      [
+        "ID,Name,Email,Tag",
+        "SCALE-1,Alpha Team,alpha@example.test,Track A",
+        "SCALE-2,Beta Team,beta@example.test,",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      appendCsvPath,
+      [
+        "ID,Name,Email,Tag",
+        "SCALE-1,Overwritten Alpha,alpha2@example.test,Changed",
+        "SCALE-3,Gamma Team,gamma@example.test,Track C",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      rulesJsonPath,
+      JSON.stringify({
+        judgesPerItem: 4,
+        aggregation: "average",
+        visibility: "public",
+        allowRegrading: true,
+        totalDiffThreshold: 12,
+        criterionDiffThreshold: 4,
+        diffRowHighlight: "any",
+        alertRowHighlight: "disqualified",
+        passCutoff: 25,
+        allowNegativeScores: false,
+        allowBlankScores: false,
+        lockTimeoutSeconds: 999,
+        heartbeatIntervalSeconds: 99,
+        assignmentMode: "manual",
+        itemLockMode: "concurrent",
+        requireComment: false,
+        p2pRelays: ["wss://example.invalid"],
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+      }),
+      "utf8",
+    );
+
+    try {
+      await page.goto("/");
+      await completeJudgeNameModal(page, "Scale Host");
+      await page.getByRole("link", { name: "Create" }).click();
+      await page.locator("#host-room-title").fill("Scalability Parity Room");
+      await page.locator("#host-room-password").fill("scale-room-pw");
+      await page.locator("#host-host-password").fill("scale-host-pw");
+
+      await page.getByRole("button", { name: "Add", exact: true }).click();
+      const firstCrit = page.locator("dialog[open]");
+      await firstCrit.locator("#wizard-criterion-name").fill("Zeta Quality");
+      await firstCrit.locator("#wizard-criterion-min").fill("0");
+      await firstCrit.locator("#wizard-criterion-max").fill("20");
+      await firstCrit.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(firstCrit).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Add", exact: true }).click();
+      const secondCrit = page.locator("dialog[open]");
+      await secondCrit.locator("#wizard-criterion-name").fill("Alpha Clarity");
+      await secondCrit.locator("#wizard-criterion-min").fill("0");
+      await secondCrit.locator("#wizard-criterion-max").fill("10");
+      await secondCrit
+        .getByRole("button", { name: "Add", exact: true })
+        .click();
+      await expect(secondCrit).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Next" }).click();
+      const csvInput = page.locator('input[type="file"][accept=".xlsx,.csv"]');
+      await csvInput.setInputFiles(initialCsvPath);
+      await page.getByRole("button", { name: "Apply", exact: true }).click();
+
+      await page.getByRole("button", { name: "Next" }).click();
+      await page.locator("#rule-judges").fill("2");
+      await page.locator("#rule-assignment").selectOption("manual");
+      await page.locator("#rule-item-lock").selectOption("concurrent");
+      await page.locator("#rule-cutoff").fill("15");
+      await page.getByRole("button", { name: "Launch" }).click();
+
+      await expect(
+        page.getByRole("heading", { name: "Scalability Parity Room" }),
+      ).toBeVisible();
+
+      const hash = await page.evaluate(() => window.location.hash);
+      const roomMatch = /#\/room\/([^?]+)/.exec(hash);
+      const roomId =
+        roomMatch?.[1] !== undefined ? decodeURIComponent(roomMatch[1]) : "";
+      expect(roomId).not.toBe("");
+
+      const scale1Row = page.locator("tbody tr", { hasText: "SCALE-1" });
+      await expect(scale1Row).toContainText("SCALE-1 · Track A");
+      await expect(scale1Row).not.toContainText("NONE");
+      const scale2Row = page.locator("tbody tr", { hasText: "SCALE-2" });
+      await expect(scale2Row).toContainText("SCALE-2");
+      await expect(scale2Row).not.toContainText("NONE");
+
+      const submitJudgeGrade = async (
+        judgeName: string,
+        zeta: string,
+        alpha: string,
+      ): Promise<void> => {
+        const ctx = await browser.newContext();
+        const judgePage = await ctx.newPage();
+        try {
+          await judgePage.goto(`/#/room/${encodeURIComponent(roomId)}`);
+          await completeJudgeNameModal(judgePage, judgeName);
+          await judgePage.getByLabel("Room Password").fill("scale-room-pw");
+          await judgePage
+            .getByRole("button", { name: "Join", exact: true })
+            .click();
+          await openItemGrading(judgePage, "SCALE-1");
+          await judgePage
+            .getByLabel("Zeta Quality", { exact: true })
+            .fill(zeta);
+          await judgePage
+            .getByLabel("Alpha Clarity", { exact: true })
+            .fill(alpha);
+          await judgePage.getByRole("button", { name: "Save" }).click();
+          await expect(
+            judgePage.getByRole("heading", { name: "Scalability Parity Room" }),
+          ).toBeVisible();
+        } finally {
+          await ctx.close();
+        }
+      };
+
+      await submitJudgeGrade("Judge1", "10", "5");
+      await submitJudgeGrade("Judge2", "12", "6");
+      await submitJudgeGrade("Judge3", "14", "7");
+      await submitJudgeGrade("Judge4", "16", "8");
+      await submitJudgeGrade("Judge5", "18", "9");
+
+      await expect(scale1Row).toContainText("5 / 2");
+      await expect(scale1Row.getByText("Judge3: 21")).toBeVisible();
+      await expect(scale1Row.getByText("Judge4: 24")).toBeVisible();
+      await expect(scale1Row.getByText("Judge5: 27")).toBeVisible();
+      await expect(scale1Row.getByText("Judge1: 15")).toHaveCount(0);
+      await expect(scale1Row.getByText("Judge2: 18")).toHaveCount(0);
+
+      const expandBtn = scale1Row.getByRole("button", { name: "+2 more" });
+      await expect(expandBtn).toBeVisible();
+      await expandBtn.click();
+      await expect(scale1Row.getByText("Judge1: 15")).toBeVisible();
+      await expect(scale1Row.getByText("Judge2: 18")).toBeVisible();
+      const showLessBtn = scale1Row.getByRole("button", { name: "Show less" });
+      await expect(showLessBtn).toBeVisible();
+      await showLessBtn.click();
+      await expect(scale1Row.getByText("Judge1: 15")).toHaveCount(0);
+
+      await scale1Row.getByRole("button", { name: "Compare" }).click();
+      await expect(page.getByText("SCALE-1 · Alpha Team")).toBeVisible();
+      const compareTable = page.locator("table");
+      await expect(
+        compareTable.getByRole("columnheader", { name: "#" }),
+      ).toBeVisible();
+      await expect(
+        compareTable.getByRole("columnheader", { name: "Range" }),
+      ).toBeVisible();
+      await expect(compareTable.locator("tbody tr").nth(0)).toContainText(
+        "0 to 20",
+      );
+      await expect(compareTable.locator("tbody tr").nth(1)).toContainText(
+        "0 to 10",
+      );
+
+      await compareTable
+        .getByRole("button", { name: "Criterion", exact: true })
+        .click();
+      await expect(compareTable.locator("tbody tr").nth(0)).toContainText(
+        "Alpha Clarity",
+      );
+      await expect(compareTable.locator("tbody tr").nth(1)).toContainText(
+        "Zeta Quality",
+      );
+      await expect(compareTable.locator("tbody tr").nth(2)).toContainText(
+        "Total",
+      );
+      await expect(compareTable.locator("tbody tr").nth(3)).toContainText(
+        "Action",
+      );
+
+      await page.getByRole("button", { name: "Manage" }).click();
+      await expect(
+        page.getByText("ONLN", { exact: true }).first(),
+      ).toBeVisible();
+      await expect(page.getByText("ONLINE", { exact: true })).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Rubric", exact: true }).click();
+      const rubricExportButtons = page.getByRole("button", {
+        name: "Export",
+        exact: true,
+      });
+      await expect(rubricExportButtons.nth(1)).toBeEnabled();
+      await rubricExportButtons.nth(1).click();
+      const rubricExportDialog = page.locator("dialog[open]");
+      await expect(
+        rubricExportDialog.getByRole("heading", { name: "Export Rubric" }),
+      ).toBeVisible();
+      const rubricDownloadPromise = page.waitForEvent("download");
+      await rubricExportDialog
+        .getByRole("button", { name: /CSV \(\.csv\)/ })
+        .click();
+      const rubricDownload = await rubricDownloadPromise;
+      expect(rubricDownload.suggestedFilename()).toContain("-rubric.csv");
+
+      await page
+        .getByRole("button", { name: "Submissions", exact: true })
+        .click();
+      const importBtn = page.getByRole("button", {
+        name: "Import",
+        exact: true,
+      });
+      await expect(importBtn).toBeDisabled();
+      await expect(importBtn).toHaveAttribute(
+        "title",
+        "Lock grading before importing submissions.",
+      );
+      const subExportButtons = page.getByRole("button", {
+        name: "Export",
+        exact: true,
+      });
+      await expect(subExportButtons.nth(1)).toBeEnabled();
+      await subExportButtons.nth(1).click();
+      const subExportDialog = page.locator("dialog[open]");
+      await expect(
+        subExportDialog.getByRole("heading", { name: "Export Submissions" }),
+      ).toBeVisible();
+      const subDownloadPromise = page.waitForEvent("download");
+      await subExportDialog
+        .getByRole("button", { name: /CSV \(\.csv\)/ })
+        .click();
+      const subDownload = await subDownloadPromise;
+      expect(subDownload.suggestedFilename()).toContain("-submissions.csv");
+
+      await page.getByRole("button", { name: "Lock Grading" }).click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Lock Grading" })
+        .click();
+      await expect(importBtn).toBeEnabled();
+
+      await page
+        .locator('input[type="file"][accept=".xlsx,.csv"]')
+        .setInputFiles(appendCsvPath);
+      const importDialog = page.locator("dialog[open]");
+      await expect(
+        importDialog.getByRole("heading", { name: "Map Submission Columns" }),
+      ).toBeVisible();
+      await importDialog
+        .getByRole("button", { name: "Apply", exact: true })
+        .click();
+      await expect(importDialog).toHaveCount(0);
+      await expect(
+        page.locator("tbody tr", { hasText: "SCALE-3" }),
+      ).toBeVisible();
+      await expect(
+        page.locator("tbody tr", { hasText: "SCALE-1" }),
+      ).toContainText("Alpha Team");
+      await expect(
+        page.locator("tbody tr", { hasText: "SCALE-1" }),
+      ).not.toContainText("Overwritten Alpha");
+
+      await page.getByRole("button", { name: "Rules", exact: true }).click();
+      const rulesExportButtons = page.getByRole("button", {
+        name: "Export",
+        exact: true,
+      });
+      const rulesDownloadPromise = page.waitForEvent("download");
+      await rulesExportButtons.nth(1).click();
+      const rulesDownload = await rulesDownloadPromise;
+      expect(rulesDownload.suggestedFilename()).toContain("-rules.json");
+
+      await page
+        .locator('input[type="file"][accept=".json"]')
+        .setInputFiles(rulesJsonPath);
+      await expect(page.locator("#manage-rule-judges")).toHaveValue("4");
+      await expect(page.locator("#manage-rule-cutoff")).toHaveValue("25");
+      await expect(page.locator("#manage-rule-lock")).toHaveValue("180");
+      await expect(page.locator("#manage-rule-heartbeat")).toHaveValue("60");
+      const saveRulesBtn = page.getByRole("button", {
+        name: "Save",
+        exact: true,
+      });
+      await expect(saveRulesBtn).toBeEnabled();
+      await saveRulesBtn.click();
+      await expect(saveRulesBtn).toBeDisabled();
+
+      expect(errors.consoleErrors).toEqual([]);
+      expect(errors.pageErrors).toEqual([]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

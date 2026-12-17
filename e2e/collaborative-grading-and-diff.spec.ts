@@ -256,7 +256,7 @@ test.describe("Collaborative grading, diff, and host management", () => {
       ).toBeVisible();
 
       await expect(
-        judgePage.getByText("ONLINE", { exact: true }).first(),
+        judgePage.getByText("ONLN", { exact: true }).first(),
       ).toBeVisible();
       await judgePage.getByRole("button", { name: "Submissions" }).click();
       await expect(
