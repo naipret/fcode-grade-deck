@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactElement } from "react";
-import { computeItemDiff, isItemDiffFlagged } from "../controller/DiffEngine";
+import {
+  computeItemDiff,
+  isItemDiffFlagged,
+  shouldHighlightAlertRow,
+  shouldHighlightDiffRow,
+} from "../controller/DiffEngine";
 import type { RoomController } from "../controller/RoomController";
 import {
   buildDisambiguatedJudgeLabels,
@@ -14,9 +19,17 @@ import type { RoomSnapshot, SubmissionItem } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { DisqualifyItemDialog } from "./components/DisqualifyItemDialog";
+import { DisqualifyToggleButton } from "./components/DisqualifyToggleButton";
+import { ItemGradeActionButton } from "./components/ItemGradeActionButton";
 import { SortableHeader } from "./components/SortableHeader";
 import { StatCard } from "./components/StatCard";
+import {
+  ItemStatusBadge,
+  type ItemStatusBadgeVariant,
+} from "./components/StatusBadge";
 import { TablePaginationFooter } from "./components/TablePaginationFooter";
+import { toggleTableSort } from "./components/TableSortHelper";
+import { TableToolbar } from "./components/TableToolbar";
 import { TooltipWrapper } from "./components/TooltipWrapper";
 import { buildShareableRoomUrl } from "./RouterHelper";
 
@@ -60,6 +73,7 @@ export function DashboardView({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [unlockTarget, setUnlockTarget] = useState<{
     itemId: string;
@@ -305,17 +319,9 @@ export function DashboardView({
 
   const handleSortToggle = (key: SortKey): void => {
     setCurrentPage(1);
-    if (sortKey !== key) {
-      setSortKey(key);
-      setSortDir("asc");
-      return;
-    }
-    if (sortDir === "asc") {
-      setSortDir("desc");
-      return;
-    }
-    setSortKey("index");
-    setSortDir("asc");
+    const next = toggleTableSort(sortKey, sortDir, key, "index");
+    setSortKey(next.key);
+    setSortDir(next.direction);
   };
 
   const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize));
@@ -340,10 +346,13 @@ export function DashboardView({
 
   const handleRefresh = async (): Promise<void> => {
     setErrorMessage(null);
+    setIsRefreshing(true);
     try {
       await controller.getSnapshot();
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
+    } finally {
+      setIsRefreshing(false);
     }
   };
 
@@ -510,57 +519,46 @@ export function DashboardView({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ["all", "All"],
-              ["ungraded", "Ungraded"],
-              ["partial", "Partial"],
-              ["complete", "Complete"],
-              ["high_diff", "Flagged"],
-              ["disqualified", "Disqualified"],
-            ] as const
-          ).map(([tabKey, label]) => (
-            <button
-              key={tabKey}
-              type="button"
-              className={`btn btn-xs ${
-                filterTab === tabKey ? "btn-primary" : "btn-outline"
-              }`}
-              onClick={() => {
-                setFilterTab(tabKey);
-                setCurrentPage(1);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="search"
-            placeholder="Search..."
-            aria-label="Search submissions"
-            className="input input-bordered input-xs w-48"
-            value={searchQuery}
-            onChange={(event) => {
-              setSearchQuery(event.target.value);
+      <TableToolbar
+        left={(
+          [
+            ["all", "All"],
+            ["ungraded", "Ungraded"],
+            ["partial", "Partial"],
+            ["complete", "Complete"],
+            ["high_diff", "Flagged"],
+            ["disqualified", "Disqualified"],
+          ] as const
+        ).map(([tabKey, label]) => (
+          <button
+            key={tabKey}
+            type="button"
+            className={`btn btn-xs ${
+              filterTab === tabKey ? "btn-primary" : "btn-outline"
+            }`}
+            onClick={() => {
+              setFilterTab(tabKey);
               setCurrentPage(1);
             }}
-          />
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            onClick={() => {
-              void handleRefresh();
-            }}
           >
-            Refresh
+            {label}
           </button>
-        </div>
-      </div>
+        ))}
+        search={{
+          value: searchQuery,
+          onChange: (value) => {
+            setSearchQuery(value);
+            setCurrentPage(1);
+          },
+          ariaLabel: "Search submissions",
+        }}
+        refresh={{
+          onClick: () => {
+            void handleRefresh();
+          },
+          isRefreshing,
+        }}
+      />
 
       {isMobileViewport ? (
         <div className="space-y-2.5">
@@ -576,22 +574,26 @@ export function DashboardView({
             const isDisqualified = row.item.disqualified === true;
             const hasDiffWarning =
               !isDisqualified && isItemDiffFlagged(row.diff);
-            const alertRowHighlight = snapshot.config.rules.alertRowHighlight;
-            const diffRowHighlight = snapshot.config.rules.diffRowHighlight;
-            const hasAlertHighlight =
-              alertRowHighlight === "disqualified"
-                ? isDisqualified
-                : alertRowHighlight === "fail_and_disqualified"
-                  ? isDisqualified || row.passStatus === false
-                  : false;
+            const hasAlertHighlight = shouldHighlightAlertRow(
+              isDisqualified,
+              row.passStatus,
+              snapshot.config.rules,
+            );
             const hasDiffHighlight =
               !isDisqualified &&
-              (diffRowHighlight === "total"
-                ? row.diff.hasTotalDiffWarning
-                : diffRowHighlight === "any"
-                  ? row.diff.hasTotalDiffWarning ||
-                    row.diff.hasCriterionDiffWarning
-                  : false);
+              shouldHighlightDiffRow(row.diff, snapshot.config.rules);
+            const statusVariant: ItemStatusBadgeVariant = isDisqualified
+              ? "disq"
+              : row.passStatus === null
+                ? "pend"
+                : row.passStatus
+                  ? "pass"
+                  : "fail";
+            const statusTitle = isDisqualified
+              ? row.item.disqualifiedReason
+              : row.passStatus === null && row.isCoverageIncomplete
+                ? `${String(row.coveredCriteria)} of ${String(row.totalCriteria)} criteria scored`
+                : undefined;
             const disqualifiedTooltip = isDisqualified
               ? "This submission has been disqualified."
               : undefined;
@@ -629,33 +631,10 @@ export function DashboardView({
                     </div>
                   </div>
                   <div className="shrink-0">
-                    {isDisqualified ? (
-                      <span
-                        className="badge badge-error badge-sm min-w-24 justify-center"
-                        title={row.item.disqualifiedReason}
-                      >
-                        Disqualified
-                      </span>
-                    ) : row.passStatus === null ? (
-                      <span
-                        className="badge badge-ghost badge-sm min-w-24 justify-center"
-                        title={
-                          row.isCoverageIncomplete
-                            ? `${String(row.coveredCriteria)} of ${String(row.totalCriteria)} criteria scored`
-                            : undefined
-                        }
-                      >
-                        Pending
-                      </span>
-                    ) : row.passStatus ? (
-                      <span className="badge badge-primary badge-sm min-w-24 justify-center">
-                        Pass
-                      </span>
-                    ) : (
-                      <span className="badge badge-error badge-sm min-w-24 justify-center">
-                        Fail
-                      </span>
-                    )}
+                    <ItemStatusBadge
+                      status={statusVariant}
+                      title={statusTitle}
+                    />
                   </div>
                 </div>
 
@@ -740,90 +719,56 @@ export function DashboardView({
                 )}
 
                 <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-base-300">
-                  {isHost &&
-                    (isDisqualified ? (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-outline"
-                        onClick={() => {
+                  {isHost && (
+                    <DisqualifyToggleButton
+                      isDisqualified={isDisqualified}
+                      onClick={() => {
+                        if (isDisqualified) {
                           setRestoreTarget(row.item);
-                        }}
-                      >
-                        Restore
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-outline btn-error"
-                        onClick={() => {
-                          setDisqualifyError(null);
-                          setDisqualifyTarget(row.item);
-                        }}
-                      >
-                        Disqualify
-                      </button>
-                    ))}
+                          return;
+                        }
+                        setDisqualifyError(null);
+                        setDisqualifyTarget(row.item);
+                      }}
+                    />
+                  )}
                   {isHost ? (
-                    <TooltipWrapper
-                      text={disqualifiedTooltip}
-                      focusable={isDisqualified}
-                    >
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        disabled={isDisqualified}
-                        title={disqualifiedTooltip}
+                    <ItemGradeActionButton
+                      hasExistingGrade={row.hasViewerGraded}
+                      disabled={isDisqualified}
+                      title={disqualifiedTooltip}
+                      onClick={() => {
+                        onStartGradingItem(row.item);
+                      }}
+                    />
+                  ) : row.hasViewerGraded ? (
+                    allowRegrading ? (
+                      <ItemGradeActionButton
+                        hasExistingGrade
+                        disabled={gradingLocked || isDisqualified}
+                        title={judgeActionTooltip}
                         onClick={() => {
                           onStartGradingItem(row.item);
                         }}
-                      >
-                        {row.hasViewerGraded ? "Edit" : "Grade"}
-                      </button>
-                    </TooltipWrapper>
-                  ) : row.hasViewerGraded ? (
-                    allowRegrading ? (
-                      <TooltipWrapper
-                        text={judgeActionTooltip}
-                        focusable={gradingLocked || isDisqualified}
-                      >
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          disabled={gradingLocked || isDisqualified}
-                          title={judgeActionTooltip}
-                          onClick={() => {
-                            onStartGradingItem(row.item);
-                          }}
-                        >
-                          Edit
-                        </button>
-                      </TooltipWrapper>
+                      />
                     ) : (
                       <span className="text-xs text-base-content/60 px-2">
                         Submitted
                       </span>
                     )
                   ) : assignmentMode === "manual" ? (
-                    <TooltipWrapper
-                      text={judgeActionTooltip}
-                      focusable={gradingLocked || isDisqualified}
-                    >
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        disabled={gradingLocked || isDisqualified}
-                        title={judgeActionTooltip}
-                        onClick={() => {
-                          onStartGradingItem(row.item);
-                        }}
-                      >
-                        Grade
-                      </button>
-                    </TooltipWrapper>
+                    <ItemGradeActionButton
+                      hasExistingGrade={false}
+                      disabled={gradingLocked || isDisqualified}
+                      title={judgeActionTooltip}
+                      onClick={() => {
+                        onStartGradingItem(row.item);
+                      }}
+                    />
                   ) : null}
                   <button
                     type="button"
-                    className="btn btn-sm btn-outline"
+                    className="btn btn-xs btn-outline"
                     onClick={() => {
                       onOpenItemDiff(row.item);
                     }}
@@ -864,11 +809,12 @@ export function DashboardView({
                   onToggle={handleSortToggle}
                 />
                 <SortableHeader
-                  label="Status"
+                  label="Progress"
                   columnKey="status"
                   activeKey={sortKey}
                   direction={sortDir}
                   onToggle={handleSortToggle}
+                  align="center"
                 />
                 <th scope="col">Reviews</th>
                 <SortableHeader
@@ -877,6 +823,7 @@ export function DashboardView({
                   activeKey={sortKey}
                   direction={sortDir}
                   onToggle={handleSortToggle}
+                  align="center"
                 />
                 <SortableHeader
                   label="Diff"
@@ -884,13 +831,15 @@ export function DashboardView({
                   activeKey={sortKey}
                   direction={sortDir}
                   onToggle={handleSortToggle}
+                  align="center"
                 />
                 <SortableHeader
-                  label="Result"
+                  label="Status"
                   columnKey="result"
                   activeKey={sortKey}
                   direction={sortDir}
                   onToggle={handleSortToggle}
+                  align="center"
                 />
                 <th scope="col" className="text-right">
                   Action
@@ -915,23 +864,26 @@ export function DashboardView({
                 const isDisqualified = row.item.disqualified === true;
                 const hasDiffWarning =
                   !isDisqualified && isItemDiffFlagged(row.diff);
-                const alertRowHighlight =
-                  snapshot.config.rules.alertRowHighlight;
-                const diffRowHighlight = snapshot.config.rules.diffRowHighlight;
-                const hasAlertHighlight =
-                  alertRowHighlight === "disqualified"
-                    ? isDisqualified
-                    : alertRowHighlight === "fail_and_disqualified"
-                      ? isDisqualified || row.passStatus === false
-                      : false;
+                const hasAlertHighlight = shouldHighlightAlertRow(
+                  isDisqualified,
+                  row.passStatus,
+                  snapshot.config.rules,
+                );
                 const hasDiffHighlight =
                   !isDisqualified &&
-                  (diffRowHighlight === "total"
-                    ? row.diff.hasTotalDiffWarning
-                    : diffRowHighlight === "any"
-                      ? row.diff.hasTotalDiffWarning ||
-                        row.diff.hasCriterionDiffWarning
-                      : false);
+                  shouldHighlightDiffRow(row.diff, snapshot.config.rules);
+                const statusVariant: ItemStatusBadgeVariant = isDisqualified
+                  ? "disq"
+                  : row.passStatus === null
+                    ? "pend"
+                    : row.passStatus
+                      ? "pass"
+                      : "fail";
+                const statusTitle = isDisqualified
+                  ? row.item.disqualifiedReason
+                  : row.passStatus === null && row.isCoverageIncomplete
+                    ? `${String(row.coveredCriteria)} of ${String(row.totalCriteria)} criteria scored`
+                    : undefined;
                 const disqualifiedTooltip = isDisqualified
                   ? "This submission has been disqualified."
                   : undefined;
@@ -967,7 +919,7 @@ export function DashboardView({
                         {row.item.tag.length > 0 ? ` · ${row.item.tag}` : ""}
                       </div>
                     </td>
-                    <td>
+                    <td className="text-center">
                       <span className="badge badge-outline badge-sm font-mono whitespace-nowrap">
                         {row.rawCount} / {snapshot.config.rules.judgesPerItem}
                       </span>
@@ -997,7 +949,7 @@ export function DashboardView({
                               className="flex items-center gap-1.5"
                             >
                               <span
-                                className="badge badge-neutral badge-sm font-mono max-w-48 inline-flex items-center"
+                                className="badge badge-neutral badge-sm font-mono max-w-48 inline-flex items-center gap-0"
                                 title={reviewLabel}
                               >
                                 <span className="truncate min-w-0">
@@ -1016,7 +968,7 @@ export function DashboardView({
                         {!isConcurrentMode && row.activeLock !== undefined && (
                           <div className="flex items-center gap-1.5">
                             <span
-                              className="badge badge-secondary badge-sm font-mono max-w-48 inline-flex items-center"
+                              className="badge badge-secondary badge-sm font-mono max-w-48 inline-flex items-center gap-0"
                               title={`${row.activeLock.judgeName}: Locked`}
                             >
                               <span className="truncate min-w-0">
@@ -1047,10 +999,10 @@ export function DashboardView({
                         )}
                       </div>
                     </td>
-                    <td className="font-mono font-semibold tabular-nums">
+                    <td className="text-center font-mono font-semibold tabular-nums">
                       {row.finalScore ?? "-"}
                     </td>
-                    <td className="font-mono tabular-nums">
+                    <td className="text-center font-mono tabular-nums">
                       {row.visibleGrades.length >= 2 ? (
                         row.diff.totalDiff !== null ? (
                           <span
@@ -1067,122 +1019,59 @@ export function DashboardView({
                         <span className="opacity-50">-</span>
                       )}
                     </td>
-                    <td>
-                      {isDisqualified ? (
-                        <span
-                          className="badge badge-error badge-sm min-w-20 lg:min-w-24 justify-center"
-                          title={row.item.disqualifiedReason}
-                        >
-                          Disqualified
-                        </span>
-                      ) : (
-                        <>
-                          {row.passStatus === null && (
-                            <span
-                              className="badge badge-ghost badge-sm min-w-20 lg:min-w-24 justify-center"
-                              title={
-                                row.isCoverageIncomplete
-                                  ? `${String(row.coveredCriteria)} of ${String(row.totalCriteria)} criteria scored`
-                                  : undefined
-                              }
-                            >
-                              Pending
-                            </span>
-                          )}
-                          {row.passStatus === true && (
-                            <span className="badge badge-primary badge-sm min-w-20 lg:min-w-24 justify-center">
-                              Pass
-                            </span>
-                          )}
-                          {row.passStatus === false && (
-                            <span className="badge badge-error badge-sm min-w-20 lg:min-w-24 justify-center">
-                              Fail
-                            </span>
-                          )}
-                        </>
-                      )}
+                    <td className="text-center">
+                      <ItemStatusBadge
+                        status={statusVariant}
+                        title={statusTitle}
+                      />
                     </td>
                     <td className="text-right space-x-1.5 whitespace-nowrap">
-                      {isHost &&
-                        (isDisqualified ? (
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-outline"
-                            onClick={() => {
+                      {isHost && (
+                        <DisqualifyToggleButton
+                          isDisqualified={isDisqualified}
+                          onClick={() => {
+                            if (isDisqualified) {
                               setRestoreTarget(row.item);
-                            }}
-                          >
-                            Restore
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-outline btn-error"
-                            onClick={() => {
-                              setDisqualifyError(null);
-                              setDisqualifyTarget(row.item);
-                            }}
-                          >
-                            Disqualify
-                          </button>
-                        ))}
+                              return;
+                            }
+                            setDisqualifyError(null);
+                            setDisqualifyTarget(row.item);
+                          }}
+                        />
+                      )}
                       {isHost ? (
-                        <TooltipWrapper
-                          text={disqualifiedTooltip}
-                          focusable={isDisqualified}
-                        >
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-primary"
-                            disabled={isDisqualified}
-                            title={disqualifiedTooltip}
+                        <ItemGradeActionButton
+                          hasExistingGrade={row.hasViewerGraded}
+                          disabled={isDisqualified}
+                          title={disqualifiedTooltip}
+                          onClick={() => {
+                            onStartGradingItem(row.item);
+                          }}
+                        />
+                      ) : row.hasViewerGraded ? (
+                        allowRegrading ? (
+                          <ItemGradeActionButton
+                            hasExistingGrade
+                            disabled={gradingLocked || isDisqualified}
+                            title={judgeActionTooltip}
                             onClick={() => {
                               onStartGradingItem(row.item);
                             }}
-                          >
-                            {row.hasViewerGraded ? "Edit" : "Grade"}
-                          </button>
-                        </TooltipWrapper>
-                      ) : row.hasViewerGraded ? (
-                        allowRegrading ? (
-                          <TooltipWrapper
-                            text={judgeActionTooltip}
-                            focusable={gradingLocked || isDisqualified}
-                          >
-                            <button
-                              type="button"
-                              className="btn btn-xs btn-primary"
-                              disabled={gradingLocked || isDisqualified}
-                              title={judgeActionTooltip}
-                              onClick={() => {
-                                onStartGradingItem(row.item);
-                              }}
-                            >
-                              Edit
-                            </button>
-                          </TooltipWrapper>
+                          />
                         ) : (
                           <span className="text-xs text-base-content/60 px-2">
                             Submitted
                           </span>
                         )
                       ) : assignmentMode === "manual" ? (
-                        <TooltipWrapper
-                          text={judgeActionTooltip}
-                          focusable={gradingLocked || isDisqualified}
-                        >
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-primary"
-                            disabled={gradingLocked || isDisqualified}
-                            title={judgeActionTooltip}
-                            onClick={() => {
-                              onStartGradingItem(row.item);
-                            }}
-                          >
-                            Grade
-                          </button>
-                        </TooltipWrapper>
+                        <ItemGradeActionButton
+                          hasExistingGrade={false}
+                          disabled={gradingLocked || isDisqualified}
+                          title={judgeActionTooltip}
+                          onClick={() => {
+                            onStartGradingItem(row.item);
+                          }}
+                        />
                       ) : null}
                       <button
                         type="button"

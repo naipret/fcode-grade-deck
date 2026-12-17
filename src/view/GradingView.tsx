@@ -713,12 +713,12 @@ export function GradingView({
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  className="btn btn-xs btn-outline"
+                  className="btn btn-xs btn-outline w-16"
                   onClick={() => {
                     setIsRubricExpanded((prev) => !prev);
                   }}
                 >
-                  {isRubricExpanded ? "Show Preview" : "Expand"}
+                  {isRubricExpanded ? "Split" : "Expand"}
                 </button>
                 <button
                   type="button"

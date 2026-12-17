@@ -4,12 +4,14 @@ import {
   computeGlobalDiff,
   computeItemDiff,
   isItemDiffFlagged,
+  shouldHighlightDiffRow,
 } from "../controller/DiffEngine";
 import type { RoomController } from "../controller/RoomController";
 import {
   buildDisambiguatedJudgeLabels,
   computeAggregatedItemScore,
   filterVisibleGrades,
+  resolveJudgeKey,
 } from "../controller/ScoringEngine";
 import type {
   GradeRecord,
@@ -18,13 +20,17 @@ import type {
 } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { ItemGradeActionButton } from "./components/ItemGradeActionButton";
 import { SortableHeader } from "./components/SortableHeader";
+import { ItemStatusBadge } from "./components/StatusBadge";
 import { TablePaginationFooter } from "./components/TablePaginationFooter";
+import { toggleTableSort } from "./components/TableSortHelper";
+import { TableToolbar } from "./components/TableToolbar";
 import { TooltipWrapper } from "./components/TooltipWrapper";
 import { MediaViewerPane } from "./MediaViewerPane";
 
-type DiffSortKey =
-  "index" | "id" | "name" | "reviews" | "total" | "criterion" | "status";
+type DiffSortKey = "index" | "id" | "name" | "reviews" | "total" | "criterion";
+type DiffFilterTab = "all" | "total" | "criterion";
 type SortDir = "asc" | "desc";
 
 interface DiffViewProps {
@@ -59,11 +65,17 @@ export function DiffView({
   const [showMediaPreview, setShowMediaPreview] = useState<boolean>(false);
   const [deleteTarget, setDeleteTarget] = useState<GradeRecord | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [diffFilterTab, setDiffFilterTab] = useState<DiffFilterTab>("all");
   const [sortKey, setSortKey] = useState<DiffSortKey>("index");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const viewerKey = resolveJudgeKey({ judgeId, judgeName });
+  const gradingLocked = snapshot.config.rules.gradingLocked === true;
+  const allowRegrading = snapshot.config.rules.allowRegrading;
+  const assignmentMode = snapshot.config.rules.assignmentMode ?? "random";
 
   const gradesByItemId = useMemo(() => {
     const grouped = new Map<string, GradeRecord[]>();
@@ -107,7 +119,7 @@ export function DiffView({
         visibleGrades,
         snapshot.config.rubric,
         snapshot.config.rules,
-      ),
+      ).filter((summary) => isItemDiffFlagged(summary)),
     [snapshot, visibleGrades],
   );
 
@@ -162,45 +174,51 @@ export function DiffView({
         }
         return (leftVal - rightVal) * factor;
       }
-      if (sortKey === "criterion") {
-        return (
-          (left.summary.maxCriterionDiff - right.summary.maxCriterionDiff) *
-          factor
-        );
-      }
-      const leftFlag = isItemDiffFlagged(left.summary) ? 1 : 0;
-      const rightFlag = isItemDiffFlagged(right.summary) ? 1 : 0;
-      return (leftFlag - rightFlag) * factor;
+      return (
+        (left.summary.maxCriterionDiff - right.summary.maxCriterionDiff) *
+        factor
+      );
     });
     return rows;
   }, [globalDiffs, itemIndexMap, sortDir, sortKey]);
 
   const handleSortToggle = (key: DiffSortKey): void => {
     setCurrentPage(1);
-    if (sortKey !== key) {
-      setSortKey(key);
-      setSortDir("asc");
-      return;
+    const next = toggleTableSort(sortKey, sortDir, key, "index");
+    setSortKey(next.key);
+    setSortDir(next.direction);
+  };
+
+  const handleRefresh = async (): Promise<void> => {
+    setActionError(null);
+    setIsRefreshing(true);
+    try {
+      await controller.getSnapshot();
+    } catch (error: unknown) {
+      setActionError(toErrorMessage(error));
+    } finally {
+      setIsRefreshing(false);
     }
-    if (sortDir === "asc") {
-      setSortDir("desc");
-      return;
-    }
-    setSortKey("index");
-    setSortDir("asc");
   };
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const filteredDiffs = useMemo(() => {
-    if (normalizedSearch.length === 0) {
-      return sortedDiffs;
-    }
-    return sortedDiffs.filter(
-      ({ summary }) =>
+    return sortedDiffs.filter(({ summary }) => {
+      if (diffFilterTab === "total" && !summary.hasTotalDiffWarning) {
+        return false;
+      }
+      if (diffFilterTab === "criterion" && !summary.hasCriterionDiffWarning) {
+        return false;
+      }
+      if (normalizedSearch.length === 0) {
+        return true;
+      }
+      return (
         summary.item.id.toLowerCase().includes(normalizedSearch) ||
-        summary.item.name.toLowerCase().includes(normalizedSearch),
-    );
-  }, [normalizedSearch, sortedDiffs]);
+        summary.item.name.toLowerCase().includes(normalizedSearch)
+      );
+    });
+  }, [diffFilterTab, normalizedSearch, sortedDiffs]);
 
   const pageCount = Math.max(1, Math.ceil(filteredDiffs.length / pageSize));
   const safeCurrentPage = Math.min(currentPage, pageCount);
@@ -233,34 +251,56 @@ export function DiffView({
   if (selectedItem === null) {
     return (
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-xl font-bold">Diff</h2>
-            <p className="text-xs opacity-70 mt-0.5">
-              Items with two or more visible reviews.
-            </p>
+        <div>
+          <h2 className="text-xl font-bold">Diff</h2>
+          <p className="text-xs opacity-70 mt-0.5">
+            Items exceeding total or criterion disagreement thresholds.
+          </p>
+        </div>
+
+        {actionError !== null && (
+          <div role="alert" className="alert alert-error text-xs">
+            <span>{actionError}</span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="search"
-              placeholder="Search..."
-              aria-label="Search diff items"
-              className="input input-bordered input-xs w-48"
-              value={searchQuery}
-              onChange={(event) => {
-                setSearchQuery(event.target.value);
+        )}
+
+        <TableToolbar
+          left={(
+            [
+              ["all", "All"],
+              ["total", "Total Diff"],
+              ["criterion", "Criterion Diff"],
+            ] as const
+          ).map(([tabKey, label]) => (
+            <button
+              key={tabKey}
+              type="button"
+              className={`btn btn-xs ${
+                diffFilterTab === tabKey ? "btn-primary" : "btn-outline"
+              }`}
+              onClick={() => {
+                setDiffFilterTab(tabKey);
                 setCurrentPage(1);
               }}
-            />
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              onClick={onBackToDashboard}
             >
-              Back
+              {label}
             </button>
-          </div>
-        </div>
+          ))}
+          search={{
+            value: searchQuery,
+            onChange: (value) => {
+              setSearchQuery(value);
+              setCurrentPage(1);
+            },
+            ariaLabel: "Search diff items",
+          }}
+          refresh={{
+            onClick: () => {
+              void handleRefresh();
+            },
+            isRefreshing,
+          }}
+        />
 
         <div
           tabIndex={0}
@@ -270,7 +310,7 @@ export function DiffView({
         >
           <table className="table table-sm">
             <caption id="global-diff-caption" className="sr-only">
-              Items with two or more visible reviews.
+              Items exceeding disagreement thresholds.
             </caption>
             <thead className="bg-base-200 text-xs uppercase tracking-wider">
               <tr>
@@ -302,6 +342,7 @@ export function DiffView({
                   activeKey={sortKey}
                   direction={sortDir}
                   onToggle={handleSortToggle}
+                  align="center"
                 />
                 <SortableHeader
                   label="Total"
@@ -309,6 +350,7 @@ export function DiffView({
                   activeKey={sortKey}
                   direction={sortDir}
                   onToggle={handleSortToggle}
+                  align="center"
                 />
                 <SortableHeader
                   label="Criterion"
@@ -316,14 +358,11 @@ export function DiffView({
                   activeKey={sortKey}
                   direction={sortDir}
                   onToggle={handleSortToggle}
+                  align="center"
                 />
-                <SortableHeader
-                  label="Status"
-                  columnKey="status"
-                  activeKey={sortKey}
-                  direction={sortDir}
-                  onToggle={handleSortToggle}
-                />
+                <th scope="col" className="text-center">
+                  Status
+                </th>
                 <th scope="col" className="text-right">
                   Action
                 </th>
@@ -336,19 +375,33 @@ export function DiffView({
                     colSpan={8}
                     className="text-center py-8 opacity-70 text-xs"
                   >
-                    {normalizedSearch.length > 0
-                      ? "No items match the current search."
-                      : "No items currently have two or more visible reviews."}
+                    {normalizedSearch.length > 0 || diffFilterTab !== "all"
+                      ? "No flagged items match the current filter."
+                      : "No items currently exceed disagreement thresholds."}
                   </td>
                 </tr>
               )}
               {visibleDiffs.map(({ summary, originalIndex }) => {
-                const isFlagged = isItemDiffFlagged(summary);
+                const hasDiffHighlight = shouldHighlightDiffRow(
+                  summary,
+                  snapshot.config.rules,
+                );
+                const rawItemGrades = gradesByItemId.get(summary.item.id) ?? [];
+                const hasViewerGraded = rawItemGrades.some(
+                  (grade) =>
+                    resolveJudgeKey({
+                      judgeId: grade.judgeId,
+                      judgeName: grade.judgeName,
+                    }) === viewerKey,
+                );
+                const judgeActionTooltip = gradingLocked
+                  ? "Grading is locked by the host."
+                  : undefined;
                 return (
                   <tr
                     key={summary.item.id}
                     className={
-                      isFlagged
+                      hasDiffHighlight
                         ? "bg-warning/10 hover:bg-warning/15"
                         : "hover:bg-base-200/60"
                     }
@@ -360,9 +413,11 @@ export function DiffView({
                     <td className="max-w-xs truncate" title={summary.item.name}>
                       {summary.item.name}
                     </td>
-                    <td className="font-mono">{summary.grades.length}</td>
+                    <td className="text-center font-mono tabular-nums">
+                      {summary.grades.length}
+                    </td>
                     <td
-                      className={`font-mono tabular-nums ${
+                      className={`text-center font-mono tabular-nums ${
                         summary.hasTotalDiffWarning
                           ? "text-warning font-bold"
                           : ""
@@ -373,7 +428,7 @@ export function DiffView({
                       )}
                     </td>
                     <td
-                      className={`font-mono tabular-nums ${
+                      className={`text-center font-mono tabular-nums ${
                         summary.hasCriterionDiffWarning
                           ? "text-warning font-bold"
                           : ""
@@ -381,21 +436,41 @@ export function DiffView({
                     >
                       {summary.maxCriterionDiff}
                     </td>
-                    <td>
-                      {isFlagged ? (
-                        <span className="badge badge-secondary badge-sm w-16 justify-center">
-                          Flagged
-                        </span>
-                      ) : (
-                        <span className="badge badge-ghost badge-sm w-16 justify-center">
-                          Normal
-                        </span>
-                      )}
+                    <td className="text-center">
+                      <ItemStatusBadge status="flag" />
                     </td>
-                    <td className="text-right">
+                    <td className="text-right space-x-1.5 whitespace-nowrap">
+                      {isHost ? (
+                        <ItemGradeActionButton
+                          hasExistingGrade={hasViewerGraded}
+                          onClick={() => {
+                            onRegradeItem(summary.item);
+                          }}
+                        />
+                      ) : hasViewerGraded ? (
+                        allowRegrading ? (
+                          <ItemGradeActionButton
+                            hasExistingGrade
+                            disabled={gradingLocked}
+                            title={judgeActionTooltip}
+                            onClick={() => {
+                              onRegradeItem(summary.item);
+                            }}
+                          />
+                        ) : null
+                      ) : assignmentMode === "manual" ? (
+                        <ItemGradeActionButton
+                          hasExistingGrade={false}
+                          disabled={gradingLocked}
+                          title={judgeActionTooltip}
+                          onClick={() => {
+                            onRegradeItem(summary.item);
+                          }}
+                        />
+                      ) : null}
                       <button
                         type="button"
-                        className="btn btn-xs btn-primary"
+                        className="btn btn-xs btn-outline"
                         onClick={() => {
                           onSelectItem(summary.item);
                         }}
@@ -447,7 +522,6 @@ export function DiffView({
     snapshot.config.rules,
   );
   const totalCriteria = snapshot.config.rubric.criteria.length;
-  const gradingLocked = snapshot.config.rules.gradingLocked === true;
 
   return (
     <div className="space-y-4">
@@ -462,12 +536,18 @@ export function DiffView({
           <div className="flex flex-wrap items-center gap-2 mt-1">
             <span
               className={`badge badge-xs font-mono ${
-                itemDiff.hasTotalDiffWarning ? "badge-secondary" : "badge-ghost"
+                itemDiff.hasTotalDiffWarning ? "badge-warning" : "badge-ghost"
               }`}
             >
               Total Diff: {itemDiff.totalDiff ?? "—"}
             </span>
-            <span className="badge badge-ghost badge-xs font-mono">
+            <span
+              className={`badge badge-xs font-mono ${
+                itemDiff.hasCriterionDiffWarning
+                  ? "badge-warning"
+                  : "badge-ghost"
+              }`}
+            >
               Max Criterion: {itemDiff.maxCriterionDiff}
             </span>
           </div>
@@ -553,15 +633,15 @@ export function DiffView({
             <tr>
               <th scope="col">Criterion</th>
               {itemGrades.map((grade) => (
-                <th key={grade.id} scope="col">
+                <th key={grade.id} scope="col" className="text-center">
                   {judgeLabels.get(grade.id) ?? grade.judgeName}
                 </th>
               ))}
-              <th scope="col" className="text-right">
+              <th scope="col" className="text-center">
                 Avg
               </th>
-              <th scope="col" className="text-right">
-                Spread
+              <th scope="col" className="text-center">
+                Diff
               </th>
             </tr>
           </thead>
@@ -583,17 +663,17 @@ export function DiffView({
                   return (
                     <td
                       key={grade.id}
-                      className={`font-mono tabular-nums ${hasScore ? "" : "opacity-40"}`}
+                      className={`text-center font-mono tabular-nums ${hasScore ? "" : "opacity-40"}`}
                     >
                       {hasScore ? score : "—"}
                     </td>
                   );
                 })}
-                <td className="text-right font-mono tabular-nums">
+                <td className="text-center font-mono tabular-nums">
                   {entry.averageScore ?? "—"}
                 </td>
                 <td
-                  className={`text-right font-mono tabular-nums ${
+                  className={`text-center font-mono tabular-nums ${
                     entry.exceedsThreshold
                       ? "text-warning font-bold"
                       : "font-semibold"
@@ -613,17 +693,24 @@ export function DiffView({
                   },
                 ).length;
                 return (
-                  <td key={grade.id} className="font-mono tabular-nums">
+                  <td
+                    key={grade.id}
+                    className="text-center font-mono tabular-nums"
+                  >
                     {scoredCount < totalCriteria
                       ? `${String(grade.totalScore)} (${String(scoredCount)}/${String(totalCriteria)})`
                       : grade.totalScore}
                   </td>
                 );
               })}
-              <td className="text-right font-mono tabular-nums">
+              <td className="text-center font-mono tabular-nums">
                 {aggregatedItemScore ?? "—"}
               </td>
-              <td className="text-right font-mono tabular-nums">
+              <td
+                className={`text-center font-mono tabular-nums ${
+                  itemDiff.hasTotalDiffWarning ? "text-warning font-bold" : ""
+                }`}
+              >
                 {itemDiff.totalDiff ?? "—"}
               </td>
             </tr>
@@ -633,31 +720,16 @@ export function DiffView({
                   Action
                 </td>
                 {itemGrades.map((grade) => (
-                  <td key={grade.id}>
-                    <TooltipWrapper
-                      text={
-                        !gradingLocked
-                          ? "Lock grading before deleting a review."
-                          : undefined
-                      }
-                      focusable={!gradingLocked}
+                  <td key={grade.id} className="text-center">
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-error btn-outline"
+                      onClick={() => {
+                        openDeleteDialog(grade);
+                      }}
                     >
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-error btn-outline"
-                        disabled={!gradingLocked}
-                        title={
-                          !gradingLocked
-                            ? "Lock grading before deleting a review."
-                            : undefined
-                        }
-                        onClick={() => {
-                          openDeleteDialog(grade);
-                        }}
-                      >
-                        Delete
-                      </button>
-                    </TooltipWrapper>
+                      Delete
+                    </button>
                   </td>
                 ))}
                 <td />
