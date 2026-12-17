@@ -216,4 +216,94 @@ test.describe("Wave 2 score typing, criterion notes, and multi-purpose rules", (
       await judgeContext.close();
     }
   });
+
+  test("preserves blank numeric wizard rule edits and releases active lock on sidebar navigation while keeping draft", async ({
+    browser,
+  }) => {
+    const hostContext = await browser.newContext();
+    const judgeContext = await browser.newContext();
+    const hostPage = await hostContext.newPage();
+    const judgePage = await judgeContext.newPage();
+    const hostErrors = attachErrorCollectors(hostPage);
+    const judgeErrors = attachErrorCollectors(judgePage);
+
+    try {
+      await hostPage.goto("/#/host");
+      await completeJudgeNameModal(hostPage, "Sidebar Host");
+
+      await hostPage.locator("#host-room-title").fill("Sidebar Lock Room");
+      await hostPage.locator("#host-room-password").fill("side-room-pw");
+      await hostPage.locator("#host-host-password").fill("side-host-pw");
+      await hostPage.getByRole("button", { name: "Add", exact: true }).click();
+      const critModal = hostPage.locator("dialog[open]");
+      await critModal.locator("#wizard-criterion-name").fill("Quality");
+      await critModal.getByRole("button", { name: "Add", exact: true }).click();
+      await hostPage.getByRole("button", { name: "Next" }).click();
+
+      await hostPage.getByRole("button", { name: "Add", exact: true }).click();
+      const subModal = hostPage.locator("dialog[open]");
+      await subModal.locator("#wizard-submission-id").fill("SIDE-1");
+      await subModal
+        .locator("#wizard-submission-name")
+        .fill("Sidebar Candidate");
+      await subModal.getByRole("button", { name: "Add", exact: true }).click();
+      await hostPage.getByRole("button", { name: "Next" }).click();
+
+      const cutoffInput = hostPage.locator("#rule-cutoff");
+      await cutoffInput.fill("");
+      await expect(cutoffInput).toHaveValue("");
+      await cutoffInput.fill("6");
+      await expect(cutoffInput).toHaveValue("6");
+
+      await hostPage.locator("#rule-assignment").selectOption("manual");
+      await hostPage.getByRole("button", { name: "Launch" }).click();
+      await expect(
+        hostPage.getByRole("heading", { name: "Sidebar Lock Room" }),
+      ).toBeVisible();
+
+      const roomUrl = hostPage.url();
+      await judgePage.goto(roomUrl);
+      await completeJudgeNameModal(judgePage, "Observer Judge");
+      await judgePage.getByLabel("Room Password").fill("side-room-pw");
+      await judgePage
+        .getByRole("button", { name: "Join", exact: true })
+        .click();
+      await expect(
+        judgePage.getByRole("heading", { name: "Sidebar Lock Room" }),
+      ).toBeVisible();
+
+      await openItemGrading(hostPage, "SIDE-1");
+      await hostPage.getByLabel("Quality", { exact: true }).fill("7");
+      await expect(
+        judgePage
+          .locator("tbody tr", { hasText: "SIDE-1" })
+          .getByText("Sidebar Host: Locked"),
+      ).toBeVisible();
+
+      await hostPage
+        .locator("aside")
+        .getByRole("button", { name: "Dashboard", exact: true })
+        .click();
+      await expect(
+        hostPage.getByRole("heading", { name: "Sidebar Lock Room" }),
+      ).toBeVisible();
+
+      await expect(
+        judgePage
+          .locator("tbody tr", { hasText: "SIDE-1" })
+          .getByText("Sidebar Host: Locked"),
+      ).toHaveCount(0);
+
+      await openItemGrading(hostPage, "SIDE-1");
+      await expect(hostPage.getByLabel("Quality", { exact: true })).toHaveValue(
+        "7",
+      );
+
+      hostErrors.assertNoErrors();
+      judgeErrors.assertNoErrors();
+    } finally {
+      await hostContext.close();
+      await judgeContext.close();
+    }
+  });
 });

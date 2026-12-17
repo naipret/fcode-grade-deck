@@ -123,6 +123,25 @@ interface WizardSubmissionModalTarget {
   readonly initialValues: SubmissionFormValues;
 }
 
+type NumericRuleFieldKey =
+  | "judgesPerItem"
+  | "passCutoff"
+  | "totalDiffThreshold"
+  | "criterionDiffThreshold"
+  | "lockTimeoutSeconds"
+  | "heartbeatIntervalSeconds";
+
+type NumericRuleDrafts = Partial<Record<NumericRuleFieldKey, string>>;
+
+function parseFiniteNumericRuleInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function formatWizardCriterionDetails(criterion: Criterion): string | null {
   const parts: string[] = [];
   if (criterion.description.trim().length > 0) {
@@ -245,6 +264,9 @@ export function HostSetupWizard({
   >(null);
   const [roomInfoErrors, setRoomInfoErrors] = useState<RoomInfoFieldErrors>({});
   const [rules, setRules] = useState<RoomRules>(() => createDefaultRoomRules());
+  const [ruleNumericDrafts, setRuleNumericDrafts] = useState<NumericRuleDrafts>(
+    {},
+  );
   const [relaysText, setRelaysText] = useState<string>("");
   const [iceServersJson, setIceServersJson] = useState<string>(() =>
     JSON.stringify(createDefaultRoomRules().iceServers, null, 2),
@@ -1073,6 +1095,7 @@ export function HostSetupWizard({
     try {
       const imported = parseRoomRulesJson(await file.text());
       setRules(imported);
+      setRuleNumericDrafts({});
       setRelaysText(imported.p2pRelays.join(", "));
       setIceServersJson(JSON.stringify(imported.iceServers, null, 2));
       setStatusMessage("Imported room rules.");
@@ -1097,6 +1120,7 @@ export function HostSetupWizard({
       setTitle(backup.config.title);
       setRubric(backup.config.rubric);
       setRules(backup.config.rules);
+      setRuleNumericDrafts({});
       setRelaysText(backup.config.rules.p2pRelays.join(", "));
       setIceServersJson(
         JSON.stringify(backup.config.rules.iceServers, null, 2),
@@ -1436,17 +1460,24 @@ export function HostSetupWizard({
 
   const maxPossibleScore = Math.max(100, computeRubricMaxTotal(rubric));
   const ruleFieldValues: RoomRulesFieldValues = {
-    judgesPerItem: String(rules.judgesPerItem),
+    judgesPerItem:
+      ruleNumericDrafts.judgesPerItem ?? String(rules.judgesPerItem),
     aggregation: rules.aggregation,
     visibility: rules.visibility,
     assignmentMode: rules.assignmentMode ?? "random",
-    passCutoff: String(rules.passCutoff),
-    totalDiffThreshold: String(rules.totalDiffThreshold),
-    criterionDiffThreshold: String(rules.criterionDiffThreshold),
+    passCutoff: ruleNumericDrafts.passCutoff ?? String(rules.passCutoff),
+    totalDiffThreshold:
+      ruleNumericDrafts.totalDiffThreshold ?? String(rules.totalDiffThreshold),
+    criterionDiffThreshold:
+      ruleNumericDrafts.criterionDiffThreshold ??
+      String(rules.criterionDiffThreshold),
     diffRowHighlight: rules.diffRowHighlight,
     alertRowHighlight: rules.alertRowHighlight,
-    lockTimeoutSeconds: String(rules.lockTimeoutSeconds),
-    heartbeatIntervalSeconds: String(rules.heartbeatIntervalSeconds),
+    lockTimeoutSeconds:
+      ruleNumericDrafts.lockTimeoutSeconds ?? String(rules.lockTimeoutSeconds),
+    heartbeatIntervalSeconds:
+      ruleNumericDrafts.heartbeatIntervalSeconds ??
+      String(rules.heartbeatIntervalSeconds),
     allowRegrading: rules.allowRegrading,
     allowNegativeScores: rules.allowNegativeScores,
     allowBlankScores: rules.allowBlankScores ?? false,
@@ -1465,10 +1496,56 @@ export function HostSetupWizard({
     if (patch.iceServersText !== undefined) {
       setIceServersJson(patch.iceServersText);
     }
+    const numericPatch: NumericRuleDrafts = {};
+    if (patch.judgesPerItem !== undefined) {
+      numericPatch.judgesPerItem = patch.judgesPerItem;
+    }
+    if (patch.passCutoff !== undefined) {
+      numericPatch.passCutoff = patch.passCutoff;
+    }
+    if (patch.totalDiffThreshold !== undefined) {
+      numericPatch.totalDiffThreshold = patch.totalDiffThreshold;
+    }
+    if (patch.criterionDiffThreshold !== undefined) {
+      numericPatch.criterionDiffThreshold = patch.criterionDiffThreshold;
+    }
+    if (patch.lockTimeoutSeconds !== undefined) {
+      numericPatch.lockTimeoutSeconds = patch.lockTimeoutSeconds;
+    }
+    if (patch.heartbeatIntervalSeconds !== undefined) {
+      numericPatch.heartbeatIntervalSeconds = patch.heartbeatIntervalSeconds;
+    }
+    if (Object.keys(numericPatch).length > 0) {
+      setRuleNumericDrafts((prev) => ({ ...prev, ...numericPatch }));
+    }
+    const parsedJudgesPerItem =
+      patch.judgesPerItem !== undefined
+        ? parseFiniteNumericRuleInput(patch.judgesPerItem)
+        : null;
+    const parsedPassCutoff =
+      patch.passCutoff !== undefined
+        ? parseFiniteNumericRuleInput(patch.passCutoff)
+        : null;
+    const parsedTotalDiffThreshold =
+      patch.totalDiffThreshold !== undefined
+        ? parseFiniteNumericRuleInput(patch.totalDiffThreshold)
+        : null;
+    const parsedCriterionDiffThreshold =
+      patch.criterionDiffThreshold !== undefined
+        ? parseFiniteNumericRuleInput(patch.criterionDiffThreshold)
+        : null;
+    const parsedLockTimeoutSeconds =
+      patch.lockTimeoutSeconds !== undefined
+        ? parseFiniteNumericRuleInput(patch.lockTimeoutSeconds)
+        : null;
+    const parsedHeartbeatIntervalSeconds =
+      patch.heartbeatIntervalSeconds !== undefined
+        ? parseFiniteNumericRuleInput(patch.heartbeatIntervalSeconds)
+        : null;
     setRules((prev) => ({
       ...prev,
-      ...(patch.judgesPerItem !== undefined
-        ? { judgesPerItem: Number(patch.judgesPerItem) }
+      ...(parsedJudgesPerItem !== null
+        ? { judgesPerItem: parsedJudgesPerItem }
         : {}),
       ...(patch.aggregation !== undefined
         ? { aggregation: patch.aggregation }
@@ -1479,14 +1556,12 @@ export function HostSetupWizard({
       ...(patch.assignmentMode !== undefined
         ? { assignmentMode: patch.assignmentMode }
         : {}),
-      ...(patch.passCutoff !== undefined
-        ? { passCutoff: Number(patch.passCutoff) }
+      ...(parsedPassCutoff !== null ? { passCutoff: parsedPassCutoff } : {}),
+      ...(parsedTotalDiffThreshold !== null
+        ? { totalDiffThreshold: parsedTotalDiffThreshold }
         : {}),
-      ...(patch.totalDiffThreshold !== undefined
-        ? { totalDiffThreshold: Number(patch.totalDiffThreshold) }
-        : {}),
-      ...(patch.criterionDiffThreshold !== undefined
-        ? { criterionDiffThreshold: Number(patch.criterionDiffThreshold) }
+      ...(parsedCriterionDiffThreshold !== null
+        ? { criterionDiffThreshold: parsedCriterionDiffThreshold }
         : {}),
       ...(patch.diffRowHighlight !== undefined
         ? { diffRowHighlight: patch.diffRowHighlight }
@@ -1494,11 +1569,11 @@ export function HostSetupWizard({
       ...(patch.alertRowHighlight !== undefined
         ? { alertRowHighlight: patch.alertRowHighlight }
         : {}),
-      ...(patch.lockTimeoutSeconds !== undefined
-        ? { lockTimeoutSeconds: Number(patch.lockTimeoutSeconds) }
+      ...(parsedLockTimeoutSeconds !== null
+        ? { lockTimeoutSeconds: parsedLockTimeoutSeconds }
         : {}),
-      ...(patch.heartbeatIntervalSeconds !== undefined
-        ? { heartbeatIntervalSeconds: Number(patch.heartbeatIntervalSeconds) }
+      ...(parsedHeartbeatIntervalSeconds !== null
+        ? { heartbeatIntervalSeconds: parsedHeartbeatIntervalSeconds }
         : {}),
       ...(patch.allowRegrading !== undefined
         ? { allowRegrading: patch.allowRegrading }
