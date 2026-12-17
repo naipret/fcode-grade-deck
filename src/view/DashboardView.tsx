@@ -688,12 +688,22 @@ export function DashboardView({
                     {row.visibleGrades.map((grade) => {
                       const label =
                         judgeLabels.get(grade.id) ?? grade.judgeName;
+                      const scoredCount =
+                        snapshot.config.rubric.criteria.filter((criterion) => {
+                          const score = grade.scores[criterion.id];
+                          return score !== undefined && Number.isFinite(score);
+                        }).length;
+                      const scoreSuffix =
+                        scoredCount < row.totalCriteria
+                          ? `: ${String(grade.totalScore)} (${String(scoredCount)}/${String(row.totalCriteria)})`
+                          : `: ${String(grade.totalScore)}`;
                       return (
                         <span
                           key={grade.id}
                           className="badge badge-neutral badge-sm font-mono tabular-nums"
                         >
-                          {label}: {grade.totalScore}
+                          {label}
+                          {scoreSuffix}
                         </span>
                       );
                     })}
@@ -701,9 +711,30 @@ export function DashboardView({
                       <span className="text-xs opacity-60">Blind</span>
                     )}
                     {!isConcurrentMode && row.activeLock !== undefined && (
-                      <span className="badge badge-secondary badge-sm font-mono">
-                        {row.activeLock.judgeName}: Locked
-                      </span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="badge badge-secondary badge-sm font-mono">
+                          {row.activeLock.judgeName}: Locked
+                        </span>
+                        {isHost && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-outline"
+                            onClick={() => {
+                              if (row.activeLock !== undefined) {
+                                setUnlockTarget({
+                                  itemId: row.item.id,
+                                  holderName: row.activeLock.judgeName,
+                                  ...(row.activeLock.judgeId !== undefined
+                                    ? { holderId: row.activeLock.judgeId }
+                                    : {}),
+                                });
+                              }
+                            }}
+                          >
+                            Unlock
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
@@ -811,7 +842,7 @@ export function DashboardView({
           aria-labelledby="dashboard-items-caption"
           className="overflow-x-auto bg-base-100 rounded-xl border border-base-300"
         >
-          <table className="table table-sm">
+          <table className="table table-xs lg:table-sm">
             <caption id="dashboard-items-caption" className="sr-only">
               Submission items
             </caption>
@@ -823,7 +854,7 @@ export function DashboardView({
                   activeKey={sortKey}
                   direction={sortDir}
                   onToggle={handleSortToggle}
-                  className="w-12"
+                  className="hidden lg:table-cell w-12"
                 />
                 <SortableHeader
                   label="Submission"
@@ -921,7 +952,7 @@ export function DashboardView({
                           : "hover:bg-base-200/60"
                     }
                   >
-                    <td className="font-mono text-xs opacity-70 tabular-nums">
+                    <td className="hidden lg:table-cell font-mono text-xs opacity-70 tabular-nums">
                       {row.originalIndex}
                     </td>
                     <td className="max-w-xs">
@@ -1039,7 +1070,7 @@ export function DashboardView({
                     <td>
                       {isDisqualified ? (
                         <span
-                          className="badge badge-error badge-sm min-w-24 justify-center"
+                          className="badge badge-error badge-sm min-w-20 lg:min-w-24 justify-center"
                           title={row.item.disqualifiedReason}
                         >
                           Disqualified
@@ -1048,7 +1079,7 @@ export function DashboardView({
                         <>
                           {row.passStatus === null && (
                             <span
-                              className="badge badge-ghost badge-sm min-w-24 justify-center"
+                              className="badge badge-ghost badge-sm min-w-20 lg:min-w-24 justify-center"
                               title={
                                 row.isCoverageIncomplete
                                   ? `${String(row.coveredCriteria)} of ${String(row.totalCriteria)} criteria scored`
@@ -1059,12 +1090,12 @@ export function DashboardView({
                             </span>
                           )}
                           {row.passStatus === true && (
-                            <span className="badge badge-primary badge-sm min-w-24 justify-center">
+                            <span className="badge badge-primary badge-sm min-w-20 lg:min-w-24 justify-center">
                               Pass
                             </span>
                           )}
                           {row.passStatus === false && (
-                            <span className="badge badge-error badge-sm min-w-24 justify-center">
+                            <span className="badge badge-error badge-sm min-w-20 lg:min-w-24 justify-center">
                               Fail
                             </span>
                           )}

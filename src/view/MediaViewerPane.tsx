@@ -395,7 +395,7 @@ export function MediaViewerPane({
                 <video
                   controls
                   src={effectiveState.blobUrl}
-                  className="w-full max-h-[65vh]"
+                  className="w-full max-h-[45vh] lg:max-h-[65vh]"
                 />
               </div>
             )}

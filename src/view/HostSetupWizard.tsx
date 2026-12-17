@@ -143,6 +143,32 @@ function parseWizardMinInput(
   return { kind: "valid", value: parsed };
 }
 
+function isWizardMinInvalid(minText: string, maxText: string): boolean {
+  const minParsed = parseWizardMinInput(minText);
+  if (minParsed.kind === "invalid") {
+    return true;
+  }
+  const maxParsed = parseWizardNumericInput(maxText);
+  return (
+    minParsed.value !== null &&
+    maxParsed !== null &&
+    minParsed.value > maxParsed
+  );
+}
+
+function isWizardMaxInvalid(minText: string, maxText: string): boolean {
+  const maxParsed = parseWizardNumericInput(maxText);
+  if (maxParsed === null) {
+    return true;
+  }
+  const minParsed = parseWizardMinInput(minText);
+  return (
+    minParsed.kind === "valid" &&
+    minParsed.value !== null &&
+    minParsed.value > maxParsed
+  );
+}
+
 function formatWizardCriterionDetails(criterion: Criterion): string | null {
   const parts: string[] = [];
   if (criterion.description.trim().length > 0) {
@@ -2644,7 +2670,14 @@ export function HostSetupWizard({
                   id="wizard-criterion-min"
                   type="text"
                   inputMode="decimal"
-                  className="input input-bordered input-sm font-mono text-right w-full"
+                  className={`input input-bordered input-sm font-mono text-right w-full ${
+                    isWizardMinInvalid(
+                      criterionModal.minText,
+                      criterionModal.maxText,
+                    )
+                      ? "input-error"
+                      : ""
+                  }`}
                   value={criterionModal.minText}
                   onChange={(event) => {
                     const raw = event.target.value.trim();
@@ -2670,7 +2703,14 @@ export function HostSetupWizard({
                   id="wizard-criterion-max"
                   type="text"
                   inputMode="decimal"
-                  className="input input-bordered input-sm font-mono text-right w-full"
+                  className={`input input-bordered input-sm font-mono text-right w-full ${
+                    isWizardMaxInvalid(
+                      criterionModal.minText,
+                      criterionModal.maxText,
+                    )
+                      ? "input-error"
+                      : ""
+                  }`}
                   value={criterionModal.maxText}
                   onChange={(event) => {
                     const raw = event.target.value.trim();
@@ -2755,10 +2795,18 @@ export function HostSetupWizard({
               >
                 Cancel
               </button>
-              <button
-                type="submit"
-                className="btn btn-sm btn-primary"
-                disabled={
+              <TooltipWrapper
+                text={
+                  criterionModal.name.length > MAX_CRITERION_NAME_LENGTH ||
+                  criterionModal.category.length >
+                    MAX_CRITERION_CATEGORY_LENGTH ||
+                  criterionModal.description.length >
+                    MAX_CRITERION_TEXT_LENGTH ||
+                  criterionModal.notes.length > MAX_CRITERION_TEXT_LENGTH
+                    ? "Shorten fields that exceed the character limit."
+                    : undefined
+                }
+                focusable={
                   criterionModal.name.length > MAX_CRITERION_NAME_LENGTH ||
                   criterionModal.category.length >
                     MAX_CRITERION_CATEGORY_LENGTH ||
@@ -2767,8 +2815,21 @@ export function HostSetupWizard({
                   criterionModal.notes.length > MAX_CRITERION_TEXT_LENGTH
                 }
               >
-                {criterionModal.mode === "edit" ? "Update" : "Add"}
-              </button>
+                <button
+                  type="submit"
+                  className="btn btn-sm btn-primary"
+                  disabled={
+                    criterionModal.name.length > MAX_CRITERION_NAME_LENGTH ||
+                    criterionModal.category.length >
+                      MAX_CRITERION_CATEGORY_LENGTH ||
+                    criterionModal.description.length >
+                      MAX_CRITERION_TEXT_LENGTH ||
+                    criterionModal.notes.length > MAX_CRITERION_TEXT_LENGTH
+                  }
+                >
+                  {criterionModal.mode === "edit" ? "Update" : "Add"}
+                </button>
+              </TooltipWrapper>
             </div>
           </form>
         )}
@@ -2988,10 +3049,17 @@ export function HostSetupWizard({
               >
                 Cancel
               </button>
-              <button
-                type="submit"
-                className="btn btn-sm btn-primary"
-                disabled={
+              <TooltipWrapper
+                text={
+                  submissionModal.id.length > MAX_ITEM_ID_LENGTH ||
+                  submissionModal.name.length > MAX_ITEM_NAME_LENGTH ||
+                  submissionModal.email.length > MAX_ITEM_EMAIL_LENGTH ||
+                  submissionModal.tag.length > MAX_ITEM_TAG_LENGTH ||
+                  submissionModal.externalUrl.length > MAX_EXTERNAL_URL_LENGTH
+                    ? "Shorten fields that exceed the character limit."
+                    : undefined
+                }
+                focusable={
                   submissionModal.id.length > MAX_ITEM_ID_LENGTH ||
                   submissionModal.name.length > MAX_ITEM_NAME_LENGTH ||
                   submissionModal.email.length > MAX_ITEM_EMAIL_LENGTH ||
@@ -2999,8 +3067,20 @@ export function HostSetupWizard({
                   submissionModal.externalUrl.length > MAX_EXTERNAL_URL_LENGTH
                 }
               >
-                {submissionModal.mode === "edit" ? "Update" : "Add"}
-              </button>
+                <button
+                  type="submit"
+                  className="btn btn-sm btn-primary"
+                  disabled={
+                    submissionModal.id.length > MAX_ITEM_ID_LENGTH ||
+                    submissionModal.name.length > MAX_ITEM_NAME_LENGTH ||
+                    submissionModal.email.length > MAX_ITEM_EMAIL_LENGTH ||
+                    submissionModal.tag.length > MAX_ITEM_TAG_LENGTH ||
+                    submissionModal.externalUrl.length > MAX_EXTERNAL_URL_LENGTH
+                  }
+                >
+                  {submissionModal.mode === "edit" ? "Update" : "Add"}
+                </button>
+              </TooltipWrapper>
             </div>
           </form>
         )}

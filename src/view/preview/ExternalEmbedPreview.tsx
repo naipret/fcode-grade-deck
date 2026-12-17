@@ -89,7 +89,7 @@ export function ExternalEmbedPreview({
                 ? "w-full h-full min-h-[320px] bg-white"
                 : embedTarget.isVideoAspect
                   ? "w-full aspect-video min-h-[280px] bg-black"
-                  : "w-full h-[60vh] bg-white"
+                  : "w-full h-[45vh] lg:h-[60vh] bg-white"
             }
           />
         </div>
