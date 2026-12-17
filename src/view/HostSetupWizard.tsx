@@ -19,23 +19,17 @@ import {
   parseRoomRulesJson,
   serializeRoomRules,
 } from "../config/DefaultRules";
-import { RULE_HELP_TEXT } from "../config/RuleHelpText";
 import type { RoomController } from "../controller/RoomController";
+import { computeRubricMaxTotal } from "../controller/ScoringEngine";
 import { RoomBackupSchema } from "../model/DomainSchemas";
 import type {
-  AggregationMode,
-  AlertRowHighlightMode,
-  AssignmentMode,
   ColumnMapping,
   Criterion,
-  DiffRowHighlightMode,
-  ItemLockMode,
   MediaUploadEntry,
   RoomRules,
   Rubric,
   RubricColumnMapping,
   SubmissionItem,
-  VisibilityMode,
 } from "../model/DomainTypes";
 import { generateRoomId } from "../util/CryptoHelper";
 import { saveJudgeName } from "../util/DraftStorage";
@@ -61,10 +55,28 @@ import {
   serializeSubmissionsCsv,
 } from "../util/TabularParser";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import {
+  CriterionFormModal,
+  type CriterionFormSubmitPayload,
+  type CriterionFormValues,
+} from "./components/CriterionFormModal";
 import { FormFieldHeader } from "./components/FormFieldHeader";
 import { HelpTooltip } from "./components/HelpTooltip";
 import { ModalDialog } from "./components/ModalDialog";
 import { PasswordInput } from "./components/PasswordInput";
+import { ReorderButtons } from "./components/ReorderButtons";
+import {
+  RoomRulesFormFields,
+  type RoomRulesFieldValues,
+} from "./components/RoomRulesFormFields";
+import { SortableHeader, type SortDirection } from "./components/SortableHeader";
+import {
+  SubmissionFormModal,
+  type SubmissionFormSubmitPayload,
+  type SubmissionFormValues,
+} from "./components/SubmissionFormModal";
+import { toggleTableSort } from "./components/TableSortHelper";
+import { TableToolbar } from "./components/TableToolbar";
 import { TooltipWrapper } from "./components/TooltipWrapper";
 import { navigateToHash } from "./RouterHelper";
 
@@ -77,6 +89,8 @@ interface HostSetupWizardProps {
 }
 
 type WizardStep = 1 | 2 | 3;
+type WizardRubricSortKey = "index" | "category" | "name" | "range";
+type WizardSubmissionSortKey = "index" | "id" | "name" | "tag";
 
 interface EditableSubmissionRow {
   rowKey: string;
@@ -90,83 +104,20 @@ interface RoomInfoFieldErrors {
   hostPassword?: string;
 }
 
-interface WizardCriterionModalState {
+interface WizardCriterionModalTarget {
   readonly mode: "add" | "edit";
   readonly index: number | null;
   readonly id: string;
-  readonly category: string;
-  readonly name: string;
-  readonly description: string;
-  readonly notes: string;
-  readonly minText: string;
-  readonly maxText: string;
+  readonly initialValues: CriterionFormValues;
 }
 
-interface WizardSubmissionModalState {
+interface WizardSubmissionModalTarget {
   readonly mode: "add" | "edit";
   readonly index: number | null;
   readonly rowKey: string;
-  readonly id: string;
-  readonly name: string;
-  readonly email: string;
-  readonly tag: string;
-  readonly externalUrl: string;
   readonly fileReference: string;
-  readonly attachedFile: File | null;
-}
-
-function parseWizardNumericInput(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (
-    trimmed === "" ||
-    trimmed === "-" ||
-    trimmed === "." ||
-    trimmed === "-."
-  ) {
-    return null;
-  }
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function parseWizardMinInput(
-  raw: string,
-): { kind: "valid"; value: number | null } | { kind: "invalid" } {
-  const trimmed = raw.trim();
-  if (trimmed === "?") {
-    return { kind: "valid", value: null };
-  }
-  const parsed = parseWizardNumericInput(trimmed);
-  if (parsed === null) {
-    return { kind: "invalid" };
-  }
-  return { kind: "valid", value: parsed };
-}
-
-function isWizardMinInvalid(minText: string, maxText: string): boolean {
-  const minParsed = parseWizardMinInput(minText);
-  if (minParsed.kind === "invalid") {
-    return true;
-  }
-  const maxParsed = parseWizardNumericInput(maxText);
-  return (
-    minParsed.value !== null &&
-    maxParsed !== null &&
-    minParsed.value > maxParsed
-  );
-}
-
-function isWizardMaxInvalid(minText: string, maxText: string): boolean {
-  const maxParsed = parseWizardNumericInput(maxText);
-  if (maxParsed === null) {
-    return true;
-  }
-  const minParsed = parseWizardMinInput(minText);
-  return (
-    minParsed.kind === "valid" &&
-    minParsed.value !== null &&
-    minParsed.value > maxParsed
-  );
+  readonly existingAttachedFile: File | null;
+  readonly initialValues: SubmissionFormValues;
 }
 
 function formatWizardCriterionDetails(criterion: Criterion): string | null {
@@ -267,16 +218,25 @@ export function HostSetupWizard({
   const [hostPassword, setHostPassword] = useState<string>("");
 
   const [rubric, setRubric] = useState<Rubric>(() => createInitialRubric());
+  const [rubricSearch, setRubricSearch] = useState<string>("");
+  const [rubricSortKey, setRubricSortKey] =
+    useState<WizardRubricSortKey>("index");
+  const [rubricSortDir, setRubricSortDir] = useState<SortDirection>("asc");
   const [criterionModal, setCriterionModal] =
-    useState<WizardCriterionModalState | null>(null);
+    useState<WizardCriterionModalTarget | null>(null);
   const [criterionModalError, setCriterionModalError] = useState<string | null>(
     null,
   );
   const [submissionRows, setSubmissionRows] = useState<EditableSubmissionRow[]>(
     [],
   );
+  const [submissionSearch, setSubmissionSearch] = useState<string>("");
+  const [submissionSortKey, setSubmissionSortKey] =
+    useState<WizardSubmissionSortKey>("index");
+  const [submissionSortDir, setSubmissionSortDir] =
+    useState<SortDirection>("asc");
   const [submissionModal, setSubmissionModal] =
-    useState<WizardSubmissionModalState | null>(null);
+    useState<WizardSubmissionModalTarget | null>(null);
   const [submissionModalError, setSubmissionModalError] = useState<
     string | null
   >(null);
@@ -361,7 +321,6 @@ export function HostSetupWizard({
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const replaceFileTargetRef = useRef<number | null>(null);
   const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
-  const submissionModalFileInputRef = useRef<HTMLInputElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const hostPasswordInputRef = useRef<HTMLInputElement | null>(null);
@@ -437,12 +396,14 @@ export function HostSetupWizard({
       mode: "add",
       index: null,
       id: `criterion-${String(Date.now())}-${String(rubric.criteria.length + 1)}`,
-      category: "General",
-      name: "",
-      description: "",
-      notes: "",
-      minText: "0",
-      maxText: "10",
+      initialValues: {
+        category: "General",
+        name: "",
+        description: "",
+        notes: "",
+        minText: "0",
+        maxText: "10",
+      },
     });
   };
 
@@ -456,50 +417,32 @@ export function HostSetupWizard({
       mode: "edit",
       index,
       id: criterion.id,
-      category: criterion.category,
-      name: criterion.name,
-      description: criterion.description,
-      notes: criterion.notes,
-      minText: criterion.minScore === null ? "?" : String(criterion.minScore),
-      maxText: String(criterion.maxScore),
+      initialValues: {
+        category: criterion.category,
+        name: criterion.name,
+        description: criterion.description,
+        notes: criterion.notes,
+        minText: criterion.minScore === null ? "?" : String(criterion.minScore),
+        maxText: String(criterion.maxScore),
+      },
     });
   };
 
   const handleCriterionModalSubmit = (
-    event: SyntheticEvent<HTMLFormElement>,
+    payload: CriterionFormSubmitPayload,
   ): void => {
-    event.preventDefault();
     if (criterionModal === null) {
       return;
     }
     setCriterionModalError(null);
-    const trimmedName = criterionModal.name.trim();
-    if (trimmedName.length === 0) {
-      setCriterionModalError("Criterion name is required.");
-      return;
-    }
-    const parsedMin = parseWizardMinInput(criterionModal.minText);
-    if (parsedMin.kind === "invalid") {
-      setCriterionModalError("Minimum score must be a valid number or ?.");
-      return;
-    }
-    const parsedMax = parseWizardNumericInput(criterionModal.maxText);
-    if (parsedMax === null) {
-      setCriterionModalError("Maximum score must be a valid number.");
-      return;
-    }
-    if (parsedMin.value !== null && parsedMin.value > parsedMax) {
-      setCriterionModalError("Minimum score cannot exceed maximum score.");
-      return;
-    }
     const nextCriterion: Criterion = {
       id: criterionModal.id,
-      category: criterionModal.category.trim(),
-      name: trimmedName,
-      description: criterionModal.description.trim(),
-      notes: criterionModal.notes.trim(),
-      minScore: parsedMin.value,
-      maxScore: parsedMax,
+      category: payload.category,
+      name: payload.name,
+      description: payload.description,
+      notes: payload.notes,
+      minScore: payload.minScore,
+      maxScore: payload.maxScore,
     };
     if (criterionModal.mode === "add") {
       setRubric((prev) => ({
@@ -1004,13 +947,15 @@ export function HostSetupWizard({
       mode: "add",
       index: null,
       rowKey: createSubmissionRowKey(),
-      id: "",
-      name: "",
-      email: "",
-      tag: "",
-      externalUrl: "",
       fileReference: "",
-      attachedFile: null,
+      existingAttachedFile: null,
+      initialValues: {
+        id: "",
+        name: "",
+        email: "",
+        tag: "",
+        externalUrl: "",
+      },
     });
   };
 
@@ -1024,49 +969,50 @@ export function HostSetupWizard({
       mode: "edit",
       index,
       rowKey: row.rowKey,
-      id: row.item.id,
-      name: row.item.name,
-      email: row.item.email,
-      tag: row.item.tag,
-      externalUrl: row.item.externalUrl,
       fileReference: row.item.fileReference,
-      attachedFile: row.attachedFile,
+      existingAttachedFile: row.attachedFile,
+      initialValues: {
+        id: row.item.id,
+        name: row.item.name,
+        email: row.item.email,
+        tag: row.item.tag,
+        externalUrl: row.item.externalUrl,
+        existingFileName:
+          row.attachedFile?.name ??
+          (row.item.fileReference.length > 0
+            ? row.item.fileReference
+            : undefined),
+      },
     });
   };
 
   const handleSubmissionModalSubmit = (
-    event: SyntheticEvent<HTMLFormElement>,
+    payload: SubmissionFormSubmitPayload,
   ): void => {
-    event.preventDefault();
     if (submissionModal === null) {
       return;
     }
     setSubmissionModalError(null);
-    const trimmedId = submissionModal.id.trim();
-    const trimmedName = submissionModal.name.trim();
-    if (trimmedId.length === 0 || trimmedName.length === 0) {
-      setSubmissionModalError("Submission ID and Name are required.");
-      return;
-    }
     const isDuplicate = submissionRows.some(
       (entry, idx) =>
         idx !== submissionModal.index &&
-        entry.item.id.trim().toLowerCase() === trimmedId.toLowerCase(),
+        entry.item.id.trim().toLowerCase() === payload.id.toLowerCase(),
     );
     if (isDuplicate) {
-      setSubmissionModalError(`Submission ID ${trimmedId} already exists.`);
+      setSubmissionModalError(`Submission ID ${payload.id} already exists.`);
       return;
     }
-    const fileName =
-      submissionModal.attachedFile?.name ?? submissionModal.fileReference;
+    const nextAttachedFile =
+      payload.file ?? submissionModal.existingAttachedFile;
+    const fileName = nextAttachedFile?.name ?? submissionModal.fileReference;
     const nextRow: EditableSubmissionRow = {
       rowKey: submissionModal.rowKey,
       item: {
-        id: trimmedId,
-        name: trimmedName,
-        email: submissionModal.email.trim(),
-        tag: submissionModal.tag.trim(),
-        externalUrl: submissionModal.externalUrl.trim(),
+        id: payload.id,
+        name: payload.name,
+        email: payload.email,
+        tag: payload.tag,
+        externalUrl: payload.externalUrl,
         fileReference: fileName,
         metadata:
           submissionModal.index !== null
@@ -1077,7 +1023,7 @@ export function HostSetupWizard({
             ? (submissionRows[submissionModal.index]?.item.media ?? null)
             : null,
       },
-      attachedFile: submissionModal.attachedFile,
+      attachedFile: nextAttachedFile,
     };
     if (submissionModal.mode === "add") {
       setSubmissionRows((prev) => [...prev, nextRow]);
@@ -1088,6 +1034,24 @@ export function HostSetupWizard({
       );
     }
     setSubmissionModal(null);
+  };
+
+  const handleMoveSubmissionRow = (index: number, direction: -1 | 1): void => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= submissionRows.length) {
+      return;
+    }
+    setSubmissionRows((prev) => {
+      const next = [...prev];
+      const current = next[index];
+      const target = next[targetIndex];
+      if (current === undefined || target === undefined) {
+        return prev;
+      }
+      next[index] = target;
+      next[targetIndex] = current;
+      return next;
+    });
   };
 
   const handleRemoveSubmissionRow = (index: number): void => {
@@ -1376,6 +1340,181 @@ export function HostSetupWizard({
     setStep(nextStep);
   };
 
+  const handleRubricSortToggle = (key: WizardRubricSortKey): void => {
+    const next = toggleTableSort(rubricSortKey, rubricSortDir, key, "index");
+    setRubricSortKey(next.key);
+    setRubricSortDir(next.direction);
+  };
+
+  const handleSubmissionSortToggle = (key: WizardSubmissionSortKey): void => {
+    const next = toggleTableSort(
+      submissionSortKey,
+      submissionSortDir,
+      key,
+      "index",
+    );
+    setSubmissionSortKey(next.key);
+    setSubmissionSortDir(next.direction);
+  };
+
+  const normalizedRubricSearch = rubricSearch.trim().toLowerCase();
+  const isRubricSearchActive = normalizedRubricSearch.length > 0;
+  const isRubricCustomSort = !(
+    rubricSortKey === "index" && rubricSortDir === "asc"
+  );
+  const rubricReorderBlockedReason =
+    isRubricSearchActive || isRubricCustomSort
+      ? "Clear search and sort to reorder criteria."
+      : undefined;
+
+  const displayedCriteria = rubric.criteria
+    .map((criterion, index) => ({ criterion, index, originalIndex: index + 1 }))
+    .filter(
+      ({ criterion }) =>
+        !isRubricSearchActive ||
+        criterion.name.toLowerCase().includes(normalizedRubricSearch) ||
+        criterion.category.toLowerCase().includes(normalizedRubricSearch) ||
+        criterion.description.toLowerCase().includes(normalizedRubricSearch) ||
+        criterion.notes.toLowerCase().includes(normalizedRubricSearch),
+    );
+  if (isRubricCustomSort) {
+    const factor = rubricSortDir === "asc" ? 1 : -1;
+    displayedCriteria.sort((left, right) => {
+      if (rubricSortKey === "index") {
+        return (left.originalIndex - right.originalIndex) * factor;
+      }
+      if (rubricSortKey === "category") {
+        return (
+          left.criterion.category.localeCompare(right.criterion.category) *
+          factor
+        );
+      }
+      if (rubricSortKey === "name") {
+        return left.criterion.name.localeCompare(right.criterion.name) * factor;
+      }
+      return (left.criterion.maxScore - right.criterion.maxScore) * factor;
+    });
+  }
+
+  const normalizedSubmissionSearch = submissionSearch.trim().toLowerCase();
+  const isSubmissionSearchActive = normalizedSubmissionSearch.length > 0;
+  const isSubmissionCustomSort = !(
+    submissionSortKey === "index" && submissionSortDir === "asc"
+  );
+  const submissionReorderBlockedReason =
+    isSubmissionSearchActive || isSubmissionCustomSort
+      ? "Clear search and sort to reorder submissions."
+      : undefined;
+
+  const displayedSubmissions = submissionRows
+    .map((row, index) => ({ row, index, originalIndex: index + 1 }))
+    .filter(
+      ({ row }) =>
+        !isSubmissionSearchActive ||
+        row.item.id.toLowerCase().includes(normalizedSubmissionSearch) ||
+        row.item.name.toLowerCase().includes(normalizedSubmissionSearch) ||
+        row.item.tag.toLowerCase().includes(normalizedSubmissionSearch),
+    );
+  if (isSubmissionCustomSort) {
+    const factor = submissionSortDir === "asc" ? 1 : -1;
+    displayedSubmissions.sort((left, right) => {
+      if (submissionSortKey === "index") {
+        return (left.originalIndex - right.originalIndex) * factor;
+      }
+      if (submissionSortKey === "id") {
+        return left.row.item.id.localeCompare(right.row.item.id) * factor;
+      }
+      if (submissionSortKey === "name") {
+        return left.row.item.name.localeCompare(right.row.item.name) * factor;
+      }
+      return left.row.item.tag.localeCompare(right.row.item.tag) * factor;
+    });
+  }
+
+  const maxPossibleScore = Math.max(100, computeRubricMaxTotal(rubric));
+  const ruleFieldValues: RoomRulesFieldValues = {
+    judgesPerItem: String(rules.judgesPerItem),
+    aggregation: rules.aggregation,
+    visibility: rules.visibility,
+    assignmentMode: rules.assignmentMode ?? "random",
+    passCutoff: String(rules.passCutoff),
+    totalDiffThreshold: String(rules.totalDiffThreshold),
+    criterionDiffThreshold: String(rules.criterionDiffThreshold),
+    diffRowHighlight: rules.diffRowHighlight,
+    alertRowHighlight: rules.alertRowHighlight,
+    lockTimeoutSeconds: String(rules.lockTimeoutSeconds),
+    heartbeatIntervalSeconds: String(rules.heartbeatIntervalSeconds),
+    allowRegrading: rules.allowRegrading,
+    allowNegativeScores: rules.allowNegativeScores,
+    allowBlankScores: rules.allowBlankScores ?? false,
+    itemLockMode: rules.itemLockMode ?? "single",
+    requireComment: rules.requireComment ?? false,
+    p2pRelaysText: relaysText,
+    iceServersText: iceServersJson,
+  };
+
+  const handleRuleFieldsChange = (
+    patch: Partial<RoomRulesFieldValues>,
+  ): void => {
+    if (patch.p2pRelaysText !== undefined) {
+      setRelaysText(patch.p2pRelaysText);
+    }
+    if (patch.iceServersText !== undefined) {
+      setIceServersJson(patch.iceServersText);
+    }
+    setRules((prev) => ({
+      ...prev,
+      ...(patch.judgesPerItem !== undefined
+        ? { judgesPerItem: Number(patch.judgesPerItem) }
+        : {}),
+      ...(patch.aggregation !== undefined
+        ? { aggregation: patch.aggregation }
+        : {}),
+      ...(patch.visibility !== undefined
+        ? { visibility: patch.visibility }
+        : {}),
+      ...(patch.assignmentMode !== undefined
+        ? { assignmentMode: patch.assignmentMode }
+        : {}),
+      ...(patch.passCutoff !== undefined
+        ? { passCutoff: Number(patch.passCutoff) }
+        : {}),
+      ...(patch.totalDiffThreshold !== undefined
+        ? { totalDiffThreshold: Number(patch.totalDiffThreshold) }
+        : {}),
+      ...(patch.criterionDiffThreshold !== undefined
+        ? { criterionDiffThreshold: Number(patch.criterionDiffThreshold) }
+        : {}),
+      ...(patch.diffRowHighlight !== undefined
+        ? { diffRowHighlight: patch.diffRowHighlight }
+        : {}),
+      ...(patch.alertRowHighlight !== undefined
+        ? { alertRowHighlight: patch.alertRowHighlight }
+        : {}),
+      ...(patch.lockTimeoutSeconds !== undefined
+        ? { lockTimeoutSeconds: Number(patch.lockTimeoutSeconds) }
+        : {}),
+      ...(patch.heartbeatIntervalSeconds !== undefined
+        ? { heartbeatIntervalSeconds: Number(patch.heartbeatIntervalSeconds) }
+        : {}),
+      ...(patch.allowRegrading !== undefined
+        ? { allowRegrading: patch.allowRegrading }
+        : {}),
+      ...(patch.allowNegativeScores !== undefined
+        ? { allowNegativeScores: patch.allowNegativeScores }
+        : {}),
+      ...(patch.allowBlankScores !== undefined
+        ? { allowBlankScores: patch.allowBlankScores }
+        : {}),
+      ...(patch.itemLockMode !== undefined
+        ? { itemLockMode: patch.itemLockMode }
+        : {}),
+      ...(patch.requireComment !== undefined
+        ? { requireComment: patch.requireComment }
+        : {}),
+    }));
+  };
+
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1499,11 +1638,6 @@ export function HostSetupWizard({
                   }
                 }}
               />
-              {roomInfoErrors.password !== undefined && (
-                <p role="alert" className="text-xs text-error mt-1">
-                  {roomInfoErrors.password}
-                </p>
-              )}
             </div>
 
             <div className="form-control">
@@ -1535,11 +1669,6 @@ export function HostSetupWizard({
                   }
                 }}
               />
-              {roomInfoErrors.hostPassword !== undefined && (
-                <p role="alert" className="text-xs text-error mt-1">
-                  {roomInfoErrors.hostPassword}
-                </p>
-              )}
             </div>
           </div>
         </div>
@@ -1596,70 +1725,79 @@ export function HostSetupWizard({
               }}
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-semibold">
-                Criteria ({rubric.criteria.length}{" "}
-                {rubric.criteria.length === 1 ? "criterion" : "criteria"},{" "}
-                {uniqueCategoryCount}{" "}
-                {uniqueCategoryCount === 1 ? "category" : "categories"})
-              </span>
-              <div className="flex flex-wrap gap-2">
-                <TooltipWrapper
-                  text={
-                    rubric.criteria.length === 0
-                      ? "Add at least one criterion first."
-                      : undefined
-                  }
-                  focusable={rubric.criteria.length === 0}
-                >
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-outline btn-error"
-                    disabled={rubric.criteria.length === 0}
-                    onClick={() => {
-                      setConfirmClearTarget("rubric");
-                    }}
+            <TableToolbar
+              left={
+                <span className="text-sm font-semibold">
+                  Criteria ({rubric.criteria.length}{" "}
+                  {rubric.criteria.length === 1 ? "criterion" : "criteria"},{" "}
+                  {uniqueCategoryCount}{" "}
+                  {uniqueCategoryCount === 1 ? "category" : "categories"})
+                </span>
+              }
+              rightExtra={
+                <>
+                  <TooltipWrapper
+                    text={
+                      rubric.criteria.length === 0
+                        ? "Add at least one criterion first."
+                        : undefined
+                    }
+                    focusable={rubric.criteria.length === 0}
                   >
-                    Remove All
-                  </button>
-                </TooltipWrapper>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-outline"
-                  onClick={() => {
-                    rubricInputRef.current?.click();
-                  }}
-                >
-                  Import
-                </button>
-                <TooltipWrapper
-                  text={
-                    rubric.criteria.length === 0
-                      ? "Add at least one criterion first."
-                      : undefined
-                  }
-                  focusable={rubric.criteria.length === 0}
-                >
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline btn-error"
+                      disabled={rubric.criteria.length === 0}
+                      onClick={() => {
+                        setConfirmClearTarget("rubric");
+                      }}
+                    >
+                      Delete All
+                    </button>
+                  </TooltipWrapper>
                   <button
                     type="button"
                     className="btn btn-xs btn-outline"
-                    disabled={rubric.criteria.length === 0}
                     onClick={() => {
-                      setExportTarget("rubric");
+                      rubricInputRef.current?.click();
                     }}
                   >
-                    Export
+                    Import
                   </button>
-                </TooltipWrapper>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-primary"
-                  onClick={openAddCriterionModal}
-                >
-                  Add
-                </button>
-              </div>
-            </div>
+                  <TooltipWrapper
+                    text={
+                      rubric.criteria.length === 0
+                        ? "Add at least one criterion first."
+                        : undefined
+                    }
+                    focusable={rubric.criteria.length === 0}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline"
+                      disabled={rubric.criteria.length === 0}
+                      onClick={() => {
+                        setExportTarget("rubric");
+                      }}
+                    >
+                      Export
+                    </button>
+                  </TooltipWrapper>
+                </>
+              }
+              addButton={{
+                onClick: openAddCriterionModal,
+              }}
+              search={
+                rubric.criteria.length > 0
+                  ? {
+                      value: rubricSearch,
+                      onChange: setRubricSearch,
+                      ariaLabel: "Search criteria",
+                    }
+                  : undefined
+              }
+            />
 
             {rubric.criteria.length === 0 ? (
               <div className="bg-base-200 border border-dashed border-base-300 rounded-xl p-8 text-center text-xs opacity-75">
@@ -1672,12 +1810,36 @@ export function HostSetupWizard({
                 <table className="table table-sm w-full">
                   <thead className="bg-base-200 text-xs uppercase tracking-wider">
                     <tr>
-                      <th scope="col" className="w-12">
-                        #
-                      </th>
-                      <th scope="col">Category</th>
-                      <th scope="col">Name</th>
-                      <th scope="col">Range</th>
+                      <SortableHeader
+                        label="#"
+                        columnKey="index"
+                        activeKey={rubricSortKey}
+                        direction={rubricSortDir}
+                        onToggle={handleRubricSortToggle}
+                        className="w-12"
+                      />
+                      <SortableHeader
+                        label="Category"
+                        columnKey="category"
+                        activeKey={rubricSortKey}
+                        direction={rubricSortDir}
+                        onToggle={handleRubricSortToggle}
+                      />
+                      <SortableHeader
+                        label="Name"
+                        columnKey="name"
+                        activeKey={rubricSortKey}
+                        direction={rubricSortDir}
+                        onToggle={handleRubricSortToggle}
+                      />
+                      <SortableHeader
+                        label="Range"
+                        columnKey="range"
+                        activeKey={rubricSortKey}
+                        direction={rubricSortDir}
+                        onToggle={handleRubricSortToggle}
+                        align="center"
+                      />
                       <th scope="col">Details</th>
                       <th scope="col" className="text-right">
                         Action
@@ -1685,112 +1847,94 @@ export function HostSetupWizard({
                     </tr>
                   </thead>
                   <tbody>
-                    {rubric.criteria.map((criterion, index) => {
-                      const detailsPreview =
-                        formatWizardCriterionDetails(criterion);
-                      const rangeLabel = `${criterion.minScore === null ? "?" : String(criterion.minScore)} to ${String(criterion.maxScore)}`;
-                      const hasRowError =
-                        criterion.name.trim().length === 0 ||
-                        criterion.name.length > MAX_CRITERION_NAME_LENGTH ||
-                        criterion.category.length >
-                          MAX_CRITERION_CATEGORY_LENGTH ||
-                        criterion.description.length >
-                          MAX_CRITERION_TEXT_LENGTH ||
-                        criterion.notes.length > MAX_CRITERION_TEXT_LENGTH ||
-                        (criterion.minScore !== null &&
-                          criterion.minScore > criterion.maxScore);
-                      return (
-                        <tr
-                          key={criterion.id}
-                          className={
-                            hasRowError
-                              ? "bg-error/10 hover:bg-error/15"
-                              : "hover:bg-base-200/60"
-                          }
+                    {displayedCriteria.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="text-center text-xs opacity-60 py-6"
                         >
-                          <td className="font-mono text-xs opacity-70 tabular-nums">
-                            {index + 1}
-                          </td>
-                          <td className="text-xs">
-                            {criterion.category || "-"}
-                          </td>
-                          <td className="font-medium">{criterion.name}</td>
-                          <td className="font-mono text-xs tabular-nums whitespace-nowrap">
-                            {rangeLabel}
-                          </td>
-                          <td
-                            className="text-xs opacity-75 max-w-xs truncate"
-                            title={detailsPreview ?? undefined}
+                          No criteria match the current search.
+                        </td>
+                      </tr>
+                    )}
+                    {displayedCriteria.map(
+                      ({ criterion, index, originalIndex }) => {
+                        const detailsPreview =
+                          formatWizardCriterionDetails(criterion);
+                        const rangeLabel = `${criterion.minScore === null ? "?" : String(criterion.minScore)} to ${String(criterion.maxScore)}`;
+                        const hasRowError =
+                          criterion.name.trim().length === 0 ||
+                          criterion.name.length > MAX_CRITERION_NAME_LENGTH ||
+                          criterion.category.length >
+                            MAX_CRITERION_CATEGORY_LENGTH ||
+                          criterion.description.length >
+                            MAX_CRITERION_TEXT_LENGTH ||
+                          criterion.notes.length > MAX_CRITERION_TEXT_LENGTH ||
+                          (criterion.minScore !== null &&
+                            criterion.minScore > criterion.maxScore);
+                        return (
+                          <tr
+                            key={criterion.id}
+                            className={
+                              hasRowError
+                                ? "bg-error/10 hover:bg-error/15"
+                                : "hover:bg-base-200/60"
+                            }
                           >
-                            {detailsPreview ?? "-"}
-                          </td>
-                          <td className="text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              <TooltipWrapper
-                                text={
-                                  index === 0
-                                    ? "Already at the top."
-                                    : undefined
-                                }
-                                focusable={index === 0}
-                              >
-                                <button
-                                  type="button"
-                                  className="btn btn-xs btn-outline"
-                                  aria-label={`Move ${criterion.name} up`}
-                                  disabled={index === 0}
-                                  onClick={() => {
+                            <td className="font-mono text-xs opacity-70 tabular-nums">
+                              {originalIndex}
+                            </td>
+                            <td className="text-xs">
+                              {criterion.category || "-"}
+                            </td>
+                            <td className="font-medium">{criterion.name}</td>
+                            <td className="text-center font-mono text-xs tabular-nums whitespace-nowrap">
+                              {rangeLabel}
+                            </td>
+                            <td
+                              className="text-xs opacity-75 max-w-xs truncate"
+                              title={detailsPreview ?? undefined}
+                            >
+                              {detailsPreview ?? "-"}
+                            </td>
+                            <td className="text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <ReorderButtons
+                                  itemLabel={criterion.name}
+                                  isFirst={index === 0}
+                                  isLast={index === rubric.criteria.length - 1}
+                                  blockedReason={rubricReorderBlockedReason}
+                                  onMoveUp={() => {
                                     handleMoveCriterion(index, -1);
                                   }}
-                                >
-                                  ↑
-                                </button>
-                              </TooltipWrapper>
-                              <TooltipWrapper
-                                text={
-                                  index === rubric.criteria.length - 1
-                                    ? "Already at the bottom."
-                                    : undefined
-                                }
-                                focusable={index === rubric.criteria.length - 1}
-                              >
+                                  onMoveDown={() => {
+                                    handleMoveCriterion(index, 1);
+                                  }}
+                                />
                                 <button
                                   type="button"
                                   className="btn btn-xs btn-outline"
-                                  aria-label={`Move ${criterion.name} down`}
-                                  disabled={
-                                    index === rubric.criteria.length - 1
-                                  }
                                   onClick={() => {
-                                    handleMoveCriterion(index, 1);
+                                    openEditCriterionModal(criterion, index);
                                   }}
                                 >
-                                  ↓
+                                  Edit
                                 </button>
-                              </TooltipWrapper>
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-outline"
-                                onClick={() => {
-                                  openEditCriterionModal(criterion, index);
-                                }}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-outline btn-error"
-                                onClick={() => {
-                                  handleRemoveCriterion(index);
-                                }}
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-outline btn-error"
+                                  onClick={() => {
+                                    handleRemoveCriterion(index);
+                                  }}
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      },
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1844,77 +1988,86 @@ export function HostSetupWizard({
               className="hidden"
               onChange={handleReplaceRowFile}
             />
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="text-sm font-semibold">
-                Submissions ({submissionRows.length} items, {attachedCount}{" "}
-                files)
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <TooltipWrapper
-                  text={
-                    submissionRows.length === 0
-                      ? "Add at least one submission first."
-                      : undefined
-                  }
-                  focusable={submissionRows.length === 0}
-                >
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-outline btn-error"
-                    disabled={submissionRows.length === 0}
-                    onClick={() => {
-                      setConfirmClearTarget("submissions");
-                    }}
+            <TableToolbar
+              left={
+                <div className="text-sm font-semibold">
+                  Submissions ({submissionRows.length} items, {attachedCount}{" "}
+                  files)
+                </div>
+              }
+              rightExtra={
+                <>
+                  <TooltipWrapper
+                    text={
+                      submissionRows.length === 0
+                        ? "Add at least one submission first."
+                        : undefined
+                    }
+                    focusable={submissionRows.length === 0}
                   >
-                    Remove All
-                  </button>
-                </TooltipWrapper>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-outline"
-                  onClick={() => {
-                    datasetInputRef.current?.click();
-                  }}
-                >
-                  Import
-                </button>
-                <TooltipWrapper
-                  text={
-                    submissionRows.length === 0
-                      ? "Add at least one submission first."
-                      : undefined
-                  }
-                  focusable={submissionRows.length === 0}
-                >
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline btn-error"
+                      disabled={submissionRows.length === 0}
+                      onClick={() => {
+                        setConfirmClearTarget("submissions");
+                      }}
+                    >
+                      Delete All
+                    </button>
+                  </TooltipWrapper>
                   <button
                     type="button"
                     className="btn btn-xs btn-outline"
-                    disabled={submissionRows.length === 0}
                     onClick={() => {
-                      setExportTarget("submissions");
+                      datasetInputRef.current?.click();
                     }}
                   >
-                    Export
+                    Import
                   </button>
-                </TooltipWrapper>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-outline"
-                  onClick={() => {
-                    filesInputRef.current?.click();
-                  }}
-                >
-                  Files
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-primary"
-                  onClick={openAddSubmissionModal}
-                >
-                  Add
-                </button>
-              </div>
-            </div>
+                  <TooltipWrapper
+                    text={
+                      submissionRows.length === 0
+                        ? "Add at least one submission first."
+                        : undefined
+                    }
+                    focusable={submissionRows.length === 0}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline"
+                      disabled={submissionRows.length === 0}
+                      onClick={() => {
+                        setExportTarget("submissions");
+                      }}
+                    >
+                      Export
+                    </button>
+                  </TooltipWrapper>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    onClick={() => {
+                      filesInputRef.current?.click();
+                    }}
+                  >
+                    Files
+                  </button>
+                </>
+              }
+              addButton={{
+                onClick: openAddSubmissionModal,
+              }}
+              search={
+                submissionRows.length > 0
+                  ? {
+                      value: submissionSearch,
+                      onChange: setSubmissionSearch,
+                      ariaLabel: "Search submissions",
+                    }
+                  : undefined
+              }
+            />
 
             {submissionRows.length === 0 ? (
               <div className="bg-base-200 border border-dashed border-base-300 rounded-xl p-8 text-center text-xs opacity-75 space-y-2">
@@ -1928,12 +2081,35 @@ export function HostSetupWizard({
                 <table className="table table-sm w-full">
                   <thead className="bg-base-200 text-xs uppercase tracking-wider">
                     <tr>
-                      <th scope="col" className="w-12">
-                        #
-                      </th>
-                      <th scope="col">ID</th>
-                      <th scope="col">Name</th>
-                      <th scope="col">Tag</th>
+                      <SortableHeader
+                        label="#"
+                        columnKey="index"
+                        activeKey={submissionSortKey}
+                        direction={submissionSortDir}
+                        onToggle={handleSubmissionSortToggle}
+                        className="w-12"
+                      />
+                      <SortableHeader
+                        label="ID"
+                        columnKey="id"
+                        activeKey={submissionSortKey}
+                        direction={submissionSortDir}
+                        onToggle={handleSubmissionSortToggle}
+                      />
+                      <SortableHeader
+                        label="Name"
+                        columnKey="name"
+                        activeKey={submissionSortKey}
+                        direction={submissionSortDir}
+                        onToggle={handleSubmissionSortToggle}
+                      />
+                      <SortableHeader
+                        label="Tag"
+                        columnKey="tag"
+                        activeKey={submissionSortKey}
+                        direction={submissionSortDir}
+                        onToggle={handleSubmissionSortToggle}
+                      />
                       <th scope="col">Media or Link</th>
                       <th scope="col" className="text-right">
                         Action
@@ -1941,113 +2117,137 @@ export function HostSetupWizard({
                     </tr>
                   </thead>
                   <tbody>
-                    {submissionRows.map((row, index) => {
-                      const { rowKey, item, attachedFile } = row;
-                      const isDuplicateId = duplicateSubmissionIds.has(
-                        item.id.trim().toLowerCase(),
-                      );
-                      const hasRowError =
-                        isDuplicateId ||
-                        item.id.trim().length === 0 ||
-                        item.name.trim().length === 0 ||
-                        item.id.length > MAX_ITEM_ID_LENGTH ||
-                        item.name.length > MAX_ITEM_NAME_LENGTH ||
-                        item.email.length > MAX_ITEM_EMAIL_LENGTH ||
-                        item.tag.length > MAX_ITEM_TAG_LENGTH ||
-                        item.externalUrl.length > MAX_EXTERNAL_URL_LENGTH;
-                      const mediaSummary =
-                        attachedFile?.name ??
-                        (item.fileReference.length > 0
-                          ? item.fileReference
-                          : item.externalUrl.length > 0
-                            ? "Link"
-                            : "None");
-                      return (
-                        <tr
-                          key={rowKey}
-                          className={
-                            hasRowError
-                              ? "bg-error/10 hover:bg-error/15"
-                              : "hover:bg-base-200/60"
-                          }
+                    {displayedSubmissions.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="text-center text-xs opacity-60 py-6"
                         >
-                          <td className="font-mono text-xs opacity-70 tabular-nums">
-                            {index + 1}
-                          </td>
-                          <td className="font-mono text-xs">
-                            <div className="flex items-center gap-1.5">
-                              <span>{item.id || "-"}</span>
-                              {isDuplicateId && (
-                                <span className="badge badge-error badge-xs">
-                                  Duplicate
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="font-medium max-w-xs truncate">
-                            <div className="truncate" title={item.name}>
-                              {item.name || "-"}
-                            </div>
-                            {item.email.length > 0 && (
-                              <div
-                                className="text-xs opacity-65 truncate font-normal"
-                                title={item.email}
-                              >
-                                {item.email}
+                          No submissions match the current search.
+                        </td>
+                      </tr>
+                    )}
+                    {displayedSubmissions.map(
+                      ({ row, index, originalIndex }) => {
+                        const { rowKey, item, attachedFile } = row;
+                        const isDuplicateId = duplicateSubmissionIds.has(
+                          item.id.trim().toLowerCase(),
+                        );
+                        const hasRowError =
+                          isDuplicateId ||
+                          item.id.trim().length === 0 ||
+                          item.name.trim().length === 0 ||
+                          item.id.length > MAX_ITEM_ID_LENGTH ||
+                          item.name.length > MAX_ITEM_NAME_LENGTH ||
+                          item.email.length > MAX_ITEM_EMAIL_LENGTH ||
+                          item.tag.length > MAX_ITEM_TAG_LENGTH ||
+                          item.externalUrl.length > MAX_EXTERNAL_URL_LENGTH;
+                        const mediaSummary =
+                          attachedFile?.name ??
+                          (item.fileReference.length > 0
+                            ? item.fileReference
+                            : item.externalUrl.length > 0
+                              ? "Link"
+                              : "None");
+                        return (
+                          <tr
+                            key={rowKey}
+                            className={
+                              hasRowError
+                                ? "bg-error/10 hover:bg-error/15"
+                                : "hover:bg-base-200/60"
+                            }
+                          >
+                            <td className="font-mono text-xs opacity-70 tabular-nums">
+                              {originalIndex}
+                            </td>
+                            <td className="font-mono text-xs">
+                              <div className="flex items-center gap-1.5">
+                                <span>{item.id || "-"}</span>
+                                {isDuplicateId && (
+                                  <span className="badge badge-error badge-xs">
+                                    Duplicate
+                                  </span>
+                                )}
                               </div>
-                            )}
-                          </td>
-                          <td className="text-xs">{item.tag || "-"}</td>
-                          <td className="text-xs font-mono max-w-44 truncate">
-                            <span
-                              className={
-                                attachedFile !== null
-                                  ? "text-primary font-medium"
-                                  : "opacity-75"
-                              }
-                              title={
-                                attachedFile?.name ??
-                                (item.fileReference || item.externalUrl)
-                              }
-                            >
-                              {mediaSummary}
-                            </span>
-                          </td>
-                          <td className="text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-outline"
-                                onClick={() => {
-                                  replaceFileTargetRef.current = index;
-                                  replaceFileInputRef.current?.click();
-                                }}
+                            </td>
+                            <td className="font-medium max-w-xs truncate">
+                              <div className="truncate" title={item.name}>
+                                {item.name || "-"}
+                              </div>
+                              {item.email.length > 0 && (
+                                <div
+                                  className="text-xs opacity-65 truncate font-normal"
+                                  title={item.email}
+                                >
+                                  {item.email}
+                                </div>
+                              )}
+                            </td>
+                            <td className="text-xs">{item.tag || "-"}</td>
+                            <td className="text-xs font-mono max-w-44 truncate">
+                              <span
+                                className={
+                                  attachedFile !== null
+                                    ? "text-primary font-medium"
+                                    : "opacity-75"
+                                }
+                                title={
+                                  attachedFile?.name ??
+                                  (item.fileReference || item.externalUrl)
+                                }
                               >
-                                {attachedFile !== null ? "Replace" : "Attach"}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-outline"
-                                onClick={() => {
-                                  openEditSubmissionModal(row, index);
-                                }}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-outline btn-error"
-                                onClick={() => {
-                                  handleRemoveSubmissionRow(index);
-                                }}
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                                {mediaSummary}
+                              </span>
+                            </td>
+                            <td className="text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-outline w-16"
+                                  onClick={() => {
+                                    replaceFileTargetRef.current = index;
+                                    replaceFileInputRef.current?.click();
+                                  }}
+                                >
+                                  {attachedFile !== null ? "Replace" : "Attach"}
+                                </button>
+                                <ReorderButtons
+                                  itemLabel={item.name || item.id}
+                                  isFirst={index === 0}
+                                  isLast={index === submissionRows.length - 1}
+                                  blockedReason={submissionReorderBlockedReason}
+                                  onMoveUp={() => {
+                                    handleMoveSubmissionRow(index, -1);
+                                  }}
+                                  onMoveDown={() => {
+                                    handleMoveSubmissionRow(index, 1);
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-outline"
+                                  onClick={() => {
+                                    openEditSubmissionModal(row, index);
+                                  }}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-outline btn-error"
+                                  onClick={() => {
+                                    handleRemoveSubmissionRow(index);
+                                  }}
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      },
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -2116,443 +2316,12 @@ export function HostSetupWizard({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <h3 className="col-span-full border-b border-base-300 pb-1.5 text-xs font-semibold uppercase tracking-wider text-base-content/70">
-                Grading and Scoring
-              </h3>
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-judges"
-                  label="Target Reviews"
-                  helpText={RULE_HELP_TEXT.judgesPerItem}
-                />
-                <input
-                  id="rule-judges"
-                  type="number"
-                  min={1}
-                  max={20}
-                  className="input input-bordered input-sm w-full"
-                  value={rules.judgesPerItem}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      judgesPerItem: Math.max(1, Number(event.target.value)),
-                    }));
-                  }}
-                />
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-aggregation"
-                  label="Aggregation"
-                  helpText={RULE_HELP_TEXT.aggregation}
-                />
-                <TooltipWrapper
-                  text={
-                    rules.allowBlankScores === true
-                      ? "Blank scores require Average aggregation."
-                      : undefined
-                  }
-                  className="w-full"
-                  focusable={rules.allowBlankScores === true}
-                >
-                  <select
-                    id="rule-aggregation"
-                    className="select select-bordered select-sm w-full"
-                    value={
-                      rules.allowBlankScores === true
-                        ? "average"
-                        : rules.aggregation
-                    }
-                    disabled={rules.allowBlankScores === true}
-                    onChange={(event) => {
-                      setRules((prev) => ({
-                        ...prev,
-                        aggregation: event.target.value as AggregationMode,
-                      }));
-                    }}
-                  >
-                    <option value="average">Average</option>
-                    <option value="sum">Sum</option>
-                  </select>
-                </TooltipWrapper>
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-visibility"
-                  label="Visibility"
-                  helpText={RULE_HELP_TEXT.visibility}
-                />
-                <select
-                  id="rule-visibility"
-                  className="select select-bordered select-sm w-full"
-                  value={rules.visibility}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      visibility: event.target.value as VisibilityMode,
-                    }));
-                  }}
-                >
-                  <option value="public">Public</option>
-                  <option value="blind">Blind</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-assignment"
-                  label="Assignment"
-                  helpText={RULE_HELP_TEXT.assignmentMode}
-                />
-                <select
-                  id="rule-assignment"
-                  className="select select-bordered select-sm w-full"
-                  value={rules.assignmentMode ?? "random"}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      assignmentMode: event.target.value as AssignmentMode,
-                    }));
-                  }}
-                >
-                  <option value="random">Random</option>
-                  <option value="manual">Manual</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-cutoff"
-                  label="Cutoff"
-                  helpText={RULE_HELP_TEXT.passCutoff}
-                />
-                <input
-                  id="rule-cutoff"
-                  type="number"
-                  step="any"
-                  className="input input-bordered input-sm w-full"
-                  value={rules.passCutoff}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      passCutoff: Number(event.target.value),
-                    }));
-                  }}
-                />
-              </div>
-
-              <h3 className="col-span-full border-b border-base-300 pb-1.5 pt-2 text-xs font-semibold uppercase tracking-wider text-base-content/70">
-                Disagreement Warnings
-              </h3>
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-total-diff"
-                  label="Total Score Spread"
-                  helpText={RULE_HELP_TEXT.totalDiffThreshold}
-                />
-                <input
-                  id="rule-total-diff"
-                  type="number"
-                  min={0}
-                  step="any"
-                  className="input input-bordered input-sm w-full"
-                  value={rules.totalDiffThreshold}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      totalDiffThreshold: Math.max(
-                        0,
-                        Number(event.target.value),
-                      ),
-                    }));
-                  }}
-                />
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-criterion-diff"
-                  label="Criterion Spread"
-                  helpText={RULE_HELP_TEXT.criterionDiffThreshold}
-                />
-                <input
-                  id="rule-criterion-diff"
-                  type="number"
-                  min={0}
-                  step="any"
-                  className="input input-bordered input-sm w-full"
-                  value={rules.criterionDiffThreshold}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      criterionDiffThreshold: Math.max(
-                        0,
-                        Number(event.target.value),
-                      ),
-                    }));
-                  }}
-                />
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-diff-row-highlight"
-                  label="Diff Row Highlight"
-                  helpText={RULE_HELP_TEXT.diffRowHighlight}
-                />
-                <select
-                  id="rule-diff-row-highlight"
-                  className="select select-bordered select-sm w-full"
-                  value={rules.diffRowHighlight}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      diffRowHighlight: event.target
-                        .value as DiffRowHighlightMode,
-                    }));
-                  }}
-                >
-                  <option value="none">None</option>
-                  <option value="total">Total spread</option>
-                  <option value="any">Total or criterion</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-alert-row-highlight"
-                  label="Alert Row Highlight"
-                  helpText={RULE_HELP_TEXT.alertRowHighlight}
-                />
-                <select
-                  id="rule-alert-row-highlight"
-                  className="select select-bordered select-sm w-full"
-                  value={rules.alertRowHighlight}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      alertRowHighlight: event.target
-                        .value as AlertRowHighlightMode,
-                    }));
-                  }}
-                >
-                  <option value="none">None</option>
-                  <option value="disqualified">Disqualified only</option>
-                  <option value="fail_and_disqualified">
-                    Fail and Disqualified
-                  </option>
-                </select>
-              </div>
-
-              <h3 className="col-span-full border-b border-base-300 pb-1.5 pt-2 text-xs font-semibold uppercase tracking-wider text-base-content/70">
-                Room Behavior
-              </h3>
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-lock-timeout"
-                  label="Lock Timeout (Seconds)"
-                  helpText={RULE_HELP_TEXT.lockTimeoutSeconds}
-                />
-                <input
-                  id="rule-lock-timeout"
-                  type="number"
-                  min={15}
-                  className="input input-bordered input-sm w-full"
-                  value={rules.lockTimeoutSeconds}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      lockTimeoutSeconds: Math.max(
-                        15,
-                        Number(event.target.value),
-                      ),
-                    }));
-                  }}
-                />
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-heartbeat"
-                  label="Heartbeat Interval (Seconds)"
-                  helpText={RULE_HELP_TEXT.heartbeatIntervalSeconds}
-                />
-                <input
-                  id="rule-heartbeat"
-                  type="number"
-                  min={5}
-                  className="input input-bordered input-sm w-full"
-                  value={rules.heartbeatIntervalSeconds}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      heartbeatIntervalSeconds: Math.max(
-                        5,
-                        Number(event.target.value),
-                      ),
-                    }));
-                  }}
-                />
-              </div>
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-regrading"
-                  label="Regrading"
-                  helpText={RULE_HELP_TEXT.allowRegrading}
-                />
-                <select
-                  id="rule-regrading"
-                  className="select select-bordered select-sm w-full"
-                  value={rules.allowRegrading ? "allowed" : "disabled"}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      allowRegrading: event.target.value === "allowed",
-                    }));
-                  }}
-                >
-                  <option value="allowed">Allowed</option>
-                  <option value="disabled">Disabled</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-negative"
-                  label="Negative Scores"
-                  helpText={RULE_HELP_TEXT.allowNegativeScores}
-                />
-                <select
-                  id="rule-negative"
-                  className="select select-bordered select-sm w-full"
-                  value={rules.allowNegativeScores ? "allowed" : "disabled"}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      allowNegativeScores: event.target.value === "allowed",
-                    }));
-                  }}
-                >
-                  <option value="allowed">Allowed</option>
-                  <option value="disabled">Disabled</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-blank-scores"
-                  label="Blank Scores"
-                  helpText={RULE_HELP_TEXT.allowBlankScores}
-                />
-                <select
-                  id="rule-blank-scores"
-                  className="select select-bordered select-sm w-full"
-                  value={
-                    rules.allowBlankScores === true ? "allowed" : "disabled"
-                  }
-                  onChange={(event) => {
-                    const allowed = event.target.value === "allowed";
-                    setRules((prev) => ({
-                      ...prev,
-                      allowBlankScores: allowed,
-                      ...(allowed ? { aggregation: "average" } : {}),
-                    }));
-                  }}
-                >
-                  <option value="disabled">Disallowed</option>
-                  <option value="allowed">Allowed</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-item-lock"
-                  label="Item Lock"
-                  helpText={RULE_HELP_TEXT.itemLockMode}
-                />
-                <select
-                  id="rule-item-lock"
-                  className="select select-bordered select-sm w-full"
-                  value={rules.itemLockMode ?? "single"}
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      itemLockMode: event.target.value as ItemLockMode,
-                    }));
-                  }}
-                >
-                  <option value="single">Single Judge</option>
-                  <option value="concurrent">Concurrent</option>
-                </select>
-              </div>
-
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="rule-require-comment"
-                  label="Comment Requirement"
-                  helpText={RULE_HELP_TEXT.requireComment}
-                />
-                <select
-                  id="rule-require-comment"
-                  className="select select-bordered select-sm w-full"
-                  value={
-                    rules.requireComment === true ? "required" : "optional"
-                  }
-                  onChange={(event) => {
-                    setRules((prev) => ({
-                      ...prev,
-                      requireComment: event.target.value === "required",
-                    }));
-                  }}
-                >
-                  <option value="optional">Optional</option>
-                  <option value="required">Required</option>
-                </select>
-              </div>
-
-              <h3 className="col-span-full border-b border-base-300 pb-1.5 pt-2 text-xs font-semibold uppercase tracking-wider text-base-content/70">
-                P2P Connection
-              </h3>
-              <div className="col-span-full grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                <div className="form-control">
-                  <FormFieldHeader
-                    htmlFor="rule-relays"
-                    label="Relays"
-                    helpText={RULE_HELP_TEXT.p2pRelays}
-                  />
-                  <textarea
-                    id="rule-relays"
-                    rows={2}
-                    className="textarea textarea-bordered font-mono text-xs w-full resize-y"
-                    placeholder="Default public relays"
-                    value={relaysText}
-                    onChange={(event) => {
-                      setRelaysText(event.target.value);
-                    }}
-                  />
-                </div>
-
-                <div className="form-control">
-                  <FormFieldHeader
-                    htmlFor="rule-ice"
-                    label="ICE Servers"
-                    helpText={RULE_HELP_TEXT.iceServers}
-                  />
-                  <textarea
-                    id="rule-ice"
-                    rows={2}
-                    className="textarea textarea-bordered font-mono text-xs w-full resize-y"
-                    value={iceServersJson}
-                    onChange={(event) => {
-                      setIceServersJson(event.target.value);
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
+            <RoomRulesFormFields
+              idPrefix="rule"
+              values={ruleFieldValues}
+              maxPossibleScore={maxPossibleScore}
+              onChange={handleRuleFieldsChange}
+            />
 
             <div className="flex justify-between pt-2 border-t border-base-300">
               <button
@@ -2589,502 +2358,54 @@ export function HostSetupWizard({
         )}
       </form>
 
-      <ModalDialog
+      <CriterionFormModal
         open={criterionModal !== null}
-        title={
-          criterionModal?.mode === "edit" ? "Edit Criterion" : "Add Criterion"
+        mode={criterionModal?.mode === "edit" ? "edit" : "add"}
+        idPrefix="wizard-criterion"
+        initialValues={
+          criterionModal?.initialValues ?? {
+            category: "General",
+            name: "",
+            minText: "0",
+            maxText: "10",
+            description: "",
+            notes: "",
+          }
         }
+        externalError={criterionModalError}
         onClose={() => {
           setCriterionModal(null);
           setCriterionModalError(null);
         }}
-      >
-        {criterionModal !== null && (
-          <form onSubmit={handleCriterionModalSubmit} className="space-y-3">
-            {criterionModalError !== null && (
-              <div role="alert" className="alert alert-error text-xs">
-                <span>{criterionModalError}</span>
-              </div>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="wizard-criterion-name"
-                  label="Name"
-                  required
-                  count={{
-                    current: criterionModal.name.length,
-                    max: MAX_CRITERION_NAME_LENGTH,
-                  }}
-                />
-                <input
-                  id="wizard-criterion-name"
-                  type="text"
-                  className={`input input-bordered input-sm w-full ${
-                    criterionModal.name.length > MAX_CRITERION_NAME_LENGTH
-                      ? "input-error"
-                      : ""
-                  }`}
-                  value={criterionModal.name}
-                  onChange={(event) => {
-                    setCriterionModal((prev) =>
-                      prev !== null
-                        ? { ...prev, name: event.target.value }
-                        : null,
-                    );
-                  }}
-                  required
-                />
-              </div>
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="wizard-criterion-category"
-                  label="Category"
-                  count={{
-                    current: criterionModal.category.length,
-                    max: MAX_CRITERION_CATEGORY_LENGTH,
-                  }}
-                />
-                <input
-                  id="wizard-criterion-category"
-                  type="text"
-                  className={`input input-bordered input-sm w-full ${
-                    criterionModal.category.length >
-                    MAX_CRITERION_CATEGORY_LENGTH
-                      ? "input-error"
-                      : ""
-                  }`}
-                  value={criterionModal.category}
-                  onChange={(event) => {
-                    setCriterionModal((prev) =>
-                      prev !== null
-                        ? { ...prev, category: event.target.value }
-                        : null,
-                    );
-                  }}
-                />
-              </div>
-              <div className="form-control">
-                <FormFieldHeader htmlFor="wizard-criterion-min" label="Min" />
-                <input
-                  id="wizard-criterion-min"
-                  type="text"
-                  inputMode="decimal"
-                  className={`input input-bordered input-sm font-mono text-right w-full ${
-                    isWizardMinInvalid(
-                      criterionModal.minText,
-                      criterionModal.maxText,
-                    )
-                      ? "input-error"
-                      : ""
-                  }`}
-                  value={criterionModal.minText}
-                  onChange={(event) => {
-                    const raw = event.target.value.trim();
-                    if (
-                      raw !== "" &&
-                      raw !== "?" &&
-                      raw !== "-" &&
-                      raw !== "." &&
-                      raw !== "-." &&
-                      !/^-?\d*\.?\d*$/.test(raw)
-                    ) {
-                      return;
-                    }
-                    setCriterionModal((prev) =>
-                      prev !== null ? { ...prev, minText: raw } : null,
-                    );
-                  }}
-                />
-              </div>
-              <div className="form-control">
-                <FormFieldHeader htmlFor="wizard-criterion-max" label="Max" />
-                <input
-                  id="wizard-criterion-max"
-                  type="text"
-                  inputMode="decimal"
-                  className={`input input-bordered input-sm font-mono text-right w-full ${
-                    isWizardMaxInvalid(
-                      criterionModal.minText,
-                      criterionModal.maxText,
-                    )
-                      ? "input-error"
-                      : ""
-                  }`}
-                  value={criterionModal.maxText}
-                  onChange={(event) => {
-                    const raw = event.target.value.trim();
-                    if (
-                      raw !== "" &&
-                      raw !== "-" &&
-                      raw !== "." &&
-                      raw !== "-." &&
-                      !/^-?\d*\.?\d*$/.test(raw)
-                    ) {
-                      return;
-                    }
-                    setCriterionModal((prev) =>
-                      prev !== null ? { ...prev, maxText: raw } : null,
-                    );
-                  }}
-                />
-              </div>
-            </div>
-            <div className="form-control">
-              <FormFieldHeader
-                htmlFor="wizard-criterion-description"
-                label="Description"
-                count={{
-                  current: criterionModal.description.length,
-                  max: MAX_CRITERION_TEXT_LENGTH,
-                }}
-              />
-              <textarea
-                id="wizard-criterion-description"
-                rows={2}
-                className={`textarea textarea-bordered text-xs w-full resize-y ${
-                  criterionModal.description.length > MAX_CRITERION_TEXT_LENGTH
-                    ? "textarea-error"
-                    : ""
-                }`}
-                value={criterionModal.description}
-                onChange={(event) => {
-                  setCriterionModal((prev) =>
-                    prev !== null
-                      ? { ...prev, description: event.target.value }
-                      : null,
-                  );
-                }}
-              />
-            </div>
-            <div className="form-control">
-              <FormFieldHeader
-                htmlFor="wizard-criterion-notes"
-                label="Notes"
-                count={{
-                  current: criterionModal.notes.length,
-                  max: MAX_CRITERION_TEXT_LENGTH,
-                }}
-              />
-              <textarea
-                id="wizard-criterion-notes"
-                rows={2}
-                className={`textarea textarea-bordered text-xs w-full resize-y ${
-                  criterionModal.notes.length > MAX_CRITERION_TEXT_LENGTH
-                    ? "textarea-error"
-                    : ""
-                }`}
-                value={criterionModal.notes}
-                onChange={(event) => {
-                  setCriterionModal((prev) =>
-                    prev !== null
-                      ? { ...prev, notes: event.target.value }
-                      : null,
-                  );
-                }}
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                onClick={() => {
-                  setCriterionModal(null);
-                  setCriterionModalError(null);
-                }}
-              >
-                Cancel
-              </button>
-              <TooltipWrapper
-                text={
-                  criterionModal.name.length > MAX_CRITERION_NAME_LENGTH ||
-                  criterionModal.category.length >
-                    MAX_CRITERION_CATEGORY_LENGTH ||
-                  criterionModal.description.length >
-                    MAX_CRITERION_TEXT_LENGTH ||
-                  criterionModal.notes.length > MAX_CRITERION_TEXT_LENGTH
-                    ? "Shorten fields that exceed the character limit."
-                    : undefined
-                }
-                focusable={
-                  criterionModal.name.length > MAX_CRITERION_NAME_LENGTH ||
-                  criterionModal.category.length >
-                    MAX_CRITERION_CATEGORY_LENGTH ||
-                  criterionModal.description.length >
-                    MAX_CRITERION_TEXT_LENGTH ||
-                  criterionModal.notes.length > MAX_CRITERION_TEXT_LENGTH
-                }
-              >
-                <button
-                  type="submit"
-                  className="btn btn-sm btn-primary"
-                  disabled={
-                    criterionModal.name.length > MAX_CRITERION_NAME_LENGTH ||
-                    criterionModal.category.length >
-                      MAX_CRITERION_CATEGORY_LENGTH ||
-                    criterionModal.description.length >
-                      MAX_CRITERION_TEXT_LENGTH ||
-                    criterionModal.notes.length > MAX_CRITERION_TEXT_LENGTH
-                  }
-                >
-                  {criterionModal.mode === "edit" ? "Update" : "Add"}
-                </button>
-              </TooltipWrapper>
-            </div>
-          </form>
-        )}
-      </ModalDialog>
+        onSubmit={handleCriterionModalSubmit}
+      />
 
-      <ModalDialog
+      <SubmissionFormModal
         open={submissionModal !== null}
+        mode={submissionModal?.mode === "edit" ? "edit" : "add"}
         title={
           submissionModal?.mode === "edit"
             ? "Edit Submission"
             : "Add Submission"
         }
+        idPrefix="wizard-submission"
+        showIdField
+        initialValues={
+          submissionModal?.initialValues ?? {
+            id: "",
+            name: "",
+            email: "",
+            tag: "",
+            externalUrl: "",
+          }
+        }
+        externalError={submissionModalError}
         onClose={() => {
           setSubmissionModal(null);
           setSubmissionModalError(null);
         }}
-      >
-        {submissionModal !== null && (
-          <form onSubmit={handleSubmissionModalSubmit} className="space-y-3">
-            {submissionModalError !== null && (
-              <div role="alert" className="alert alert-error text-xs">
-                <span>{submissionModalError}</span>
-              </div>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="wizard-submission-id"
-                  label="ID"
-                  required
-                  count={{
-                    current: submissionModal.id.length,
-                    max: MAX_ITEM_ID_LENGTH,
-                  }}
-                />
-                <input
-                  id="wizard-submission-id"
-                  type="text"
-                  className={`input input-bordered input-sm font-mono w-full ${
-                    submissionModal.id.length > MAX_ITEM_ID_LENGTH
-                      ? "input-error"
-                      : ""
-                  }`}
-                  value={submissionModal.id}
-                  onChange={(event) => {
-                    setSubmissionModal((prev) =>
-                      prev !== null
-                        ? { ...prev, id: event.target.value }
-                        : null,
-                    );
-                  }}
-                  required
-                />
-              </div>
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="wizard-submission-name"
-                  label="Name"
-                  required
-                  count={{
-                    current: submissionModal.name.length,
-                    max: MAX_ITEM_NAME_LENGTH,
-                  }}
-                />
-                <input
-                  id="wizard-submission-name"
-                  type="text"
-                  className={`input input-bordered input-sm w-full ${
-                    submissionModal.name.length > MAX_ITEM_NAME_LENGTH
-                      ? "input-error"
-                      : ""
-                  }`}
-                  value={submissionModal.name}
-                  onChange={(event) => {
-                    setSubmissionModal((prev) =>
-                      prev !== null
-                        ? { ...prev, name: event.target.value }
-                        : null,
-                    );
-                  }}
-                  required
-                />
-              </div>
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="wizard-submission-email"
-                  label="Email"
-                  count={{
-                    current: submissionModal.email.length,
-                    max: MAX_ITEM_EMAIL_LENGTH,
-                  }}
-                />
-                <input
-                  id="wizard-submission-email"
-                  type="email"
-                  className={`input input-bordered input-sm w-full ${
-                    submissionModal.email.length > MAX_ITEM_EMAIL_LENGTH
-                      ? "input-error"
-                      : ""
-                  }`}
-                  value={submissionModal.email}
-                  onChange={(event) => {
-                    setSubmissionModal((prev) =>
-                      prev !== null
-                        ? { ...prev, email: event.target.value }
-                        : null,
-                    );
-                  }}
-                />
-              </div>
-              <div className="form-control">
-                <FormFieldHeader
-                  htmlFor="wizard-submission-tag"
-                  label="Tag"
-                  count={{
-                    current: submissionModal.tag.length,
-                    max: MAX_ITEM_TAG_LENGTH,
-                  }}
-                />
-                <input
-                  id="wizard-submission-tag"
-                  type="text"
-                  className={`input input-bordered input-sm w-full ${
-                    submissionModal.tag.length > MAX_ITEM_TAG_LENGTH
-                      ? "input-error"
-                      : ""
-                  }`}
-                  value={submissionModal.tag}
-                  onChange={(event) => {
-                    setSubmissionModal((prev) =>
-                      prev !== null
-                        ? { ...prev, tag: event.target.value }
-                        : null,
-                    );
-                  }}
-                />
-              </div>
-            </div>
-            <div className="form-control">
-              <FormFieldHeader
-                htmlFor="wizard-submission-url"
-                label="External Link"
-                count={{
-                  current: submissionModal.externalUrl.length,
-                  max: MAX_EXTERNAL_URL_LENGTH,
-                }}
-              />
-              <input
-                id="wizard-submission-url"
-                type="url"
-                className={`input input-bordered input-sm w-full ${
-                  submissionModal.externalUrl.length > MAX_EXTERNAL_URL_LENGTH
-                    ? "input-error"
-                    : ""
-                }`}
-                value={submissionModal.externalUrl}
-                onChange={(event) => {
-                  setSubmissionModal((prev) =>
-                    prev !== null
-                      ? { ...prev, externalUrl: event.target.value }
-                      : null,
-                  );
-                }}
-              />
-            </div>
-            <div className="form-control">
-              <FormFieldHeader
-                htmlFor="wizard-submission-file"
-                label="Attachment"
-              />
-              <input
-                ref={submissionModalFileInputRef}
-                id="wizard-submission-file"
-                type="file"
-                className="hidden"
-                onChange={(event) => {
-                  const file = event.target.files?.[0] ?? null;
-                  event.target.value = "";
-                  if (file === null) {
-                    return;
-                  }
-                  setSubmissionModal((prev) =>
-                    prev !== null
-                      ? {
-                          ...prev,
-                          attachedFile: file,
-                          fileReference: file.name,
-                        }
-                      : null,
-                  );
-                }}
-              />
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-100 px-3 py-2">
-                <span className="text-xs font-mono truncate opacity-75">
-                  {submissionModal.attachedFile?.name ??
-                    (submissionModal.fileReference || "No file")}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-outline shrink-0"
-                  onClick={() => {
-                    submissionModalFileInputRef.current?.click();
-                  }}
-                >
-                  {submissionModal.attachedFile !== null ? "Replace" : "Attach"}
-                </button>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                className="btn btn-sm btn-outline"
-                onClick={() => {
-                  setSubmissionModal(null);
-                  setSubmissionModalError(null);
-                }}
-              >
-                Cancel
-              </button>
-              <TooltipWrapper
-                text={
-                  submissionModal.id.length > MAX_ITEM_ID_LENGTH ||
-                  submissionModal.name.length > MAX_ITEM_NAME_LENGTH ||
-                  submissionModal.email.length > MAX_ITEM_EMAIL_LENGTH ||
-                  submissionModal.tag.length > MAX_ITEM_TAG_LENGTH ||
-                  submissionModal.externalUrl.length > MAX_EXTERNAL_URL_LENGTH
-                    ? "Shorten fields that exceed the character limit."
-                    : undefined
-                }
-                focusable={
-                  submissionModal.id.length > MAX_ITEM_ID_LENGTH ||
-                  submissionModal.name.length > MAX_ITEM_NAME_LENGTH ||
-                  submissionModal.email.length > MAX_ITEM_EMAIL_LENGTH ||
-                  submissionModal.tag.length > MAX_ITEM_TAG_LENGTH ||
-                  submissionModal.externalUrl.length > MAX_EXTERNAL_URL_LENGTH
-                }
-              >
-                <button
-                  type="submit"
-                  className="btn btn-sm btn-primary"
-                  disabled={
-                    submissionModal.id.length > MAX_ITEM_ID_LENGTH ||
-                    submissionModal.name.length > MAX_ITEM_NAME_LENGTH ||
-                    submissionModal.email.length > MAX_ITEM_EMAIL_LENGTH ||
-                    submissionModal.tag.length > MAX_ITEM_TAG_LENGTH ||
-                    submissionModal.externalUrl.length > MAX_EXTERNAL_URL_LENGTH
-                  }
-                >
-                  {submissionModal.mode === "edit" ? "Update" : "Add"}
-                </button>
-              </TooltipWrapper>
-            </div>
-          </form>
-        )}
-      </ModalDialog>
+        onSubmit={handleSubmissionModalSubmit}
+      />
 
       <ModalDialog
         open={rubricMappingOpen}
@@ -3533,15 +2854,15 @@ export function HostSetupWizard({
         open={confirmClearTarget !== null}
         title={
           confirmClearTarget === "rubric"
-            ? "Remove All Criteria"
-            : "Remove All Submissions"
+            ? "Delete All Criteria"
+            : "Delete All Submissions"
         }
         message={
           confirmClearTarget === "rubric"
-            ? `Remove all ${String(rubric.criteria.length)} criteria from the rubric?`
-            : `Remove all ${String(submissionRows.length)} submissions and attached files?`
+            ? `Delete all ${String(rubric.criteria.length)} criteria from the rubric?`
+            : `Delete all ${String(submissionRows.length)} submissions and attached files?`
         }
-        confirmLabel="Remove All"
+        confirmLabel="Delete All"
         destructive
         onConfirm={() => {
           if (confirmClearTarget === "rubric") {
@@ -3592,3 +2913,4 @@ function downloadTextFile(
   anchor.remove();
   URL.revokeObjectURL(url);
 }
+
