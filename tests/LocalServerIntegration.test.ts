@@ -1677,6 +1677,22 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     expect(afterDelete.grades[0]?.judgeId).toBe("judge-b-id");
     expect(afterDelete.locks).toHaveLength(0);
 
+    const judgeCTransport = new HttpRoomTransport({ baseUrl });
+    await judgeCTransport.joinRoom({
+      roomId: "http-del-judge",
+      judgeName: "JudgeC",
+      judgeId: "judge-c-id",
+      password: "room-password",
+    });
+    await hostTransport.updateRules({ ...rules, gradingLocked: false });
+    await judgeCTransport.acquireLock("J-2", "JudgeC", "judge-c-id");
+    await hostTransport.updateRules({ ...rules, gradingLocked: true });
+
+    const afterLockOnlyDelete = await hostTransport.deleteJudge("judge-c-id");
+    expect(afterLockOnlyDelete.locks).toHaveLength(0);
+    expect(afterLockOnlyDelete.grades).toHaveLength(1);
+
+    await judgeCTransport.leaveRoom();
     await judgeATransport.leaveRoom();
     await judgeBTransport.leaveRoom();
     await hostTransport.leaveRoom();

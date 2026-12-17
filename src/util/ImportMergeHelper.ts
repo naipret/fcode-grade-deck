@@ -306,10 +306,19 @@ function overwriteSubmissionMetadata(
   existing: SubmissionItem,
   candidate: SubmissionItem,
 ): SubmissionItem {
-  const preservedMedia =
+  const existingUploadedMedia =
     existing.media !== null && existing.media.kind !== "link"
       ? existing.media
-      : candidate.media;
+      : null;
+  const preservedMedia = existingUploadedMedia ?? candidate.media;
+  const nextFileReference =
+    candidate.fileReference.trim().length > 0
+      ? candidate.fileReference
+      : existingUploadedMedia !== null
+        ? existing.fileReference.trim().length > 0
+          ? existing.fileReference
+          : existingUploadedMedia.fileName
+        : candidate.fileReference;
 
   return {
     ...existing,
@@ -317,7 +326,7 @@ function overwriteSubmissionMetadata(
     email: candidate.email,
     tag: candidate.tag,
     externalUrl: candidate.externalUrl,
-    fileReference: candidate.fileReference,
+    fileReference: nextFileReference,
     metadata: candidate.metadata,
     media: preservedMedia,
   };

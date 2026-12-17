@@ -114,10 +114,66 @@ describe("ImportMergeHelper", () => {
       expect(updated?.disqualifiedAt).toBe(1700000000000);
       expect(updated?.disqualifiedBy).toBe("Host");
       expect(updated?.media?.fileName).toBe("alpha.pdf");
+      expect(updated?.fileReference).toBe("alpha-v2.pdf");
       expect(merged.affectedItems.map((item) => item.id)).toEqual([
         "SUB-1",
         "SUB-3",
       ]);
+    });
+
+    it("preserves uploaded fileReference when overwriting without a file reference column", () => {
+      const incomingWithoutFileRef: SubmissionItem[] = [
+        makeSubmission({
+          id: "SUB-1",
+          name: "Metadata Only Update",
+          tag: "Track Z",
+          fileReference: "",
+        }),
+      ];
+      const merged = mergeImportedSubmissions(
+        existing,
+        incomingWithoutFileRef,
+        "overwrite",
+      );
+      const updated = merged.items[0];
+      expect(updated?.media?.fileName).toBe("alpha.pdf");
+      expect(updated?.fileReference).toBe("alpha.pdf");
+    });
+
+    it("replaces link media when overwriting a link-only submission", () => {
+      const linkExisting: SubmissionItem[] = [
+        makeSubmission({
+          id: "LINK-1",
+          name: "Old Link",
+          externalUrl: "https://old.example.test",
+          media: {
+            fileName: "https://old.example.test",
+            mimeType: "text/uri-list",
+            byteLength: 0,
+            kind: "link",
+          },
+        }),
+      ];
+      const linkIncoming: SubmissionItem[] = [
+        makeSubmission({
+          id: "LINK-1",
+          name: "New Link",
+          externalUrl: "https://new.example.test",
+          media: {
+            fileName: "https://new.example.test",
+            mimeType: "text/uri-list",
+            byteLength: 0,
+            kind: "link",
+          },
+        }),
+      ];
+      const merged = mergeImportedSubmissions(
+        linkExisting,
+        linkIncoming,
+        "overwrite",
+      );
+      expect(merged.items[0]?.externalUrl).toBe("https://new.example.test");
+      expect(merged.items[0]?.media?.fileName).toBe("https://new.example.test");
     });
 
     it("keeps duplicate submissions as copies with unique numeric suffixes", () => {

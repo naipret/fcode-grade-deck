@@ -467,14 +467,28 @@ export function HostSetupWizard({
         attachedFileCount += 1;
         return {
           rowKey: existingRow?.rowKey ?? createSubmissionRowKey(),
-          item,
+          item: {
+            ...item,
+            fileReference: matchedFolderFile.name,
+          },
           attachedFile: matchedFolderFile,
         };
       }
       if (existingRow !== undefined) {
+        const preservedFileReference =
+          item.fileReference.trim().length > 0
+            ? item.fileReference
+            : existingRow.attachedFile !== null
+              ? existingRow.item.fileReference.trim().length > 0
+                ? existingRow.item.fileReference
+                : existingRow.attachedFile.name
+              : item.fileReference;
         return {
           rowKey: existingRow.rowKey,
-          item,
+          item: {
+            ...item,
+            fileReference: preservedFileReference,
+          },
           attachedFile: existingRow.attachedFile,
         };
       }

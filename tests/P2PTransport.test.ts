@@ -1152,6 +1152,27 @@ describe("P2PRoomTransport", () => {
     expect(peerBSnap.grades[0]?.judgeId).toBe("peer-b-id");
     expect(peerBSnap.locks).toHaveLength(0);
 
+    const peerC = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    await peerC.joinRoom({
+      roomId: "p2p-del-judge",
+      judgeName: "PeerC",
+      judgeId: "peer-c-id",
+      password: "room-password",
+    });
+    await hostTransport.updateRules({ ...rules, gradingLocked: false });
+    await peerC.acquireLock("PJ-2", "PeerC", "peer-c-id");
+    await hostTransport.updateRules({ ...rules, gradingLocked: true });
+
+    const afterLockOnlyDelete = await hostTransport.deleteJudge("peer-c-id");
+    expect(afterLockOnlyDelete.locks).toHaveLength(0);
+    expect(afterLockOnlyDelete.grades).toHaveLength(1);
+    const peerBAfterLockDelete = await peerB.getSnapshot();
+    expect(peerBAfterLockDelete.locks).toHaveLength(0);
+
+    await peerC.leaveRoom();
     await peerA.leaveRoom();
     await peerB.leaveRoom();
     await hostTransport.leaveRoom();

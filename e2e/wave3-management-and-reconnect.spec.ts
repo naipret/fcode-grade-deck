@@ -1014,6 +1014,14 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
     const rubricRescaleCsv = path.join(tempDir, "rubric-rescale.csv");
     const subInitialCsv = path.join(tempDir, "sub-initial.csv");
     const subDupCsv = path.join(tempDir, "sub-dup.csv");
+    const subDupFolderCsv = path.join(tempDir, "sub-dup-folder.csv");
+    const subAttachmentsDir = path.join(tempDir, "sub-attachments");
+    mkdirSync(subAttachmentsDir, { recursive: true });
+    writeFileSync(
+      path.join(subAttachmentsDir, "dup1-v2.txt"),
+      "updated attachment for DUP-1",
+      "utf8",
+    );
 
     writeFileSync(
       rubricInitialCsv,
@@ -1055,6 +1063,14 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
         "ID,Name,Email,Tag",
         "DUP-1,Alpha Updated,a2@example.test,Track A2",
         "DUP-3,Gamma Added,g@example.test,Track C",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      subDupFolderCsv,
+      [
+        "ID,Name,Email,Tag,File Reference",
+        "DUP-1,Alpha With File,a2@example.test,Track A2,dup1-v2.txt",
       ].join("\n"),
       "utf8",
     );
@@ -1272,35 +1288,51 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
 
       await page
         .locator('input[type="file"][accept=".xlsx,.csv"]')
-        .setInputFiles(subDupCsv);
+        .setInputFiles(subDupFolderCsv);
       const manageSubOverwriteDialog = page.locator("dialog[open]");
+      await manageSubOverwriteDialog
+        .locator("#manage-submission-folder-input")
+        .setInputFiles(subAttachmentsDir);
+      await expect(
+        manageSubOverwriteDialog.getByText("Matched 0 of 0 file references."),
+      ).toBeVisible();
       await manageSubOverwriteDialog
         .getByLabel("Duplicate Handling")
         .selectOption("overwrite");
+      await expect(
+        manageSubOverwriteDialog.getByText("Matched 1 of 1 file references."),
+      ).toBeVisible();
       await manageSubOverwriteDialog
         .getByRole("button", { name: "Apply", exact: true })
         .click();
       await expect(manageSubOverwriteDialog).toHaveCount(0);
       const dup1Row = page.locator("tbody tr", { hasText: "DUP-1" }).first();
-      await expect(dup1Row).toContainText("Alpha Updated");
+      await expect(dup1Row).toContainText("Alpha With File");
+      await expect(dup1Row).toContainText("dup1-v2.txt");
       await expect(
         dup1Row.getByRole("button", { name: "Undo", exact: true }),
       ).toBeVisible();
 
       await page
         .locator('input[type="file"][accept=".xlsx,.csv"]')
-        .setInputFiles(subDupCsv);
+        .setInputFiles(subDupFolderCsv);
       const manageSubCopyDialog = page.locator("dialog[open]");
       await manageSubCopyDialog
         .getByLabel("Duplicate Handling")
         .selectOption("copy");
       await manageSubCopyDialog
+        .locator("#manage-submission-folder-input")
+        .setInputFiles(subAttachmentsDir);
+      await expect(
+        manageSubCopyDialog.getByText("Matched 1 of 1 file references."),
+      ).toBeVisible();
+      await manageSubCopyDialog
         .getByRole("button", { name: "Apply", exact: true })
         .click();
       await expect(manageSubCopyDialog).toHaveCount(0);
-      await expect(
-        page.locator("tbody tr", { hasText: "DUP-1-2" }),
-      ).toBeVisible();
+      const dup1CopyRow = page.locator("tbody tr", { hasText: "DUP-1-2" });
+      await expect(dup1CopyRow).toBeVisible();
+      await expect(dup1CopyRow).toContainText("dup1-v2.txt");
 
       await page.getByRole("button", { name: "Judges", exact: true }).click();
       const hostRow = page.locator("tbody tr", { hasText: "Boost Host" });
