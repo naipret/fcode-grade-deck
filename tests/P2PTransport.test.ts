@@ -1051,4 +1051,109 @@ describe("P2PRoomTransport", () => {
     await peerTransport.leaveRoom();
     await hostTransport.leaveRoom();
   });
+
+  it("deletes a judge's grades and active locks in P2P mode with lock and self guards", async () => {
+    const provider = new InMemoryP2PNetworkProvider();
+    const hostTransport = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    const peerA = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    const peerB = new P2PRoomTransport({
+      networkProvider: provider,
+      store: new IndexedDBStore(null),
+    });
+    const rules = createDefaultRoomRules();
+
+    await hostTransport.createRoom({
+      roomId: "p2p-del-judge",
+      title: "P2P Delete Judge",
+      hostName: "HostPeer",
+      hostId: "p2p-host-id",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules,
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "PJ-1",
+          name: "First Item",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+        {
+          id: "PJ-2",
+          name: "Second Item",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+
+    await peerA.joinRoom({
+      roomId: "p2p-del-judge",
+      judgeName: "PeerA",
+      judgeId: "peer-a-id",
+      password: "room-password",
+    });
+    await peerB.joinRoom({
+      roomId: "p2p-del-judge",
+      judgeName: "PeerB",
+      judgeId: "peer-b-id",
+      password: "room-password",
+    });
+
+    await peerA.submitGrade({
+      itemId: "PJ-1",
+      judgeName: "PeerA",
+      judgeId: "peer-a-id",
+      scores: { "criterion-1": 70 },
+      comment: "PeerA grade",
+    });
+    await peerA.acquireLock("PJ-2", "PeerA", "peer-a-id");
+    await peerB.submitGrade({
+      itemId: "PJ-1",
+      judgeName: "PeerB",
+      judgeId: "peer-b-id",
+      scores: { "criterion-1": 85 },
+      comment: "PeerB grade",
+    });
+
+    await expect(hostTransport.deleteJudge("peer-a-id")).rejects.toThrow(
+      "Lock grading to delete judge data.",
+    );
+
+    await hostTransport.updateRules({ ...rules, gradingLocked: true });
+
+    await expect(peerB.deleteJudge("peer-a-id")).rejects.toThrow();
+    await expect(hostTransport.deleteJudge("p2p-host-id")).rejects.toThrow(
+      "You cannot delete your own judge data.",
+    );
+
+    const hostSnap = await hostTransport.deleteJudge("peer-a-id");
+    expect(hostSnap.grades).toHaveLength(1);
+    expect(hostSnap.grades[0]?.judgeId).toBe("peer-b-id");
+    expect(hostSnap.locks).toHaveLength(0);
+
+    const peerBSnap = await peerB.getSnapshot();
+    expect(peerBSnap.grades).toHaveLength(1);
+    expect(peerBSnap.grades[0]?.judgeId).toBe("peer-b-id");
+    expect(peerBSnap.locks).toHaveLength(0);
+
+    await peerA.leaveRoom();
+    await peerB.leaveRoom();
+    await hostTransport.leaveRoom();
+  });
 });

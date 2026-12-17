@@ -108,6 +108,7 @@ export type P2PControlMessage =
       locks: RoomSnapshot["locks"];
     }
   | { type: "grade_delete"; gradeId: string }
+  | { type: "judge_delete"; judgeKey: string }
   | { type: "rules_update"; rules: RoomSnapshot["config"]["rules"] }
   | { type: "rubric_update"; rubric: Rubric }
   | { type: "items_update"; items: RoomSnapshot["items"] }
@@ -221,6 +222,7 @@ export const P2PControlMessageSchema = z.discriminatedUnion("type", [
     locks: z.array(ItemLockSchema),
   }),
   z.object({ type: z.literal("grade_delete"), gradeId: z.string().min(1) }),
+  z.object({ type: z.literal("judge_delete"), judgeKey: z.string().min(1) }),
   z.object({ type: z.literal("rules_update"), rules: RoomRulesSchema }),
   z.object({ type: z.literal("rubric_update"), rubric: RubricSchema }),
   z.object({

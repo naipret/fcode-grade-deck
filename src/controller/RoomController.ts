@@ -168,6 +168,10 @@ export class RoomController {
     return this.transport.deleteGrade(itemId, gradeId);
   }
 
+  public deleteJudge(judgeKey: string): Promise<RoomSnapshot> {
+    return this.transport.deleteJudge(judgeKey);
+  }
+
   public fetchMedia(
     itemId: string,
     onProgress?: MediaProgressCallback,

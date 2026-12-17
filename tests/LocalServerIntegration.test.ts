@@ -1583,4 +1583,102 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     expect(loaded?.items.map((item) => item.id)).toEqual(["DQ-1", "LEGACY-1"]);
     expect(loaded?.items[1]?.disqualified).toBeUndefined();
   });
+
+  it("enforces host, lock, and self guards when deleting judge grades and active locks", async () => {
+    const dataDir = mkdtempSync(
+      path.join(os.tmpdir(), "grade-deck-delete-judge-"),
+    );
+    tempDirs.push(dataDir);
+    const server = new LocalServer({ port: 0, dataDir });
+    activeServers.push(server);
+    const { baseUrl } = await server.start();
+
+    const hostTransport = new HttpRoomTransport({ baseUrl });
+    const judgeATransport = new HttpRoomTransport({ baseUrl });
+    const judgeBTransport = new HttpRoomTransport({ baseUrl });
+    const rules = createDefaultRoomRules();
+
+    await hostTransport.createRoom({
+      roomId: "http-del-judge",
+      title: "Delete Judge Room",
+      hostName: "HostUser",
+      hostId: "host-id-1",
+      password: "room-password",
+      hostPassword: "host-password",
+      rules,
+      rubric: createSimpleTestRubric(),
+      items: [
+        {
+          id: "J-1",
+          name: "Item One",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+        {
+          id: "J-2",
+          name: "Item Two",
+          email: "",
+          tag: "",
+          externalUrl: "",
+          fileReference: "",
+          metadata: {},
+          media: null,
+        },
+      ],
+      mediaEntries: [],
+    });
+
+    await judgeATransport.joinRoom({
+      roomId: "http-del-judge",
+      judgeName: "JudgeA",
+      judgeId: "judge-a-id",
+      password: "room-password",
+    });
+    await judgeBTransport.joinRoom({
+      roomId: "http-del-judge",
+      judgeName: "JudgeB",
+      judgeId: "judge-b-id",
+      password: "room-password",
+    });
+
+    await judgeATransport.submitGrade({
+      itemId: "J-1",
+      judgeName: "JudgeA",
+      judgeId: "judge-a-id",
+      scores: { "criterion-1": 80 },
+      comment: "A review",
+    });
+    await judgeATransport.acquireLock("J-2", "JudgeA", "judge-a-id");
+    await judgeBTransport.submitGrade({
+      itemId: "J-1",
+      judgeName: "JudgeB",
+      judgeId: "judge-b-id",
+      scores: { "criterion-1": 90 },
+      comment: "B review",
+    });
+
+    await expect(hostTransport.deleteJudge("judge-a-id")).rejects.toThrow(
+      "Lock grading to delete judge data.",
+    );
+
+    await hostTransport.updateRules({ ...rules, gradingLocked: true });
+
+    await expect(judgeBTransport.deleteJudge("judge-a-id")).rejects.toThrow();
+    await expect(hostTransport.deleteJudge("host-id-1")).rejects.toThrow(
+      "You cannot delete your own judge data.",
+    );
+
+    const afterDelete = await hostTransport.deleteJudge("judge-a-id");
+    expect(afterDelete.grades).toHaveLength(1);
+    expect(afterDelete.grades[0]?.judgeId).toBe("judge-b-id");
+    expect(afterDelete.locks).toHaveLength(0);
+
+    await judgeATransport.leaveRoom();
+    await judgeBTransport.leaveRoom();
+    await hostTransport.leaveRoom();
+  });
 });

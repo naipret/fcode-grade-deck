@@ -507,6 +507,21 @@ export class HttpRoomTransport implements IRoomTransport {
     return structuredClone(this.snapshot);
   }
 
+  public async deleteJudge(judgeKey: string): Promise<RoomSnapshot> {
+    const { roomId, token } = this.requireSession();
+    const response = await this.fetchJson<{ snapshot: RoomSnapshot }>(
+      `/api/rooms/${encodeURIComponent(roomId)}/judges`,
+      {
+        method: "DELETE",
+        headers: this.buildBearerHeaders(token, "application/json"),
+        body: JSON.stringify({ judgeKey }),
+      },
+    );
+    this.snapshot = RoomSnapshotSchema.parse(response.snapshot);
+    this.emitSnapshot();
+    return structuredClone(this.snapshot);
+  }
+
   public async fetchMedia(
     itemId: string,
     onProgress?: MediaProgressCallback,

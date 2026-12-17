@@ -15,7 +15,10 @@ import {
   MAX_ROOM_ID_LENGTH,
   MAX_ROOM_TITLE_LENGTH,
 } from "../src/config/AppLimits";
-import { filterSnapshotForViewer } from "../src/controller/ScoringEngine";
+import {
+  filterSnapshotForViewer,
+  resolveJudgeKey,
+} from "../src/controller/ScoringEngine";
 import {
   RoomRulesSchema,
   RubricRescaleModeSchema,
@@ -728,6 +731,36 @@ export class LocalServer {
         const session = c.get("session");
         const snapshot = this.repository.deleteGrade(roomId, itemId, gradeId);
         this.broadcastRoomUpdate(roomId, "grade_delete", { gradeId });
+        this.broadcastSnapshotSync(roomId, snapshot);
+        return c.json({
+          snapshot: this.decorateSnapshot(roomId, snapshot, session),
+        });
+      },
+    );
+
+    app.delete(
+      "/api/rooms/:roomId/judges",
+      requireSession,
+      requireHost,
+      async (c) => {
+        const roomId = c.req.param("roomId");
+        const session = c.get("session");
+        const body = z
+          .object({ judgeKey: z.string().trim().min(1) })
+          .parse(await readBoundedJson(c));
+        const callerJudgeKey = resolveJudgeKey({
+          judgeId: session.judgeId,
+          judgeName: session.judgeName,
+        });
+        const snapshot = this.repository.deleteJudge(
+          roomId,
+          body.judgeKey,
+          session.isHost,
+          callerJudgeKey,
+        );
+        this.broadcastRoomUpdate(roomId, "locks_delta", {
+          locks: snapshot.locks,
+        });
         this.broadcastSnapshotSync(roomId, snapshot);
         return c.json({
           snapshot: this.decorateSnapshot(roomId, snapshot, session),

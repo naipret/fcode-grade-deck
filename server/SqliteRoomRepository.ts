@@ -701,6 +701,60 @@ export class SqliteRoomRepository {
     return this.requireSnapshot(roomId);
   }
 
+  public deleteJudge(
+    roomId: string,
+    judgeKey: string,
+    isHost: boolean,
+    callerJudgeKey?: string,
+  ): RoomSnapshot {
+    if (!isHost) {
+      throw new Error("Host permissions required to delete judge data.");
+    }
+    const normalizedKey = judgeKey.trim().toLowerCase();
+    if (normalizedKey.length === 0) {
+      throw new Error("Judge key is required.");
+    }
+    if (callerJudgeKey?.trim().toLowerCase() === normalizedKey) {
+      throw new Error("You cannot delete your own judge data.");
+    }
+    this.runInTransaction(() => {
+      const roomRow = this.db
+        .prepare("SELECT rules_json FROM rooms WHERE room_id = ?")
+        .get(roomId) as { rules_json: string } | undefined;
+      if (roomRow === undefined) {
+        throw new Error(`Room ${roomId} not found.`);
+      }
+      const rules = RoomRulesSchema.parse(JSON.parse(roomRow.rules_json));
+      if (!rules.gradingLocked) {
+        throw new Error("Lock grading to delete judge data.");
+      }
+      this.db
+        .prepare(
+          `DELETE FROM grades
+           WHERE room_id = ?
+             AND (
+               LOWER(TRIM(judge_key)) = ?
+               OR CASE
+                    WHEN TRIM(judge_id) <> '' THEN LOWER(TRIM(judge_id))
+                    ELSE LOWER(TRIM(judge_name))
+                  END = ?
+             )`,
+        )
+        .run(roomId, normalizedKey, normalizedKey);
+      this.db
+        .prepare(
+          `DELETE FROM locks
+           WHERE room_id = ?
+             AND CASE
+                   WHEN TRIM(judge_id) <> '' THEN LOWER(TRIM(judge_id))
+                   ELSE LOWER(TRIM(judge_name))
+                 END = ?`,
+        )
+        .run(roomId, normalizedKey);
+    });
+    return this.requireSnapshot(roomId);
+  }
+
   public async saveMediaBytes(
     roomId: string,
     itemId: string,

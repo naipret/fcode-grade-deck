@@ -291,6 +291,7 @@ describe("DraftStorage and Retry Banner Flow", () => {
         });
       },
       deleteGrade: () => Promise.resolve(snapshot),
+      deleteJudge: () => Promise.resolve(snapshot),
       fetchMedia: () => Promise.reject(new Error("No media attached")),
       exportBackup: () =>
         Promise.resolve({

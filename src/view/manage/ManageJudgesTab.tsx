@@ -3,10 +3,14 @@ import type { RoomController } from "../../controller/RoomController";
 import { resolveJudgeKey } from "../../controller/ScoringEngine";
 import type { RoomSnapshot } from "../../model/DomainTypes";
 import { toErrorMessage } from "../../util/GuardHelper";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { SortableHeader } from "../components/SortableHeader";
 import { PresenceBadge, RoleBadge } from "../components/StatusBadge";
 import { toggleTableSort } from "../components/TableSortHelper";
 import { TableToolbar } from "../components/TableToolbar";
+import { TooltipWrapper } from "../components/TooltipWrapper";
+
+const DELETE_JUDGE_LOCKED_TOOLTIP = "Lock grading to delete judge data.";
 
 type JudgeSortKey = "name" | "status" | "graded" | "average";
 type SortDir = "asc" | "desc";
@@ -59,6 +63,13 @@ export function ManageJudgesTab({
   const [judgeSortKey, setJudgeSortKey] = useState<JudgeSortKey>("status");
   const [judgeSortDir, setJudgeSortDir] = useState<SortDir>("asc");
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [deletingJudge, setDeletingJudge] = useState<JudgeSummaryRow | null>(
+    null,
+  );
+
+  const isGradingLocked = snapshot.config.rules.gradingLocked === true;
+  const currentViewerKey = resolveJudgeKey({ judgeId, judgeName });
+  const showActionColumn = !isConcurrentMode || isHost;
 
   const handleRefresh = async (): Promise<void> => {
     onClearFeedback();
@@ -89,6 +100,24 @@ export function ManageJudgesTab({
         row.activeLockHolderId,
       );
     } catch (error: unknown) {
+      onActionError(toErrorMessage(error));
+    } finally {
+      onBusyChange(false);
+    }
+  };
+
+  const handleConfirmDeleteJudge = async (): Promise<void> => {
+    if (deletingJudge === null) {
+      return;
+    }
+    const targetKey = deletingJudge.key;
+    onClearFeedback();
+    onBusyChange(true);
+    try {
+      await controller.deleteJudge(targetKey);
+      setDeletingJudge(null);
+    } catch (error: unknown) {
+      setDeletingJudge(null);
       onActionError(toErrorMessage(error));
     } finally {
       onBusyChange(false);
@@ -201,14 +230,14 @@ export function ManageJudgesTab({
                   : {})}
               />
               {!isConcurrentMode && (
-                <>
-                  <th scope="col" className="text-center">
-                    Active Lock
-                  </th>
-                  <th scope="col" className="text-right">
-                    Action
-                  </th>
-                </>
+                <th scope="col" className="text-center">
+                  Active Lock
+                </th>
+              )}
+              {showActionColumn && (
+                <th scope="col" className="text-right">
+                  Action
+                </th>
               )}
             </tr>
           </thead>
@@ -216,7 +245,9 @@ export function ManageJudgesTab({
             {sortedJudgeRows.length === 0 && (
               <tr>
                 <td
-                  colSpan={isConcurrentMode ? 6 : 8}
+                  colSpan={
+                    6 + (!isConcurrentMode ? 1 : 0) + (showActionColumn ? 1 : 0)
+                  }
                   className="text-center text-xs opacity-60 py-6"
                 >
                   {normalizedQuery.length > 0
@@ -225,48 +256,105 @@ export function ManageJudgesTab({
                 </td>
               </tr>
             )}
-            {sortedJudgeRows.map((row, index) => (
-              <tr key={row.key} className="hover:bg-base-200/60">
-                <td className="font-mono text-xs opacity-70 tabular-nums">
-                  {index + 1}
-                </td>
-                <td className="font-medium">{row.judgeName}</td>
-                <td className="text-center">
-                  <PresenceBadge online={row.isOnline} />
-                </td>
-                <td className="text-center">
-                  <RoleBadge isHost={row.isHost} />
-                </td>
-                <td className="text-center tabular-nums">{row.gradedCount}</td>
-                <td className="text-center font-mono tabular-nums">
-                  {row.averageScore !== null
-                    ? row.averageScore.toFixed(2)
-                    : "-"}
-                </td>
-                {!isConcurrentMode && (
-                  <>
+            {sortedJudgeRows.map((row, index) => {
+              const isSelf = row.key === currentViewerKey;
+              const hasDeletableData =
+                row.gradedCount > 0 || row.activeLockItemId !== undefined;
+              const deleteDisabled =
+                isBusy || !isGradingLocked || isSelf || !hasDeletableData;
+              const deleteTitle = !isGradingLocked
+                ? DELETE_JUDGE_LOCKED_TOOLTIP
+                : isSelf
+                  ? "You cannot delete your own judge data."
+                  : !hasDeletableData
+                    ? "This judge has no reviews or active locks to delete."
+                    : undefined;
+              return (
+                <tr key={row.key} className="hover:bg-base-200/60">
+                  <td className="font-mono text-xs opacity-70 tabular-nums">
+                    {index + 1}
+                  </td>
+                  <td className="font-medium">{row.judgeName}</td>
+                  <td className="text-center">
+                    <PresenceBadge online={row.isOnline} />
+                  </td>
+                  <td className="text-center">
+                    <RoleBadge isHost={row.isHost} />
+                  </td>
+                  <td className="text-center tabular-nums">
+                    {row.gradedCount}
+                  </td>
+                  <td className="text-center font-mono tabular-nums">
+                    {row.averageScore !== null
+                      ? row.averageScore.toFixed(2)
+                      : "-"}
+                  </td>
+                  {!isConcurrentMode && (
                     <td className="text-center font-mono text-xs">
                       {row.activeLockItemId ?? "-"}
                     </td>
-                    <td className="text-right">
-                      {row.activeLockItemId !== undefined && (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-outline"
-                          disabled={isBusy}
-                          onClick={() => void handleUnlockJudgeLock(row)}
-                        >
-                          Unlock
-                        </button>
-                      )}
+                  )}
+                  {showActionColumn && (
+                    <td className="text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        {!isConcurrentMode &&
+                          row.activeLockItemId !== undefined && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-outline"
+                              disabled={isBusy}
+                              onClick={() => void handleUnlockJudgeLock(row)}
+                            >
+                              Unlock
+                            </button>
+                          )}
+                        {isHost && (
+                          <TooltipWrapper
+                            text={deleteTitle}
+                            focusable={deleteDisabled}
+                          >
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-outline btn-error"
+                              disabled={deleteDisabled}
+                              title={deleteTitle}
+                              onClick={() => {
+                                onClearFeedback();
+                                setDeletingJudge(row);
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </TooltipWrapper>
+                        )}
+                      </div>
                     </td>
-                  </>
-                )}
-              </tr>
-            ))}
+                  )}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
+
+      <ConfirmDialog
+        open={deletingJudge !== null}
+        title="Delete Judge Data"
+        message={
+          deletingJudge !== null
+            ? `Remove all reviews (${String(deletingJudge.gradedCount)}) and any active lock belonging to "${deletingJudge.judgeName}"? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete"
+        destructive
+        busy={isBusy}
+        onConfirm={() => {
+          void handleConfirmDeleteJudge();
+        }}
+        onCancel={() => {
+          setDeletingJudge(null);
+        }}
+      />
     </div>
   );
 }

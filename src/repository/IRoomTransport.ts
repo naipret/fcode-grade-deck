@@ -160,6 +160,8 @@ export interface IRoomTransport {
 
   deleteGrade(itemId: string, gradeId: string): Promise<RoomSnapshot>;
 
+  deleteJudge(judgeKey: string): Promise<RoomSnapshot>;
+
   fetchMedia(
     itemId: string,
     onProgress?: MediaProgressCallback,

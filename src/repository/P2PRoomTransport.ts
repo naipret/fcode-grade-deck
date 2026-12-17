@@ -802,6 +802,35 @@ export class P2PRoomTransport implements IRoomTransport {
     return this.getSnapshot();
   }
 
+  public async deleteJudge(judgeKey: string): Promise<RoomSnapshot> {
+    const current = this.requireHostSnapshot();
+    if (current.config.rules.gradingLocked !== true) {
+      throw new Error("Lock grading to delete judge data.");
+    }
+    const normalizedKey = judgeKey.trim().toLowerCase();
+    if (normalizedKey.length === 0) {
+      throw new Error("Judge key is required.");
+    }
+    const hostKey = resolveJudgeKey({
+      judgeId: this.hostJudgeId ?? undefined,
+      judgeName: current.config.hostName,
+    });
+    if (normalizedKey === hostKey) {
+      throw new Error("You cannot delete your own judge data.");
+    }
+    current.grades = current.grades.filter(
+      (grade) => resolveJudgeKey(grade) !== normalizedKey,
+    );
+    current.locks = current.locks.filter(
+      (lock) => resolveJudgeKey(lock) !== normalizedKey,
+    );
+    await this.persistHostSnapshot();
+    this.broadcastDelta({ type: "judge_delete", judgeKey: normalizedKey });
+    this.broadcastFilteredSnapshots(current);
+    this.emitSnapshot();
+    return this.getSnapshot();
+  }
+
   public async fetchMedia(
     itemId: string,
     onProgress?: MediaProgressCallback,
@@ -1361,6 +1390,17 @@ export class P2PRoomTransport implements IRoomTransport {
       this.emitSnapshot();
       return;
     }
+    if (message.type === "judge_delete" && this.snapshot !== null) {
+      const targetKey = message.judgeKey.trim().toLowerCase();
+      this.snapshot.grades = this.snapshot.grades.filter(
+        (grade) => resolveJudgeKey(grade) !== targetKey,
+      );
+      this.snapshot.locks = this.snapshot.locks.filter(
+        (lock) => resolveJudgeKey(lock) !== targetKey,
+      );
+      this.emitSnapshot();
+      return;
+    }
     if (message.type === "rules_update" && this.snapshot !== null) {
       this.snapshot.config.rules = message.rules;
       this.emitSnapshot();
@@ -1873,6 +1913,7 @@ export class P2PRoomTransport implements IRoomTransport {
           | "locks_delta"
           | "grade_upsert"
           | "grade_delete"
+          | "judge_delete"
           | "rules_update"
           | "rubric_update"
           | "items_update"
