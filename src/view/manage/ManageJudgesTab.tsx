@@ -4,6 +4,9 @@ import { resolveJudgeKey } from "../../controller/ScoringEngine";
 import type { RoomSnapshot } from "../../model/DomainTypes";
 import { toErrorMessage } from "../../util/GuardHelper";
 import { SortableHeader } from "../components/SortableHeader";
+import { PresenceBadge, RoleBadge } from "../components/StatusBadge";
+import { toggleTableSort } from "../components/TableSortHelper";
+import { TableToolbar } from "../components/TableToolbar";
 
 type JudgeSortKey = "name" | "status" | "graded" | "average";
 type SortDir = "asc" | "desc";
@@ -33,7 +36,6 @@ export interface ManageJudgesTabProps {
   readonly isBusy: boolean;
   readonly isConcurrentMode: boolean;
   readonly onBusyChange: (busy: boolean) => void;
-  readonly onStatusMessage: (message: string) => void;
   readonly onActionError: (message: string) => void;
   readonly onClearFeedback: () => void;
 }
@@ -50,13 +52,25 @@ export function ManageJudgesTab({
   isBusy,
   isConcurrentMode,
   onBusyChange,
-  onStatusMessage,
   onActionError,
   onClearFeedback,
 }: ManageJudgesTabProps): JSX.Element {
   const [judgeSearch, setJudgeSearch] = useState("");
   const [judgeSortKey, setJudgeSortKey] = useState<JudgeSortKey>("status");
   const [judgeSortDir, setJudgeSortDir] = useState<SortDir>("asc");
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const handleRefresh = async (): Promise<void> => {
+    onClearFeedback();
+    setIsRefreshing(true);
+    try {
+      await controller.getSnapshot();
+    } catch (error: unknown) {
+      onActionError(toErrorMessage(error));
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   const handleUnlockJudgeLock = async (row: JudgeSummaryRow): Promise<void> => {
     if (
@@ -74,7 +88,6 @@ export function ManageJudgesTab({
         true,
         row.activeLockHolderId,
       );
-      onStatusMessage(`Released lock on ${row.activeLockItemId}.`);
     } catch (error: unknown) {
       onActionError(toErrorMessage(error));
     } finally {
@@ -83,17 +96,9 @@ export function ManageJudgesTab({
   };
 
   const handleJudgeSortToggle = (key: JudgeSortKey): void => {
-    if (judgeSortKey !== key) {
-      setJudgeSortKey(key);
-      setJudgeSortDir("asc");
-      return;
-    }
-    if (judgeSortDir === "asc") {
-      setJudgeSortDir("desc");
-      return;
-    }
-    setJudgeSortKey("status");
-    setJudgeSortDir("asc");
+    const next = toggleTableSort(judgeSortKey, judgeSortDir, key, "status");
+    setJudgeSortKey(next.key);
+    setJudgeSortDir(next.direction);
   };
 
   const judgeRows = buildJudgeSummaryRows(snapshot, judgeName, judgeId, isHost);
@@ -134,23 +139,27 @@ export function ManageJudgesTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <input
-          type="search"
-          placeholder="Search..."
-          aria-label="Search judges"
-          className="input input-bordered input-xs w-56"
-          value={judgeSearch}
-          onChange={(event) => {
-            setJudgeSearch(event.target.value);
-          }}
-        />
-      </div>
+      <TableToolbar
+        search={{
+          value: judgeSearch,
+          onChange: setJudgeSearch,
+          ariaLabel: "Search judges",
+        }}
+        refresh={{
+          onClick: () => {
+            void handleRefresh();
+          },
+          isRefreshing,
+        }}
+      />
 
       <div className="overflow-x-auto bg-base-100 rounded-xl border border-base-300">
         <table className="table table-sm w-full">
           <thead className="bg-base-200 text-xs uppercase tracking-wider">
             <tr>
+              <th scope="col" className="w-12">
+                #
+              </th>
               <SortableHeader
                 label="Name"
                 columnKey="name"
@@ -164,14 +173,18 @@ export function ManageJudgesTab({
                 activeKey={judgeSortKey}
                 direction={judgeSortDir}
                 onToggle={handleJudgeSortToggle}
+                align="center"
               />
-              <th scope="col">Role</th>
+              <th scope="col" className="text-center">
+                Role
+              </th>
               <SortableHeader
                 label="Graded"
                 columnKey="graded"
                 activeKey={judgeSortKey}
                 direction={judgeSortDir}
                 onToggle={handleJudgeSortToggle}
+                align="center"
               />
               <SortableHeader
                 label="Average"
@@ -179,6 +192,7 @@ export function ManageJudgesTab({
                 activeKey={judgeSortKey}
                 direction={judgeSortDir}
                 onToggle={handleJudgeSortToggle}
+                align="center"
                 {...(snapshot.config.rules.allowBlankScores === true
                   ? {
                       helpText:
@@ -188,7 +202,9 @@ export function ManageJudgesTab({
               />
               {!isConcurrentMode && (
                 <>
-                  <th scope="col">Active Lock</th>
+                  <th scope="col" className="text-center">
+                    Active Lock
+                  </th>
                   <th scope="col" className="text-right">
                     Action
                   </th>
@@ -200,7 +216,7 @@ export function ManageJudgesTab({
             {sortedJudgeRows.length === 0 && (
               <tr>
                 <td
-                  colSpan={isConcurrentMode ? 5 : 7}
+                  colSpan={isConcurrentMode ? 6 : 8}
                   className="text-center text-xs opacity-60 py-6"
                 >
                   {normalizedQuery.length > 0
@@ -209,32 +225,27 @@ export function ManageJudgesTab({
                 </td>
               </tr>
             )}
-            {sortedJudgeRows.map((row) => (
+            {sortedJudgeRows.map((row, index) => (
               <tr key={row.key} className="hover:bg-base-200/60">
+                <td className="font-mono text-xs opacity-70 tabular-nums">
+                  {index + 1}
+                </td>
                 <td className="font-medium">{row.judgeName}</td>
-                <td>
-                  <span
-                    className={`badge badge-sm w-16 justify-center ${row.isOnline ? "badge-primary" : "badge-ghost"}`}
-                  >
-                    {row.isOnline ? "Online" : "Offline"}
-                  </span>
+                <td className="text-center">
+                  <PresenceBadge online={row.isOnline} />
                 </td>
-                <td>
-                  <span
-                    className={`badge badge-sm w-16 justify-center ${row.isHost ? "badge-secondary" : "badge-outline"}`}
-                  >
-                    {row.isHost ? "Host" : "Judge"}
-                  </span>
+                <td className="text-center">
+                  <RoleBadge isHost={row.isHost} />
                 </td>
-                <td className="tabular-nums">{row.gradedCount}</td>
-                <td className="font-mono tabular-nums">
+                <td className="text-center tabular-nums">{row.gradedCount}</td>
+                <td className="text-center font-mono tabular-nums">
                   {row.averageScore !== null
                     ? row.averageScore.toFixed(2)
                     : "-"}
                 </td>
                 {!isConcurrentMode && (
                   <>
-                    <td className="font-mono text-xs">
+                    <td className="text-center font-mono text-xs">
                       {row.activeLockItemId ?? "-"}
                     </td>
                     <td className="text-right">

@@ -46,7 +46,6 @@ export function ManageView({
   const [isAuthenticating, setIsAuthenticating] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ManageTab>("judges");
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [lockConfirmOpen, setLockConfirmOpen] = useState(false);
@@ -153,7 +152,6 @@ export function ManageView({
   }
 
   const clearFeedback = (): void => {
-    setStatusMessage(null);
     setActionError(null);
   };
 
@@ -167,11 +165,6 @@ export function ManageView({
       };
       await controller.updateRules(nextRules);
       setLockConfirmOpen(false);
-      setStatusMessage(
-        locked
-          ? "Grading is now locked for judges."
-          : "Grading is now unlocked for judges.",
-      );
     } catch (error: unknown) {
       setActionError(toErrorMessage(error));
     } finally {
@@ -185,7 +178,6 @@ export function ManageView({
     try {
       await controller.releaseAllLocks();
       setUnlockAllOpen(false);
-      setStatusMessage("Released all active item locks.");
     } catch (error: unknown) {
       setActionError(toErrorMessage(error));
     } finally {
@@ -207,7 +199,6 @@ export function ManageView({
         `${snapshot.config.roomId}-grades.xlsx`,
       );
       setExportDialogOpen(false);
-      setStatusMessage("Exported workbook.");
     } catch (error: unknown) {
       setActionError(toErrorMessage(error));
     } finally {
@@ -229,7 +220,6 @@ export function ManageView({
         `${snapshot.config.roomId}-grades-csv.zip`,
       );
       setExportDialogOpen(false);
-      setStatusMessage("Exported CSV archive.");
     } catch (error: unknown) {
       setActionError(toErrorMessage(error));
     } finally {
@@ -248,7 +238,6 @@ export function ManageView({
         }),
         `${snapshot.config.roomId}-backup.json`,
       );
-      setStatusMessage("Downloaded room backup.");
     } catch (error: unknown) {
       setActionError(toErrorMessage(error));
     } finally {
@@ -339,9 +328,6 @@ export function ManageView({
         ))}
       </div>
 
-      {statusMessage !== null && (
-        <div className="alert alert-success text-xs">{statusMessage}</div>
-      )}
       {actionError !== null && (
         <div className="alert alert-error text-xs">{actionError}</div>
       )}
@@ -356,7 +342,6 @@ export function ManageView({
           isBusy={isBusy}
           isConcurrentMode={isConcurrentMode}
           onBusyChange={setIsBusy}
-          onStatusMessage={setStatusMessage}
           onActionError={setActionError}
           onClearFeedback={clearFeedback}
         />
@@ -368,7 +353,6 @@ export function ManageView({
           snapshot={snapshot}
           isBusy={isBusy}
           onBusyChange={setIsBusy}
-          onStatusMessage={setStatusMessage}
           onActionError={setActionError}
           onClearFeedback={clearFeedback}
         />
@@ -381,7 +365,6 @@ export function ManageView({
           isBusy={isBusy}
           isConcurrentMode={isConcurrentMode}
           onBusyChange={setIsBusy}
-          onStatusMessage={setStatusMessage}
           onActionError={setActionError}
           onClearFeedback={clearFeedback}
         />
@@ -394,7 +377,6 @@ export function ManageView({
             snapshot={snapshot}
             isBusy={isBusy}
             onBusyChange={setIsBusy}
-            onStatusMessage={setStatusMessage}
             onActionError={setActionError}
             onClearFeedback={clearFeedback}
           />

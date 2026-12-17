@@ -1,11 +1,4 @@
-import { useRef, useState, type JSX, type SyntheticEvent } from "react";
-import {
-  MAX_EXTERNAL_URL_LENGTH,
-  MAX_ITEM_EMAIL_LENGTH,
-  MAX_ITEM_ID_LENGTH,
-  MAX_ITEM_NAME_LENGTH,
-  MAX_ITEM_TAG_LENGTH,
-} from "../../config/AppLimits";
+import { useState, type JSX } from "react";
 import type { RoomController } from "../../controller/RoomController";
 import type {
   MediaUploadEntry,
@@ -16,13 +9,18 @@ import { toErrorMessage } from "../../util/GuardHelper";
 import { detectMediaKind, resolveMimeType } from "../../util/MediaHelper";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DisqualifyItemDialog } from "../components/DisqualifyItemDialog";
-import { FormFieldHeader } from "../components/FormFieldHeader";
-import { ModalDialog } from "../components/ModalDialog";
-import { SortableHeader } from "../components/SortableHeader";
+import { DisqualifyToggleButton } from "../components/DisqualifyToggleButton";
+import { ReorderButtons } from "../components/ReorderButtons";
+import { SortableHeader, type SortDirection } from "../components/SortableHeader";
+import {
+  SubmissionFormModal,
+  type SubmissionFormSubmitPayload,
+} from "../components/SubmissionFormModal";
+import { toggleTableSort } from "../components/TableSortHelper";
+import { TableToolbar } from "../components/TableToolbar";
 import { TooltipWrapper } from "../components/TooltipWrapper";
 
 type SubmissionSortKey = "index" | "id" | "name" | "tag";
-type SortDir = "asc" | "desc";
 
 /**
  * Props for the Submissions management tab.
@@ -33,13 +31,17 @@ export interface ManageSubmissionsTabProps {
   readonly isBusy: boolean;
   readonly isConcurrentMode: boolean;
   readonly onBusyChange: (busy: boolean) => void;
-  readonly onStatusMessage: (message: string) => void;
   readonly onActionError: (message: string) => void;
   readonly onClearFeedback: () => void;
 }
 
+const ADD_LOCKED_TOOLTIP = "Lock grading before adding a submission.";
+
 /**
- * Renders the submission search, creation, editing, and deletion controls.
+ * Renders the submission search, creation, reordering, editing, disqualification, and deletion controls.
+ *
+ * @param props controller, synchronized snapshot, busy flag, lock mode, and error callbacks
+ * @returns submissions management tab component
  */
 export function ManageSubmissionsTab({
   controller,
@@ -47,33 +49,19 @@ export function ManageSubmissionsTab({
   isBusy,
   isConcurrentMode,
   onBusyChange,
-  onStatusMessage,
   onActionError,
   onClearFeedback,
 }: ManageSubmissionsTabProps): JSX.Element {
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+  const [editingItem, setEditingItem] = useState<SubmissionItem | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [submissionSearch, setSubmissionSearch] = useState("");
   const [submissionSortKey, setSubmissionSortKey] =
     useState<SubmissionSortKey>("index");
-  const [submissionSortDir, setSubmissionSortDir] = useState<SortDir>("asc");
-  const addFileInputRef = useRef<HTMLInputElement | null>(null);
-  const editFileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const [newItemId, setNewItemId] = useState("");
-  const [newItemName, setNewItemName] = useState("");
-  const [newItemEmail, setNewItemEmail] = useState("");
-  const [newItemTag, setNewItemTag] = useState("");
-  const [newItemUrl, setNewItemUrl] = useState("");
-  const [newItemFile, setNewItemFile] = useState<File | null>(null);
-
-  const [editingItem, setEditingItem] = useState<SubmissionItem | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editEmail, setEditEmail] = useState("");
-  const [editTag, setEditTag] = useState("");
-  const [editUrl, setEditUrl] = useState("");
-  const [editFile, setEditFile] = useState<File | null>(null);
+  const [submissionSortDir, setSubmissionSortDir] =
+    useState<SortDirection>("asc");
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [deletingItem, setDeletingItem] = useState<SubmissionItem | null>(null);
   const [disqualifyItem, setDisqualifyItem] = useState<SubmissionItem | null>(
@@ -82,61 +70,66 @@ export function ManageSubmissionsTab({
   const [disqualifyError, setDisqualifyError] = useState<string | null>(null);
   const [restoreItem, setRestoreItem] = useState<SubmissionItem | null>(null);
 
+  const isGradingLocked = snapshot.config.rules.gradingLocked === true;
+
+  const handleRefresh = async (): Promise<void> => {
+    onClearFeedback();
+    setIsRefreshing(true);
+    try {
+      await controller.getSnapshot();
+    } catch (error: unknown) {
+      onActionError(toErrorMessage(error));
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
   const handleAddSubmission = async (
-    event: SyntheticEvent<HTMLFormElement>,
+    payload: SubmissionFormSubmitPayload,
   ): Promise<void> => {
-    event.preventDefault();
     onClearFeedback();
     setAddError(null);
 
-    const trimmedId = newItemId.trim();
-    const trimmedName = newItemName.trim();
-    const trimmedEmail = newItemEmail.trim();
-    const trimmedTag = newItemTag.trim();
-    const trimmedUrl = newItemUrl.trim();
-
-    if (trimmedId.length === 0 || trimmedName.length === 0) {
-      setAddError("Submission ID and Name are required.");
-      return;
-    }
     if (
       snapshot.items.some(
-        (existing) => existing.id.toLowerCase() === trimmedId.toLowerCase(),
+        (existing) => existing.id.toLowerCase() === payload.id.toLowerCase(),
       )
     ) {
-      setAddError(`Submission ID ${trimmedId} already exists.`);
+      setAddError(`Submission ID ${payload.id} already exists.`);
       return;
     }
 
-    const fileName = newItemFile?.name ?? "";
+    const fileName = payload.file?.name ?? "";
     const mimeType =
-      newItemFile !== null ? resolveMimeType(fileName, newItemFile.type) : "";
+      payload.file !== null
+        ? resolveMimeType(fileName, payload.file.type)
+        : "";
 
     const createdItem: SubmissionItem = {
-      id: trimmedId,
-      name: trimmedName,
-      email: trimmedEmail,
-      tag: trimmedTag,
-      externalUrl: trimmedUrl,
+      id: payload.id,
+      name: payload.name,
+      email: payload.email,
+      tag: payload.tag,
+      externalUrl: payload.externalUrl,
       fileReference: fileName,
       metadata: {},
       media:
-        newItemFile !== null
+        payload.file !== null
           ? {
               fileName,
               mimeType,
-              byteLength: newItemFile.size,
-              kind: detectMediaKind(fileName, mimeType, trimmedUrl),
+              byteLength: payload.file.size,
+              kind: detectMediaKind(fileName, mimeType, payload.externalUrl),
             }
           : null,
     };
 
     const mediaEntries: MediaUploadEntry[] =
-      newItemFile !== null
+      payload.file !== null
         ? [
             {
-              itemId: trimmedId,
-              file: newItemFile,
+              itemId: payload.id,
+              file: payload.file,
               mimeType,
               fileName,
             },
@@ -149,14 +142,7 @@ export function ManageSubmissionsTab({
         [...snapshot.items, createdItem],
         mediaEntries,
       );
-      setNewItemId("");
-      setNewItemName("");
-      setNewItemEmail("");
-      setNewItemTag("");
-      setNewItemUrl("");
-      setNewItemFile(null);
       setAddDialogOpen(false);
-      onStatusMessage(`Added submission ${trimmedId}.`);
     } catch (error: unknown) {
       setAddError(toErrorMessage(error));
     } finally {
@@ -164,62 +150,40 @@ export function ManageSubmissionsTab({
     }
   };
 
-  const openEditModal = (item: SubmissionItem): void => {
-    onClearFeedback();
-    setEditError(null);
-    setEditingItem(item);
-    setEditName(item.name);
-    setEditEmail(item.email);
-    setEditTag(item.tag);
-    setEditUrl(item.externalUrl);
-    setEditFile(null);
-  };
-
   const handleSaveEditedSubmission = async (
-    event: SyntheticEvent<HTMLFormElement>,
+    payload: SubmissionFormSubmitPayload,
   ): Promise<void> => {
-    event.preventDefault();
     if (editingItem === null) {
       return;
     }
     onClearFeedback();
     setEditError(null);
 
-    const trimmedName = editName.trim();
-    if (trimmedName.length === 0) {
-      setEditError("Submission Name is required.");
-      return;
-    }
-
-    const trimmedEmail = editEmail.trim();
-    const trimmedTag = editTag.trim();
-    const trimmedUrl = editUrl.trim();
-
     let nextItem: SubmissionItem = {
       ...editingItem,
-      name: trimmedName,
-      email: trimmedEmail,
-      tag: trimmedTag,
-      externalUrl: trimmedUrl,
+      name: payload.name,
+      email: payload.email,
+      tag: payload.tag,
+      externalUrl: payload.externalUrl,
     };
 
     const mediaEntries: MediaUploadEntry[] = [];
-    if (editFile !== null) {
-      const fileName = editFile.name;
-      const mimeType = resolveMimeType(fileName, editFile.type);
+    if (payload.file !== null) {
+      const fileName = payload.file.name;
+      const mimeType = resolveMimeType(fileName, payload.file.type);
       nextItem = {
         ...nextItem,
         fileReference: fileName,
         media: {
           fileName,
           mimeType,
-          byteLength: editFile.size,
-          kind: detectMediaKind(fileName, mimeType, trimmedUrl),
+          byteLength: payload.file.size,
+          kind: detectMediaKind(fileName, mimeType, payload.externalUrl),
         },
       };
       mediaEntries.push({
         itemId: editingItem.id,
-        file: editFile,
+        file: payload.file,
         mimeType,
         fileName,
       });
@@ -233,10 +197,35 @@ export function ManageSubmissionsTab({
     try {
       await controller.updateItems(updatedItems, mediaEntries);
       setEditingItem(null);
-      setEditFile(null);
-      onStatusMessage(`Updated submission ${editingItem.id}.`);
     } catch (error: unknown) {
       setEditError(toErrorMessage(error));
+    } finally {
+      onBusyChange(false);
+    }
+  };
+
+  const handleMoveSubmission = async (
+    index: number,
+    direction: -1 | 1,
+  ): Promise<void> => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= snapshot.items.length) {
+      return;
+    }
+    const nextItems = [...snapshot.items];
+    const current = nextItems[index];
+    const target = nextItems[targetIndex];
+    if (current === undefined || target === undefined) {
+      return;
+    }
+    nextItems[index] = target;
+    nextItems[targetIndex] = current;
+    onClearFeedback();
+    onBusyChange(true);
+    try {
+      await controller.updateItems(nextItems, []);
+    } catch (error: unknown) {
+      onActionError(toErrorMessage(error));
     } finally {
       onBusyChange(false);
     }
@@ -252,7 +241,6 @@ export function ManageSubmissionsTab({
     try {
       await controller.deleteItem(target.id);
       setDeletingItem(null);
-      onStatusMessage(`Deleted submission ${target.id}.`);
     } catch (error: unknown) {
       setDeletingItem(null);
       onActionError(toErrorMessage(error));
@@ -272,7 +260,6 @@ export function ManageSubmissionsTab({
     try {
       await controller.setItemDisqualification(target.id, true, reason);
       setDisqualifyItem(null);
-      onStatusMessage(`Disqualified submission ${target.id}.`);
     } catch (error: unknown) {
       setDisqualifyError(toErrorMessage(error));
     } finally {
@@ -290,7 +277,6 @@ export function ManageSubmissionsTab({
     try {
       await controller.setItemDisqualification(target.id, false);
       setRestoreItem(null);
-      onStatusMessage(`Restored submission ${target.id}.`);
     } catch (error: unknown) {
       setRestoreItem(null);
       onActionError(toErrorMessage(error));
@@ -300,30 +286,36 @@ export function ManageSubmissionsTab({
   };
 
   const handleSubmissionSortToggle = (key: SubmissionSortKey): void => {
-    if (submissionSortKey !== key) {
-      setSubmissionSortKey(key);
-      setSubmissionSortDir("asc");
-      return;
-    }
-    if (submissionSortDir === "asc") {
-      setSubmissionSortDir("desc");
-      return;
-    }
-    setSubmissionSortKey("index");
-    setSubmissionSortDir("asc");
+    const next = toggleTableSort(
+      submissionSortKey,
+      submissionSortDir,
+      key,
+      "index",
+    );
+    setSubmissionSortKey(next.key);
+    setSubmissionSortDir(next.direction);
   };
 
   const normalizedSubmissionQuery = submissionSearch.trim().toLowerCase();
+  const isSearchActive = normalizedSubmissionQuery.length > 0;
+  const isCustomSort = !(
+    submissionSortKey === "index" && submissionSortDir === "asc"
+  );
+  const reorderBlockedReason =
+    isSearchActive || isCustomSort
+      ? "Clear search and sort to reorder submissions."
+      : undefined;
+
   const sortedSubmissionRows = snapshot.items
-    .map((item, index) => ({ item, originalIndex: index + 1 }))
+    .map((item, index) => ({ item, index, originalIndex: index + 1 }))
     .filter(
       ({ item }) =>
-        normalizedSubmissionQuery.length === 0 ||
+        !isSearchActive ||
         item.id.toLowerCase().includes(normalizedSubmissionQuery) ||
         item.name.toLowerCase().includes(normalizedSubmissionQuery) ||
         item.tag.toLowerCase().includes(normalizedSubmissionQuery),
     );
-  if (!(submissionSortKey === "index" && submissionSortDir === "asc")) {
+  if (isCustomSort) {
     const factor = submissionSortDir === "asc" ? 1 : -1;
     sortedSubmissionRows.sort((left, right) => {
       if (submissionSortKey === "index") {
@@ -343,19 +335,6 @@ export function ManageSubmissionsTab({
     editingItem !== null &&
     snapshot.locks.some((lock) => lock.itemId === editingItem.id);
 
-  const addHasLengthError =
-    newItemId.length > MAX_ITEM_ID_LENGTH ||
-    newItemName.length > MAX_ITEM_NAME_LENGTH ||
-    newItemEmail.length > MAX_ITEM_EMAIL_LENGTH ||
-    newItemTag.length > MAX_ITEM_TAG_LENGTH ||
-    newItemUrl.length > MAX_EXTERNAL_URL_LENGTH;
-
-  const editHasLengthError =
-    editName.length > MAX_ITEM_NAME_LENGTH ||
-    editEmail.length > MAX_ITEM_EMAIL_LENGTH ||
-    editTag.length > MAX_ITEM_TAG_LENGTH ||
-    editUrl.length > MAX_EXTERNAL_URL_LENGTH;
-
   const deletingReviewCount =
     deletingItem !== null
       ? snapshot.grades.filter((grade) => grade.itemId === deletingItem.id)
@@ -364,30 +343,28 @@ export function ManageSubmissionsTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <input
-          type="search"
-          placeholder="Search..."
-          aria-label="Search managed submissions"
-          className="input input-bordered input-xs w-56"
-          value={submissionSearch}
-          onChange={(event) => {
-            setSubmissionSearch(event.target.value);
-          }}
-        />
-        <button
-          type="button"
-          className="btn btn-xs btn-primary"
-          disabled={isBusy}
-          onClick={() => {
+      <TableToolbar
+        addButton={{
+          onClick: () => {
             onClearFeedback();
             setAddError(null);
             setAddDialogOpen(true);
-          }}
-        >
-          Add
-        </button>
-      </div>
+          },
+          disabled: isBusy || !isGradingLocked,
+          title: !isGradingLocked ? ADD_LOCKED_TOOLTIP : undefined,
+        }}
+        search={{
+          value: submissionSearch,
+          onChange: setSubmissionSearch,
+          ariaLabel: "Search managed submissions",
+        }}
+        refresh={{
+          onClick: () => {
+            void handleRefresh();
+          },
+          isRefreshing,
+        }}
+      />
 
       <div className="overflow-x-auto bg-base-100 rounded-xl border border-base-300">
         <table className="table table-sm w-full">
@@ -423,7 +400,9 @@ export function ManageSubmissionsTab({
                 onToggle={handleSubmissionSortToggle}
               />
               <th scope="col">Media</th>
-              <th scope="col">Lock</th>
+              <th scope="col" className="text-center">
+                Lock
+              </th>
               <th scope="col" className="text-right">
                 Action
               </th>
@@ -437,13 +416,11 @@ export function ManageSubmissionsTab({
                 </td>
               </tr>
             )}
-            {sortedSubmissionRows.map(({ item, originalIndex }) => {
+            {sortedSubmissionRows.map(({ item, index, originalIndex }) => {
               const activeLock = snapshot.locks.find(
                 (lock) => lock.itemId === item.id,
               );
               const isDisqualified = item.disqualified === true;
-              const isGradingLocked =
-                snapshot.config.rules.gradingLocked === true;
               const deleteBlocked =
                 !isGradingLocked ||
                 (!isConcurrentMode && activeLock !== undefined);
@@ -465,65 +442,55 @@ export function ManageSubmissionsTab({
                     {originalIndex}
                   </td>
                   <td className="font-mono text-xs">{item.id}</td>
-                  <td className="font-medium">
-                    <div className="flex items-center gap-1.5">
-                      <span>{item.name}</span>
-                      {isDisqualified && (
-                        <span
-                          className="badge badge-error badge-xs"
-                          title={item.disqualifiedReason}
-                        >
-                          Disqualified
-                        </span>
-                      )}
-                    </div>
-                  </td>
+                  <td className="font-medium">{item.name}</td>
                   <td>{item.tag || "-"}</td>
                   <td className="text-xs font-mono">
                     {item.media?.fileName ??
                       (item.externalUrl.length > 0 ? "Link" : "None")}
                   </td>
-                  <td className="text-xs">
+                  <td className="text-center text-xs">
                     {activeLock !== undefined ? activeLock.judgeName : "-"}
                   </td>
-                  <td className="text-right">
+                  <td className="text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1.5">
+                      <DisqualifyToggleButton
+                        isDisqualified={isDisqualified}
+                        disabled={isBusy}
+                        onClick={() => {
+                          onClearFeedback();
+                          if (isDisqualified) {
+                            setRestoreItem(item);
+                            return;
+                          }
+                          setDisqualifyError(null);
+                          setDisqualifyItem(item);
+                        }}
+                      />
+                      <ReorderButtons
+                        itemLabel={item.name}
+                        isFirst={index === 0}
+                        isLast={index === snapshot.items.length - 1}
+                        disabled={isBusy}
+                        blockedReason={reorderBlockedReason}
+                        onMoveUp={() => {
+                          void handleMoveSubmission(index, -1);
+                        }}
+                        onMoveDown={() => {
+                          void handleMoveSubmission(index, 1);
+                        }}
+                      />
                       <button
                         type="button"
                         className="btn btn-xs btn-outline"
                         disabled={isBusy}
                         onClick={() => {
-                          openEditModal(item);
+                          onClearFeedback();
+                          setEditError(null);
+                          setEditingItem(item);
                         }}
                       >
                         Edit
                       </button>
-                      {isDisqualified ? (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-outline"
-                          disabled={isBusy}
-                          onClick={() => {
-                            onClearFeedback();
-                            setRestoreItem(item);
-                          }}
-                        >
-                          Restore
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-outline btn-error"
-                          disabled={isBusy}
-                          onClick={() => {
-                            onClearFeedback();
-                            setDisqualifyError(null);
-                            setDisqualifyItem(item);
-                          }}
-                        >
-                          Disqualify
-                        </button>
-                      )}
                       <TooltipWrapper
                         text={deleteTitle}
                         focusable={isBusy || deleteBlocked}
@@ -550,354 +517,75 @@ export function ManageSubmissionsTab({
         </table>
       </div>
 
-      <ModalDialog
+      <SubmissionFormModal
         open={addDialogOpen}
+        mode="add"
         title="Add Submission"
+        idPrefix="add-item"
+        initialValues={{
+          id: "",
+          name: "",
+          email: "",
+          tag: "",
+          externalUrl: "",
+        }}
+        isBusy={isBusy}
+        externalError={addError}
         onClose={() => {
           setAddDialogOpen(false);
           setAddError(null);
-          setNewItemFile(null);
         }}
-      >
-        <form
-          onSubmit={(event) => void handleAddSubmission(event)}
-          className="space-y-3"
-        >
-          {addError !== null && (
-            <div role="alert" className="alert alert-error text-xs">
-              <span>{addError}</span>
-            </div>
-          )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="form-control">
-              <FormFieldHeader
-                htmlFor="add-item-id"
-                label="ID"
-                required
-                count={{
-                  current: newItemId.length,
-                  max: MAX_ITEM_ID_LENGTH,
-                }}
-              />
-              <input
-                id="add-item-id"
-                type="text"
-                className={`input input-bordered input-sm w-full ${
-                  newItemId.length > MAX_ITEM_ID_LENGTH ? "input-error" : ""
-                }`}
-                value={newItemId}
-                onChange={(event) => {
-                  setNewItemId(event.target.value);
-                }}
-                required
-              />
-            </div>
-            <div className="form-control">
-              <FormFieldHeader
-                htmlFor="add-item-name"
-                label="Name"
-                required
-                count={{
-                  current: newItemName.length,
-                  max: MAX_ITEM_NAME_LENGTH,
-                }}
-              />
-              <input
-                id="add-item-name"
-                type="text"
-                className={`input input-bordered input-sm w-full ${
-                  newItemName.length > MAX_ITEM_NAME_LENGTH ? "input-error" : ""
-                }`}
-                value={newItemName}
-                onChange={(event) => {
-                  setNewItemName(event.target.value);
-                }}
-                required
-              />
-            </div>
-            <div className="form-control">
-              <FormFieldHeader
-                htmlFor="add-item-email"
-                label="Email"
-                count={{
-                  current: newItemEmail.length,
-                  max: MAX_ITEM_EMAIL_LENGTH,
-                }}
-              />
-              <input
-                id="add-item-email"
-                type="email"
-                className={`input input-bordered input-sm w-full ${
-                  newItemEmail.length > MAX_ITEM_EMAIL_LENGTH
-                    ? "input-error"
-                    : ""
-                }`}
-                value={newItemEmail}
-                onChange={(event) => {
-                  setNewItemEmail(event.target.value);
-                }}
-              />
-            </div>
-            <div className="form-control">
-              <FormFieldHeader
-                htmlFor="add-item-tag"
-                label="Tag"
-                count={{
-                  current: newItemTag.length,
-                  max: MAX_ITEM_TAG_LENGTH,
-                }}
-              />
-              <input
-                id="add-item-tag"
-                type="text"
-                className={`input input-bordered input-sm w-full ${
-                  newItemTag.length > MAX_ITEM_TAG_LENGTH ? "input-error" : ""
-                }`}
-                value={newItemTag}
-                onChange={(event) => {
-                  setNewItemTag(event.target.value);
-                }}
-              />
-            </div>
-          </div>
-          <div className="form-control">
-            <FormFieldHeader
-              htmlFor="add-item-url"
-              label="External Link"
-              count={{
-                current: newItemUrl.length,
-                max: MAX_EXTERNAL_URL_LENGTH,
-              }}
-            />
-            <input
-              id="add-item-url"
-              type="url"
-              className={`input input-bordered input-sm w-full ${
-                newItemUrl.length > MAX_EXTERNAL_URL_LENGTH ? "input-error" : ""
-              }`}
-              value={newItemUrl}
-              onChange={(event) => {
-                setNewItemUrl(event.target.value);
-              }}
-            />
-          </div>
-          <div className="form-control">
-            <FormFieldHeader htmlFor="add-item-file" label="Attachment" />
-            <input
-              ref={addFileInputRef}
-              id="add-item-file"
-              type="file"
-              className="hidden"
-              onChange={(event) => {
-                setNewItemFile(event.target.files?.[0] ?? null);
-              }}
-            />
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-100 px-3 py-2">
-              <span className="text-xs font-mono truncate opacity-75">
-                {newItemFile?.name ?? "No file"}
-              </span>
-              <button
-                type="button"
-                className="btn btn-xs btn-outline shrink-0"
-                onClick={() => {
-                  addFileInputRef.current?.click();
-                }}
-              >
-                {newItemFile !== null ? "Replace" : "Attach"}
-              </button>
-            </div>
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              onClick={() => {
-                setAddDialogOpen(false);
-                setNewItemFile(null);
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-sm btn-primary"
-              disabled={isBusy || addHasLengthError}
-            >
-              Add
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
+        onSubmit={handleAddSubmission}
+      />
 
-      <ModalDialog
+      <SubmissionFormModal
         open={editingItem !== null}
+        mode="edit"
         title={editingItem !== null ? `Edit ${editingItem.id}` : "Edit Item"}
+        idPrefix="edit-item"
+        showIdField={false}
+        initialValues={
+          editingItem !== null
+            ? {
+                id: editingItem.id,
+                name: editingItem.name,
+                email: editingItem.email,
+                tag: editingItem.tag,
+                externalUrl: editingItem.externalUrl,
+                existingFileName: editingItem.media?.fileName,
+              }
+            : {
+                id: "",
+                name: "",
+                email: "",
+                tag: "",
+                externalUrl: "",
+              }
+        }
+        lockedWarning={
+          editingItemLocked
+            ? "This submission is currently locked by a judge. Saving changes will update its metadata and media immediately."
+            : undefined
+        }
+        isBusy={isBusy}
+        externalError={editError}
         onClose={() => {
           setEditingItem(null);
           setEditError(null);
-          setEditFile(null);
         }}
-      >
-        <form
-          onSubmit={(event) => void handleSaveEditedSubmission(event)}
-          className="space-y-3"
-        >
-          {editError !== null && (
-            <div role="alert" className="alert alert-error text-xs">
-              <span>{editError}</span>
-            </div>
-          )}
-          <div className="form-control">
-            <FormFieldHeader
-              htmlFor="edit-item-name"
-              label="Name"
-              required
-              count={{
-                current: editName.length,
-                max: MAX_ITEM_NAME_LENGTH,
-              }}
-            />
-            <input
-              id="edit-item-name"
-              type="text"
-              className={`input input-bordered input-sm w-full ${
-                editName.length > MAX_ITEM_NAME_LENGTH ? "input-error" : ""
-              }`}
-              value={editName}
-              onChange={(event) => {
-                setEditName(event.target.value);
-              }}
-              required
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="form-control">
-              <FormFieldHeader
-                htmlFor="edit-item-email"
-                label="Email"
-                count={{
-                  current: editEmail.length,
-                  max: MAX_ITEM_EMAIL_LENGTH,
-                }}
-              />
-              <input
-                id="edit-item-email"
-                type="email"
-                className={`input input-bordered input-sm w-full ${
-                  editEmail.length > MAX_ITEM_EMAIL_LENGTH ? "input-error" : ""
-                }`}
-                value={editEmail}
-                onChange={(event) => {
-                  setEditEmail(event.target.value);
-                }}
-              />
-            </div>
-            <div className="form-control">
-              <FormFieldHeader
-                htmlFor="edit-item-tag"
-                label="Tag"
-                count={{
-                  current: editTag.length,
-                  max: MAX_ITEM_TAG_LENGTH,
-                }}
-              />
-              <input
-                id="edit-item-tag"
-                type="text"
-                className={`input input-bordered input-sm w-full ${
-                  editTag.length > MAX_ITEM_TAG_LENGTH ? "input-error" : ""
-                }`}
-                value={editTag}
-                onChange={(event) => {
-                  setEditTag(event.target.value);
-                }}
-              />
-            </div>
-          </div>
-          <div className="form-control">
-            <FormFieldHeader
-              htmlFor="edit-item-url"
-              label="External Link"
-              count={{
-                current: editUrl.length,
-                max: MAX_EXTERNAL_URL_LENGTH,
-              }}
-            />
-            <input
-              id="edit-item-url"
-              type="url"
-              className={`input input-bordered input-sm w-full ${
-                editUrl.length > MAX_EXTERNAL_URL_LENGTH ? "input-error" : ""
-              }`}
-              value={editUrl}
-              onChange={(event) => {
-                setEditUrl(event.target.value);
-              }}
-            />
-          </div>
-          <div className="form-control">
-            <FormFieldHeader htmlFor="edit-item-file" label="Attachment" />
-            <input
-              ref={editFileInputRef}
-              id="edit-item-file"
-              type="file"
-              className="hidden"
-              disabled={editingItemLocked}
-              onChange={(event) => {
-                setEditFile(event.target.files?.[0] ?? null);
-              }}
-            />
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-100 px-3 py-2">
-              <span className="text-xs font-mono truncate opacity-75">
-                {editFile?.name ?? editingItem?.media?.fileName ?? "No file"}
-              </span>
-              <button
-                type="button"
-                className="btn btn-xs btn-outline shrink-0"
-                disabled={editingItemLocked}
-                onClick={() => {
-                  editFileInputRef.current?.click();
-                }}
-              >
-                {editFile !== null || editingItem?.media !== null
-                  ? "Replace"
-                  : "Attach"}
-              </button>
-            </div>
-            {editingItemLocked && (
-              <p className="text-xs text-warning mt-1">
-                Unlock this item before replacing its attached file.
-              </p>
-            )}
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              onClick={() => {
-                setEditingItem(null);
-                setEditFile(null);
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-sm btn-primary"
-              disabled={isBusy || editHasLengthError}
-            >
-              {isBusy ? "Saving..." : "Save"}
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
+        onSubmit={handleSaveEditedSubmission}
+      />
 
       <ConfirmDialog
         open={deletingItem !== null}
         title="Delete Submission"
         message={
           deletingItem !== null
-            ? `Permanently delete submission "${deletingItem.name}" (${deletingItem.id}) and ${String(deletingReviewCount)} existing ${deletingReviewCount === 1 ? "review" : "reviews"}?`
+            ? `Delete submission "${deletingItem.name}" (${deletingItem.id})? ${
+                deletingReviewCount > 0
+                  ? `${String(deletingReviewCount)} existing ${deletingReviewCount === 1 ? "review" : "reviews"} will also be permanently deleted.`
+                  : "This action cannot be undone."
+              }`
             : ""
         }
         confirmLabel="Delete"
