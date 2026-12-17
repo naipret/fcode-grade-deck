@@ -15,10 +15,7 @@ import {
   MAX_ROOM_ID_LENGTH,
   MAX_ROOM_TITLE_LENGTH,
 } from "../src/config/AppLimits";
-import {
-  filterSnapshotForViewer,
-  resolveJudgeKey,
-} from "../src/controller/ScoringEngine";
+import { filterSnapshotForViewer } from "../src/controller/ScoringEngine";
 import {
   RoomRulesSchema,
   RubricRescaleModeSchema,
@@ -749,15 +746,10 @@ export class LocalServer {
         const body = z
           .object({ judgeKey: z.string().trim().min(1) })
           .parse(await readBoundedJson(c));
-        const callerJudgeKey = resolveJudgeKey({
-          judgeId: session.judgeId,
-          judgeName: session.judgeName,
-        });
         const snapshot = this.repository.deleteJudge(
           roomId,
           body.judgeKey,
           session.isHost,
-          callerJudgeKey,
         );
         this.broadcastRoomUpdate(roomId, "locks_delta", {
           locks: snapshot.locks,

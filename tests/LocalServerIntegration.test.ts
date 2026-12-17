@@ -1668,14 +1668,29 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     await hostTransport.updateRules({ ...rules, gradingLocked: true });
 
     await expect(judgeBTransport.deleteJudge("judge-a-id")).rejects.toThrow();
-    await expect(hostTransport.deleteJudge("host-id-1")).rejects.toThrow(
-      "You cannot delete your own judge data.",
-    );
 
     const afterDelete = await hostTransport.deleteJudge("judge-a-id");
     expect(afterDelete.grades).toHaveLength(1);
     expect(afterDelete.grades[0]?.judgeId).toBe("judge-b-id");
     expect(afterDelete.locks).toHaveLength(0);
+
+    await hostTransport.updateRules({ ...rules, gradingLocked: false });
+    await hostTransport.submitGrade({
+      itemId: "J-1",
+      judgeName: "Host",
+      judgeId: "host-id-1",
+      scores: { "criterion-1": 95 },
+      comment: "Host review",
+    });
+    await hostTransport.acquireLock("J-2", "Host", "host-id-1");
+    await hostTransport.updateRules({ ...rules, gradingLocked: true });
+
+    const afterHostSelfDelete = await hostTransport.deleteJudge("host-id-1");
+    expect(
+      afterHostSelfDelete.grades.some((g) => g.judgeId === "host-id-1"),
+    ).toBe(false);
+    expect(afterHostSelfDelete.locks).toHaveLength(0);
+    expect(afterHostSelfDelete.grades).toHaveLength(1);
 
     const judgeCTransport = new HttpRoomTransport({ baseUrl });
     await judgeCTransport.joinRoom({

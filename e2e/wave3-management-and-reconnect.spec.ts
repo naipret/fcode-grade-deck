@@ -1338,7 +1338,38 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       const hostRow = page.locator("tbody tr", { hasText: "Boost Host" });
       await expect(
         hostRow.getByRole("button", { name: "Delete", exact: true }),
-      ).toBeDisabled();
+      ).toHaveAttribute(
+        "title",
+        "This judge has no reviews or active locks to delete.",
+      );
+      await page.getByRole("button", { name: "Unlock Grading" }).click();
+      await page
+        .getByRole("button", { name: "Dashboard", exact: true })
+        .click();
+      await openItemGrading(page, "DUP-2");
+      await page.getByLabel("Quality", { exact: true }).fill("7");
+      await page.getByLabel("Quality (2)", { exact: true }).fill("7");
+      await page.getByLabel("Clarity", { exact: true }).fill("7");
+      await page.getByRole("button", { name: "Save" }).click();
+      await page.getByRole("button", { name: "Manage", exact: true }).click();
+      await page.getByRole("button", { name: "Lock Grading" }).click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Lock Grading" })
+        .click();
+      await expect(
+        hostRow.getByRole("button", { name: "Delete", exact: true }),
+      ).toBeEnabled();
+      await hostRow
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+      const delHostDialog = page.locator("dialog[open]");
+      await delHostDialog
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+      await expect(delHostDialog).toHaveCount(0);
+      await expect(hostRow).toContainText("ONLN");
+      await expect(hostRow.locator("td").nth(4)).toHaveText("0");
 
       await page
         .locator("tbody tr", { hasText: "JudgeOffline" })

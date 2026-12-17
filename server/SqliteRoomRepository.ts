@@ -705,7 +705,6 @@ export class SqliteRoomRepository {
     roomId: string,
     judgeKey: string,
     isHost: boolean,
-    callerJudgeKey?: string,
   ): RoomSnapshot {
     if (!isHost) {
       throw new Error("Host permissions required to delete judge data.");
@@ -713,9 +712,6 @@ export class SqliteRoomRepository {
     const normalizedKey = judgeKey.trim().toLowerCase();
     if (normalizedKey.length === 0) {
       throw new Error("Judge key is required.");
-    }
-    if (callerJudgeKey?.trim().toLowerCase() === normalizedKey) {
-      throw new Error("You cannot delete your own judge data.");
     }
     this.runInTransaction(() => {
       const roomRow = this.db

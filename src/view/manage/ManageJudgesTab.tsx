@@ -68,7 +68,6 @@ export function ManageJudgesTab({
   );
 
   const isGradingLocked = snapshot.config.rules.gradingLocked === true;
-  const currentViewerKey = resolveJudgeKey({ judgeId, judgeName });
   const showActionColumn = !isConcurrentMode || isHost;
 
   const handleRefresh = async (): Promise<void> => {
@@ -257,18 +256,15 @@ export function ManageJudgesTab({
               </tr>
             )}
             {sortedJudgeRows.map((row, index) => {
-              const isSelf = row.key === currentViewerKey;
               const hasDeletableData =
                 row.gradedCount > 0 || row.activeLockItemId !== undefined;
               const deleteDisabled =
-                isBusy || !isGradingLocked || isSelf || !hasDeletableData;
+                isBusy || !isGradingLocked || !hasDeletableData;
               const deleteTitle = !isGradingLocked
                 ? DELETE_JUDGE_LOCKED_TOOLTIP
-                : isSelf
-                  ? "You cannot delete your own judge data."
-                  : !hasDeletableData
-                    ? "This judge has no reviews or active locks to delete."
-                    : undefined;
+                : !hasDeletableData
+                  ? "This judge has no reviews or active locks to delete."
+                  : undefined;
               return (
                 <tr key={row.key} className="hover:bg-base-200/60">
                   <td className="font-mono text-xs opacity-70 tabular-nums">

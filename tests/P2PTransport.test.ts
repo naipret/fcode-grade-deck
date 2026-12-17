@@ -1138,14 +1138,29 @@ describe("P2PRoomTransport", () => {
     await hostTransport.updateRules({ ...rules, gradingLocked: true });
 
     await expect(peerB.deleteJudge("peer-a-id")).rejects.toThrow();
-    await expect(hostTransport.deleteJudge("p2p-host-id")).rejects.toThrow(
-      "You cannot delete your own judge data.",
-    );
 
     const hostSnap = await hostTransport.deleteJudge("peer-a-id");
     expect(hostSnap.grades).toHaveLength(1);
     expect(hostSnap.grades[0]?.judgeId).toBe("peer-b-id");
     expect(hostSnap.locks).toHaveLength(0);
+
+    await hostTransport.updateRules({ ...rules, gradingLocked: false });
+    await hostTransport.submitGrade({
+      itemId: "PJ-1",
+      judgeName: "Host",
+      judgeId: "p2p-host-id",
+      scores: { "criterion-1": 92 },
+      comment: "Host review",
+    });
+    await hostTransport.acquireLock("PJ-2", "Host", "p2p-host-id");
+    await hostTransport.updateRules({ ...rules, gradingLocked: true });
+
+    const afterHostSelfDelete = await hostTransport.deleteJudge("p2p-host-id");
+    expect(
+      afterHostSelfDelete.grades.some((g) => g.judgeId === "p2p-host-id"),
+    ).toBe(false);
+    expect(afterHostSelfDelete.locks).toHaveLength(0);
+    expect(afterHostSelfDelete.grades).toHaveLength(1);
 
     const peerBSnap = await peerB.getSnapshot();
     expect(peerBSnap.grades).toHaveLength(1);

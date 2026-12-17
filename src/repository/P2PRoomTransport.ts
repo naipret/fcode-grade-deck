@@ -811,13 +811,6 @@ export class P2PRoomTransport implements IRoomTransport {
     if (normalizedKey.length === 0) {
       throw new Error("Judge key is required.");
     }
-    const hostKey = resolveJudgeKey({
-      judgeId: this.hostJudgeId ?? undefined,
-      judgeName: current.config.hostName,
-    });
-    if (normalizedKey === hostKey) {
-      throw new Error("You cannot delete your own judge data.");
-    }
     current.grades = current.grades.filter(
       (grade) => resolveJudgeKey(grade) !== normalizedKey,
     );
