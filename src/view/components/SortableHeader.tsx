@@ -16,6 +16,7 @@ export interface SortableHeaderProps<K extends string> {
   activeKey: K;
   direction: SortDirection;
   onToggle: (key: K) => void;
+  align?: "left" | "center" | "right";
   className?: string;
   helpText?: string;
 }
@@ -23,7 +24,7 @@ export interface SortableHeaderProps<K extends string> {
 /**
  * Renders an accessible sortable table column header with aria-sort state.
  *
- * @param props column label, sort key, active sort state, and toggle callback
+ * @param props column label, sort key, active sort state, alignment, and toggle callback
  * @returns table header cell with interactive sort button
  */
 export function SortableHeader<K extends string>({
@@ -32,6 +33,7 @@ export function SortableHeader<K extends string>({
   activeKey,
   direction,
   onToggle,
+  align = "left",
   className,
   helpText,
 }: SortableHeaderProps<K>): ReactElement {
@@ -41,9 +43,16 @@ export function SortableHeader<K extends string>({
       ? "ascending"
       : "descending"
     : "none";
+  const alignClass =
+    align === "center" ? "text-center" : align === "right" ? "text-right" : "";
+  const combinedClass = [alignClass, className].filter(Boolean).join(" ");
 
   return (
-    <th scope="col" aria-sort={ariaSort} className={className}>
+    <th
+      scope="col"
+      aria-sort={ariaSort}
+      className={combinedClass.length > 0 ? combinedClass : undefined}
+    >
       <span className="inline-flex items-center gap-1">
         <button
           type="button"

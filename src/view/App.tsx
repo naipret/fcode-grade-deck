@@ -23,6 +23,7 @@ import {
   SunIcon,
 } from "./components/Icons";
 import { ModalDialog } from "./components/ModalDialog";
+import { RoleBadge } from "./components/StatusBadge";
 import {
   getResolvedColorScheme,
   subscribeColorSchemeChanges,
@@ -369,13 +370,7 @@ export function App(): ReactElement {
                 <span className="hidden sm:inline-flex rounded-md font-mono text-xs bg-base-200 border border-base-300 px-2.5 py-0.5 text-base-content/80 shrink-0 tabular-nums">
                   {route.roomId}
                 </span>
-                <span
-                  className={`badge badge-sm shrink-0 ${
-                    isHost ? "badge-secondary" : "badge-outline"
-                  }`}
-                >
-                  {isHost ? "Host" : "Judge"}
-                </span>
+                <RoleBadge isHost={isHost} size="sm" />
               </>
             )}
           </div>
