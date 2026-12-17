@@ -181,6 +181,7 @@ describe("P2PRoomTransport", () => {
       name: "room",
       roomId: "test-room",
       section: "dashboard",
+      rawQuery: `cfg=${encoded}`,
       networkConfig: config,
     });
     expect(
@@ -409,14 +410,9 @@ describe("P2PRoomTransport", () => {
         ?.totalScore,
     ).toBe(82);
 
-    await expect(
-      hostTransport.deleteGrade("SUB-1", "SUB-1:judge-one-id"),
-    ).rejects.toThrow(/Lock grading/i);
-    await hostTransport.updateRules({ ...rules, gradingLocked: true });
     await hostTransport.deleteGrade("SUB-1", "SUB-1:judge-one-id");
     const afterDelete = await hostTransport.getSnapshot();
     expect(afterDelete.grades).toHaveLength(3);
-    await hostTransport.updateRules({ ...rules, gradingLocked: false });
 
     await expect(
       judgeTwo.authenticateHost("host-secret-password"),

@@ -367,23 +367,11 @@ describe("LocalServer and HttpRoomTransport integration", () => {
     );
     expect(judgeForceUnlock.status).toBe(403);
 
-    await expect(
-      hostTransport.deleteGrade("CAND-01", "CAND-01:judgealpha"),
-    ).rejects.toThrow(/Lock grading/i);
-    const currentBeforeDelete = await hostTransport.getSnapshot();
-    await hostTransport.updateRules({
-      ...currentBeforeDelete.config.rules,
-      gradingLocked: true,
-    });
     const afterDelete = await hostTransport.deleteGrade(
       "CAND-01",
       "CAND-01:judgealpha",
     );
     expect(afterDelete.grades).toHaveLength(1);
-    await hostTransport.updateRules({
-      ...afterDelete.config.rules,
-      gradingLocked: false,
-    });
 
     const backup = await hostTransport.exportBackup();
     expect(backup.config.roomId).toBe("http-room-1");
@@ -1256,14 +1244,44 @@ describe("LocalServer and HttpRoomTransport integration", () => {
       comment: "Before rescale",
     });
 
+    const textEditedUnlocked = await hostTransport.updateRubric({
+      ...created.config.rubric,
+      criteria: created.config.rubric.criteria.map((criterion) => ({
+        ...criterion,
+        name: "Clarified Unlocked Name",
+      })),
+    });
+    expect(textEditedUnlocked.config.rubric.criteria[0]?.name).toBe(
+      "Clarified Unlocked Name",
+    );
+
     await expect(
       hostTransport.updateRubric({
         ...created.config.rubric,
         criteria: created.config.rubric.criteria.map((criterion) => ({
           ...criterion,
-          name: "Should Fail Unlocked",
+          maxScore: 20,
         })),
       }),
+    ).rejects.toThrow(/Lock grading/i);
+
+    await expect(
+      hostTransport.updateItems(
+        [
+          ...textEditedUnlocked.items,
+          {
+            id: "W3-NEW",
+            name: "Blocked While Unlocked",
+            email: "",
+            tag: "",
+            externalUrl: "",
+            fileReference: "",
+            metadata: {},
+            media: null,
+          },
+        ],
+        [],
+      ),
     ).rejects.toThrow(/Lock grading/i);
 
     await hostTransport.updateRules({

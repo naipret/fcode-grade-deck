@@ -3,6 +3,8 @@ import {
   computeGlobalDiff,
   computeItemDiff,
   isItemDiffFlagged,
+  shouldHighlightAlertRow,
+  shouldHighlightDiffRow,
 } from "../src/controller/DiffEngine";
 import {
   aggregateScores,
@@ -18,6 +20,8 @@ import {
   hasRequiredComment,
   isPassScore,
   reconcileGradesForRubricUpdate,
+  requiresGradingLockForItemsUpdate,
+  requiresGradingLockForRubricUpdate,
   resolveJudgeKey,
   sanitizeCriterionComments,
   validateGradeScores,
@@ -773,5 +777,188 @@ describe("DiffEngine", () => {
     );
     expect(nonNegativeReconciled[0]?.scores.c1).toBe(0);
     expect(nonNegativeReconciled[0]?.totalScore).toBe(0);
+  });
+
+  it("enforces symmetric grading lock checks for rubric and submission mutations", () => {
+    const textEdited: Rubric = {
+      ...SYNTHETIC_RUBRIC,
+      criteria: SYNTHETIC_RUBRIC.criteria.map((criterion) => ({
+        ...criterion,
+        name: `${criterion.name} (Clarified)`,
+        notes: "Updated wording",
+      })),
+    };
+    const reordered: Rubric = {
+      ...SYNTHETIC_RUBRIC,
+      criteria: [...SYNTHETIC_RUBRIC.criteria].reverse(),
+    };
+    const withAddedCriterion: Rubric = {
+      ...SYNTHETIC_RUBRIC,
+      criteria: [
+        ...SYNTHETIC_RUBRIC.criteria,
+        {
+          id: "c4",
+          category: "Bonus",
+          name: "Innovation",
+          description: "",
+          notes: "",
+          minScore: 0,
+          maxScore: 10,
+        },
+      ],
+    };
+    const withDeletedCriterion: Rubric = {
+      ...SYNTHETIC_RUBRIC,
+      criteria: SYNTHETIC_RUBRIC.criteria.slice(0, 2),
+    };
+    const withChangedBounds: Rubric = {
+      ...SYNTHETIC_RUBRIC,
+      criteria: SYNTHETIC_RUBRIC.criteria.map((criterion, index) =>
+        index === 0 ? { ...criterion, maxScore: 80 } : criterion,
+      ),
+    };
+
+    expect(
+      requiresGradingLockForRubricUpdate(SYNTHETIC_RUBRIC, textEdited),
+    ).toBe(false);
+    expect(
+      requiresGradingLockForRubricUpdate(SYNTHETIC_RUBRIC, reordered),
+    ).toBe(false);
+    expect(
+      requiresGradingLockForRubricUpdate(SYNTHETIC_RUBRIC, withAddedCriterion),
+    ).toBe(true);
+    expect(
+      requiresGradingLockForRubricUpdate(
+        SYNTHETIC_RUBRIC,
+        withDeletedCriterion,
+      ),
+    ).toBe(true);
+    expect(
+      requiresGradingLockForRubricUpdate(SYNTHETIC_RUBRIC, withChangedBounds),
+    ).toBe(true);
+
+    const itemA: SubmissionItem = {
+      id: "A",
+      name: "Alpha",
+      email: "",
+      tag: "",
+      externalUrl: "",
+      fileReference: "",
+      metadata: {},
+      media: null,
+    };
+    const itemB: SubmissionItem = {
+      id: "B",
+      name: "Beta",
+      email: "",
+      tag: "",
+      externalUrl: "",
+      fileReference: "",
+      metadata: {},
+      media: null,
+    };
+    const itemC: SubmissionItem = {
+      id: "C",
+      name: "Gamma",
+      email: "",
+      tag: "",
+      externalUrl: "",
+      fileReference: "",
+      metadata: {},
+      media: null,
+    };
+    expect(
+      requiresGradingLockForItemsUpdate([itemA, itemB], [itemB, itemA]),
+    ).toBe(false);
+    expect(
+      requiresGradingLockForItemsUpdate(
+        [itemA, itemB],
+        [{ ...itemA, name: "Alpha Renamed" }, itemB],
+      ),
+    ).toBe(false);
+    expect(
+      requiresGradingLockForItemsUpdate([itemA, itemB], [itemA, itemB, itemC]),
+    ).toBe(true);
+    expect(requiresGradingLockForItemsUpdate([itemA, itemB], [itemA])).toBe(
+      true,
+    );
+  });
+
+  it("evaluates shared diff and alert row highlight rules consistently", () => {
+    const baseRules = createDefaultRoomRules();
+    const item: SubmissionItem = {
+      id: "ITEM-HL",
+      name: "Highlight Item",
+      email: "",
+      tag: "",
+      externalUrl: "",
+      fileReference: "",
+      metadata: {},
+      media: null,
+    };
+    const criterionOnlyDiff = computeItemDiff(
+      item,
+      [
+        makeGrade("ITEM-HL", "J1", 40, 10, 0),
+        makeGrade("ITEM-HL", "J2", 20, 30, 0),
+      ],
+      SYNTHETIC_RUBRIC,
+      { ...baseRules, totalDiffThreshold: 15, criterionDiffThreshold: 10 },
+    );
+    expect(criterionOnlyDiff.hasTotalDiffWarning).toBe(false);
+    expect(criterionOnlyDiff.hasCriterionDiffWarning).toBe(true);
+
+    expect(
+      shouldHighlightDiffRow(criterionOnlyDiff, {
+        ...baseRules,
+        diffRowHighlight: "none",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHighlightDiffRow(criterionOnlyDiff, {
+        ...baseRules,
+        diffRowHighlight: "total",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHighlightDiffRow(criterionOnlyDiff, {
+        ...baseRules,
+        diffRowHighlight: "any",
+      }),
+    ).toBe(true);
+    expect(
+      shouldHighlightDiffRow(null, { ...baseRules, diffRowHighlight: "any" }),
+    ).toBe(false);
+
+    expect(
+      shouldHighlightAlertRow(true, true, {
+        ...baseRules,
+        alertRowHighlight: "none",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHighlightAlertRow(true, true, {
+        ...baseRules,
+        alertRowHighlight: "disqualified",
+      }),
+    ).toBe(true);
+    expect(
+      shouldHighlightAlertRow(false, false, {
+        ...baseRules,
+        alertRowHighlight: "disqualified",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHighlightAlertRow(false, false, {
+        ...baseRules,
+        alertRowHighlight: "fail_and_disqualified",
+      }),
+    ).toBe(true);
+    expect(
+      shouldHighlightAlertRow(false, true, {
+        ...baseRules,
+        alertRowHighlight: "fail_and_disqualified",
+      }),
+    ).toBe(false);
   });
 });
