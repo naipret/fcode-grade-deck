@@ -351,10 +351,15 @@ test.describe("Wizard and room lifecycle", () => {
       await expect(
         reimportDialog.getByRole("heading", { name: "Map Submission Columns" }),
       ).toBeVisible();
-      await reimportDialog.getByRole("button", { name: "Apply" }).click();
-      await expect(page.getByText("Imported 3 submissions.")).toBeVisible();
       await expect(
-        page.getByText("Submissions (3 items, 0 files)"),
+        reimportDialog.getByLabel("Duplicate Handling"),
+      ).toBeVisible();
+      await reimportDialog.getByRole("button", { name: "Apply" }).click();
+      await expect(
+        page.getByText("No submissions changed (3 duplicates skipped)."),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Submissions (3 items, 2 files)"),
       ).toBeVisible();
 
       await page.getByRole("button", { name: "Export", exact: true }).click();
@@ -528,8 +533,7 @@ test.describe("Wizard and room lifecycle", () => {
       await expect(csvDialog.getByRole("alert")).toHaveCount(0);
       await csvDialog.getByRole("button", { name: "Apply" }).click();
       await expect(page.getByText("Imported 1 submissions.")).toBeVisible();
-      await expect(page.locator("tbody tr").first()).toContainText("C-01");
-      await expect(page.locator("tbody tr").first()).toContainText(
+      await expect(page.locator("tbody tr", { hasText: "C-01" })).toContainText(
         "Team Orion",
       );
 

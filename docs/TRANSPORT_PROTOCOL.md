@@ -39,6 +39,7 @@ Host restore validates the host digest stored in IndexedDB and reconnects with t
 | `locks_delta`   | Host to Peers | Replaces the active lock list                                           |
 | `grade_upsert`  | Host to Peers | Broadcasts an upserted grade (omitted for other judges in Blind Mode)   |
 | `grade_delete`  | Host to Peers | Removes one grade by ID                                                 |
+| `judge_delete`  | Host to Peers | Removes all grades and active locks belonging to one judge              |
 | `rules_update`  | Host to Peers | Replaces room rules (including `gradingLocked` and `assignmentMode`)    |
 | `rubric_update` | Host to Peers | Updates rubric text fields while keeping criterion IDs and bounds fixed |
 | `items_update`  | Host to Peers | Replaces submission items                                               |
@@ -74,6 +75,7 @@ Media transfers split binaries into fixed `65536`-byte (`64 KB`) chunks via `med
 | `POST`   | `/api/rooms/:roomId/items/:itemId/unlock`          | Releases lock for judge or host override (`sendBeacon`-safe)                   |
 | `POST`   | `/api/rooms/:roomId/items/:itemId/grades`          | Performs idempotent upsert keyed by `(itemId, judgeId)`                        |
 | `DELETE` | `/api/rooms/:roomId/items/:itemId/grades/:gradeId` | Host-only grade deletion                                                       |
+| `DELETE` | `/api/rooms/:roomId/judges`                        | Host-only removal of all grades and active locks for a judge (requires lock)   |
 | `PUT`    | `/api/rooms/:roomId/items/:itemId/media`           | Host-only upload to `./data/<roomId>/media/`                                   |
 | `GET`    | `/api/rooms/:roomId/items/:itemId/media`           | Streams media bytes with HTTP `Range` (`206 Partial Content`)                  |
 | `GET`    | `/api/rooms/:roomId/backup`                        | Host-only export of portable `RoomBackup` JSON                                 |

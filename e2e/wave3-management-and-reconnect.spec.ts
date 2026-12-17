@@ -1000,4 +1000,345 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  test("verifies HomePage style consistency, Preview toggle width, unified duplicate import modes, Manage Rubric import rescale, and Manage Judges deletion", async ({
+    page,
+    browser,
+  }) => {
+    const errors = attachErrorCollectors(page);
+    const tempDir = mkdtempSync(
+      path.join(os.tmpdir(), "grade-deck-boost-e2e-"),
+    );
+    const rubricInitialCsv = path.join(tempDir, "rubric-initial.csv");
+    const rubricDupCsv = path.join(tempDir, "rubric-dup.csv");
+    const rubricRescaleCsv = path.join(tempDir, "rubric-rescale.csv");
+    const subInitialCsv = path.join(tempDir, "sub-initial.csv");
+    const subDupCsv = path.join(tempDir, "sub-dup.csv");
+
+    writeFileSync(
+      rubricInitialCsv,
+      [
+        "Category,Name,Description,Notes,Min,Max",
+        "Code,Quality,Initial quality,,0,10",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      rubricDupCsv,
+      [
+        "Category,Name,Description,Notes,Min,Max",
+        "Code,Quality,Duplicate quality,,0,10",
+        "Design,Clarity,Clear UI,,0,10",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      rubricRescaleCsv,
+      [
+        "Category,Name,Description,Notes,Min,Max",
+        "Code,Quality,Rescaled quality,,0,20",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      subInitialCsv,
+      [
+        "ID,Name,Email,Tag",
+        "DUP-1,Alpha Initial,a@example.test,Track A",
+        "DUP-2,Beta Initial,b@example.test,Track B",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      subDupCsv,
+      [
+        "ID,Name,Email,Tag",
+        "DUP-1,Alpha Updated,a2@example.test,Track A2",
+        "DUP-3,Gamma Added,g@example.test,Track C",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const onlineJudgeCtx = await browser.newContext();
+    const onlineJudgePage = await onlineJudgeCtx.newPage();
+
+    try {
+      await page.goto("/");
+      await completeJudgeNameModal(page, "Boost Host");
+
+      await expect(
+        page.getByRole("heading", { name: /Welcome, Boost Host/ }),
+      ).toHaveClass(/text-xl font-bold/);
+      await expect(
+        page.getByRole("button", { name: "Create", exact: true }),
+      ).toHaveClass(/btn-sm/);
+      await expect(
+        page.getByRole("button", { name: "Enter", exact: true }),
+      ).toHaveClass(/btn-sm/);
+      await expect(page.locator("#join-room-id")).toHaveClass(/input-sm/);
+      await expect(page.locator("#join-room-password")).toHaveClass(/input-sm/);
+
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+      await page.locator("#host-room-title").fill("Boost Verification Room");
+      await page.locator("#host-room-password").fill("boost-room-pw");
+      await page.locator("#host-host-password").fill("boost-host-pw");
+
+      const rubricFileInput = page.locator(
+        'input[type="file"][accept=".xlsx,.csv"]',
+      );
+      await rubricFileInput.setInputFiles(rubricInitialCsv);
+      const rubricDialog1 = page.locator("dialog[open]");
+      await expect(rubricDialog1.getByLabel("Duplicate Handling")).toHaveCount(
+        0,
+      );
+      await rubricDialog1
+        .getByRole("button", { name: "Apply", exact: true })
+        .click();
+      await expect(rubricDialog1).toHaveCount(0);
+
+      await rubricFileInput.setInputFiles(rubricDupCsv);
+      const rubricDialog2 = page.locator("dialog[open]");
+      const rubricDupSelect = rubricDialog2.getByLabel("Duplicate Handling");
+      await expect(rubricDupSelect).toBeVisible();
+      await rubricDupSelect.selectOption("copy");
+      await rubricDialog2
+        .getByRole("button", { name: "Apply", exact: true })
+        .click();
+      await expect(rubricDialog2).toHaveCount(0);
+      await expect(
+        page.getByText("Quality (2)", { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText("Clarity", { exact: true })).toBeVisible();
+
+      await page.getByRole("button", { name: "Next" }).click();
+      const subFileInput = page.locator(
+        'input[type="file"][accept=".xlsx,.csv"]',
+      );
+      await subFileInput.setInputFiles(subInitialCsv);
+      const subDialog1 = page.locator("dialog[open]");
+      await expect(subDialog1.getByLabel("Duplicate Handling")).toHaveCount(0);
+      await subDialog1
+        .getByRole("button", { name: "Apply", exact: true })
+        .click();
+      await expect(subDialog1).toHaveCount(0);
+
+      await subFileInput.setInputFiles(subDupCsv);
+      const subDialog2 = page.locator("dialog[open]");
+      const subDupSelect = subDialog2.getByLabel("Duplicate Handling");
+      await expect(subDupSelect).toBeVisible();
+      await subDupSelect.selectOption("overwrite");
+      await subDialog2
+        .getByRole("button", { name: "Apply", exact: true })
+        .click();
+      await expect(subDialog2).toHaveCount(0);
+      await expect(
+        page.locator("tbody tr", { hasText: "DUP-1" }),
+      ).toContainText("Alpha Updated");
+      await expect(
+        page.locator("tbody tr", { hasText: "DUP-3" }),
+      ).toBeVisible();
+
+      await page.getByRole("button", { name: "Next" }).click();
+      await page.locator("#rule-assignment").selectOption("manual");
+      await page.getByRole("button", { name: "Launch" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Boost Verification Room" }),
+      ).toBeVisible();
+
+      const hash = await page.evaluate(() => window.location.hash);
+      const roomMatch = /#\/room\/([^?]+)/.exec(hash);
+      const roomId =
+        roomMatch?.[1] !== undefined ? decodeURIComponent(roomMatch[1]) : "";
+      expect(roomId).not.toBe("");
+
+      const offlineCtx = await browser.newContext();
+      const offlinePage = await offlineCtx.newPage();
+      try {
+        await offlinePage.goto(`/#/room/${encodeURIComponent(roomId)}`);
+        await completeJudgeNameModal(offlinePage, "JudgeOffline");
+        await offlinePage.getByLabel("Room Password").fill("boost-room-pw");
+        await offlinePage
+          .getByRole("button", { name: "Join", exact: true })
+          .click();
+        await openItemGrading(offlinePage, "DUP-1");
+        await offlinePage.getByLabel("Quality", { exact: true }).fill("5");
+        await offlinePage.getByLabel("Quality (2)", { exact: true }).fill("5");
+        await offlinePage.getByLabel("Clarity", { exact: true }).fill("5");
+        await offlinePage.getByRole("button", { name: "Save" }).click();
+        await expect(
+          offlinePage.getByRole("heading", { name: "Boost Verification Room" }),
+        ).toBeVisible();
+      } finally {
+        await offlineCtx.close();
+      }
+
+      await onlineJudgePage.goto(`/#/room/${encodeURIComponent(roomId)}`);
+      await completeJudgeNameModal(onlineJudgePage, "JudgeOnline");
+      await onlineJudgePage.getByLabel("Room Password").fill("boost-room-pw");
+      await onlineJudgePage
+        .getByRole("button", { name: "Join", exact: true })
+        .click();
+      await openItemGrading(onlineJudgePage, "DUP-2");
+      await onlineJudgePage.getByLabel("Quality", { exact: true }).fill("8");
+      await onlineJudgePage
+        .getByLabel("Quality (2)", { exact: true })
+        .fill("8");
+      await onlineJudgePage.getByLabel("Clarity", { exact: true }).fill("8");
+      await onlineJudgePage.getByRole("button", { name: "Save" }).click();
+      await expect(
+        onlineJudgePage.getByRole("heading", {
+          name: "Boost Verification Room",
+        }),
+      ).toBeVisible();
+
+      await page
+        .locator("tbody tr", { hasText: "DUP-1" })
+        .getByRole("button", { name: "Compare" })
+        .click();
+      const previewBtn = page.getByRole("button", {
+        name: "Preview",
+        exact: true,
+      });
+      const previewBox = await previewBtn.boundingBox();
+      await previewBtn.click();
+      const hideBtn = page.getByRole("button", { name: "Hide", exact: true });
+      const hideBox = await hideBtn.boundingBox();
+      expect(previewBox?.width).toBeCloseTo(hideBox?.width ?? 0, 1);
+
+      await page.getByRole("button", { name: "Manage" }).click();
+
+      const offlineRow = page.locator("tbody tr", { hasText: "JudgeOffline" });
+      await expect(offlineRow).toContainText("OFFL");
+      const offlineDeleteBtn = offlineRow.getByRole("button", {
+        name: "Delete",
+        exact: true,
+      });
+      await expect(offlineDeleteBtn).toBeDisabled();
+      await expect(offlineDeleteBtn).toHaveAttribute(
+        "title",
+        "Lock grading to delete judge data.",
+      );
+
+      await page.getByRole("button", { name: "Rubric", exact: true }).click();
+      const rubricImportBtn = page.getByRole("button", {
+        name: "Import",
+        exact: true,
+      });
+      await expect(rubricImportBtn).toBeDisabled();
+      await expect(rubricImportBtn).toHaveAttribute(
+        "title",
+        "Lock grading before importing rubric criteria.",
+      );
+
+      await page.getByRole("button", { name: "Lock Grading" }).click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Lock Grading" })
+        .click();
+      await expect(rubricImportBtn).toBeEnabled();
+
+      await page
+        .locator('input[type="file"][accept=".xlsx,.csv"]')
+        .setInputFiles(rubricRescaleCsv);
+      const manageRubricDialog = page.locator("dialog[open]");
+      await manageRubricDialog
+        .getByLabel("Duplicate Handling")
+        .selectOption("overwrite");
+      await expect(
+        manageRubricDialog.getByText("Adjust Existing Scores"),
+      ).toBeVisible();
+      await manageRubricDialog.getByLabel(/Scale proportionally/).check();
+      await manageRubricDialog
+        .getByRole("button", { name: "Apply", exact: true })
+        .click();
+      await expect(manageRubricDialog).toHaveCount(0);
+      await expect(
+        page.locator("tbody tr", { hasText: "Quality" }).first(),
+      ).toContainText("0 to 20");
+
+      await page
+        .getByRole("button", { name: "Submissions", exact: true })
+        .click();
+      await page
+        .locator("tbody tr", { hasText: "DUP-1" })
+        .getByRole("button", { name: "Disq", exact: true })
+        .click();
+      const dqDialog = page.locator("dialog[open]");
+      await dqDialog.locator("textarea").fill("Late upload");
+      await dqDialog
+        .getByRole("button", { name: "Disqualify", exact: true })
+        .click();
+      await expect(dqDialog).toHaveCount(0);
+
+      await page
+        .locator('input[type="file"][accept=".xlsx,.csv"]')
+        .setInputFiles(subDupCsv);
+      const manageSubOverwriteDialog = page.locator("dialog[open]");
+      await manageSubOverwriteDialog
+        .getByLabel("Duplicate Handling")
+        .selectOption("overwrite");
+      await manageSubOverwriteDialog
+        .getByRole("button", { name: "Apply", exact: true })
+        .click();
+      await expect(manageSubOverwriteDialog).toHaveCount(0);
+      const dup1Row = page.locator("tbody tr", { hasText: "DUP-1" }).first();
+      await expect(dup1Row).toContainText("Alpha Updated");
+      await expect(
+        dup1Row.getByRole("button", { name: "Undo", exact: true }),
+      ).toBeVisible();
+
+      await page
+        .locator('input[type="file"][accept=".xlsx,.csv"]')
+        .setInputFiles(subDupCsv);
+      const manageSubCopyDialog = page.locator("dialog[open]");
+      await manageSubCopyDialog
+        .getByLabel("Duplicate Handling")
+        .selectOption("copy");
+      await manageSubCopyDialog
+        .getByRole("button", { name: "Apply", exact: true })
+        .click();
+      await expect(manageSubCopyDialog).toHaveCount(0);
+      await expect(
+        page.locator("tbody tr", { hasText: "DUP-1-2" }),
+      ).toBeVisible();
+
+      await page.getByRole("button", { name: "Judges", exact: true }).click();
+      const hostRow = page.locator("tbody tr", { hasText: "Boost Host" });
+      await expect(
+        hostRow.getByRole("button", { name: "Delete", exact: true }),
+      ).toBeDisabled();
+
+      await page
+        .locator("tbody tr", { hasText: "JudgeOffline" })
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+      const delOfflineDialog = page.locator("dialog[open]");
+      await delOfflineDialog
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+      await expect(delOfflineDialog).toHaveCount(0);
+      await expect(
+        page.locator("tbody tr", { hasText: "JudgeOffline" }),
+      ).toHaveCount(0);
+
+      const onlineRow = page.locator("tbody tr", { hasText: "JudgeOnline" });
+      await expect(onlineRow).toContainText("ONLN");
+      await onlineRow
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+      const delOnlineDialog = page.locator("dialog[open]");
+      await delOnlineDialog
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+      await expect(delOnlineDialog).toHaveCount(0);
+      await expect(onlineRow).toContainText("ONLN");
+      await expect(onlineRow.locator("td").nth(4)).toHaveText("0");
+
+      expect(errors.consoleErrors).toEqual([]);
+      expect(errors.pageErrors).toEqual([]);
+    } finally {
+      await onlineJudgeCtx.close();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

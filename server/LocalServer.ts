@@ -149,6 +149,7 @@ export interface LocalServerOptions {
   dataDir?: string;
   distDir?: string;
   nowProvider?: () => number;
+  authRateLimitMax?: number;
 }
 
 /**
@@ -177,7 +178,7 @@ export class LocalServer {
     );
     this.authService = new AuthService(this.nowProvider);
     this.rateLimiter = new AuthRateLimiter(
-      undefined,
+      options.authRateLimitMax,
       undefined,
       this.nowProvider,
     );

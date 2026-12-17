@@ -400,15 +400,21 @@ export function HostSetupWizard({
       criteria: result.criteria,
     }));
     setRubricImportSource(null);
+    const hasDuplicateHandling =
+      result.overwrittenCount > 0 ||
+      result.copiedCount > 0 ||
+      result.skippedCount > 0;
     setStatusMessage(
-      formatImportSummary({
-        nounSingular: "criterion",
-        nounPlural: "criteria",
-        addedCount: result.addedCount,
-        overwrittenCount: result.overwrittenCount,
-        copiedCount: result.copiedCount,
-        skippedCount: result.skippedCount,
-      }),
+      hasDuplicateHandling
+        ? formatImportSummary({
+            nounSingular: "criterion",
+            nounPlural: "criteria",
+            addedCount: result.addedCount,
+            overwrittenCount: result.overwrittenCount,
+            copiedCount: result.copiedCount,
+            skippedCount: result.skippedCount,
+          })
+        : `Loaded ${String(result.addedCount)} criteria from ${result.fileName}.`,
     );
   };
 
@@ -482,16 +488,24 @@ export function HostSetupWizard({
 
     setSubmissionRows(nextRows);
     setSubmissionImportSource(null);
+    const hasDuplicateHandling =
+      result.overwrittenCount > 0 ||
+      result.copiedCount > 0 ||
+      result.skippedCount > 0;
     setStatusMessage(
-      formatImportSummary({
-        nounSingular: "submission",
-        nounPlural: "submissions",
-        addedCount: result.addedCount,
-        overwrittenCount: result.overwrittenCount,
-        copiedCount: result.copiedCount,
-        skippedCount: result.skippedCount,
-        attachedFileCount,
-      }),
+      hasDuplicateHandling
+        ? formatImportSummary({
+            nounSingular: "submission",
+            nounPlural: "submissions",
+            addedCount: result.addedCount,
+            overwrittenCount: result.overwrittenCount,
+            copiedCount: result.copiedCount,
+            skippedCount: result.skippedCount,
+            attachedFileCount,
+          })
+        : attachedFileCount > 0
+          ? `Imported ${String(result.addedCount)} submissions (${String(attachedFileCount)} files attached).`
+          : `Imported ${String(result.addedCount)} submissions.`,
     );
   };
 

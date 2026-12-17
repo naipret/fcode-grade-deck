@@ -10,8 +10,20 @@ async function startCliServer(): Promise<void> {
       : DEFAULT_PORT;
   const host = process.env.HOST ?? "127.0.0.1";
   const dataDir = process.env.DATA_DIR ?? "./data";
+  const rawRateLimit = process.env.AUTH_RATE_LIMIT_MAX;
+  const authRateLimitMax =
+    rawRateLimit !== undefined &&
+    Number.isInteger(Number(rawRateLimit)) &&
+    Number(rawRateLimit) > 0
+      ? Number(rawRateLimit)
+      : undefined;
 
-  const server = new LocalServer({ port, host, dataDir });
+  const server = new LocalServer({
+    port,
+    host,
+    dataDir,
+    ...(authRateLimitMax !== undefined ? { authRateLimitMax } : {}),
+  });
   const bound = await server.start();
   process.stdout.write(
     `Local grading server listening at ${bound.baseUrl} (data directory: ${dataDir})\n`,

@@ -26,6 +26,7 @@ export default defineConfig({
       PORT: "4199",
       HOST: "127.0.0.1",
       DATA_DIR: "./data/e2e-run",
+      AUTH_RATE_LIMIT_MAX: "200",
     },
   },
 });
