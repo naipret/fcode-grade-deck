@@ -1,7 +1,8 @@
-import { useState, type ChangeEvent, type ReactElement } from "react";
+import { useState, type ChangeEvent, type ReactElement, type Ref } from "react";
 import { EyeIcon, EyeOffIcon } from "./Icons";
 
 interface PasswordInputProps {
+  ref?: Ref<HTMLInputElement>;
   id: string;
   value: string;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
@@ -12,6 +13,7 @@ interface PasswordInputProps {
   autoComplete?: string;
   disabled?: boolean;
   className?: string;
+  "aria-invalid"?: boolean;
 }
 
 /**
@@ -21,6 +23,7 @@ interface PasswordInputProps {
  * @returns password input element with visibility toggle
  */
 export function PasswordInput({
+  ref,
   id,
   value,
   onChange,
@@ -31,12 +34,14 @@ export function PasswordInput({
   autoComplete,
   disabled,
   className = "input input-bordered w-full",
+  "aria-invalid": ariaInvalid,
 }: PasswordInputProps): ReactElement {
   const [visible, setVisible] = useState(false);
 
   return (
     <div className="relative w-full">
       <input
+        ref={ref}
         id={id}
         type={visible ? "text" : "password"}
         value={value}
@@ -47,6 +52,7 @@ export function PasswordInput({
         required={required}
         autoComplete={autoComplete}
         disabled={disabled}
+        aria-invalid={ariaInvalid}
         className={`${className} pr-10`}
       />
       <button

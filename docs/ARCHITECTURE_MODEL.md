@@ -22,7 +22,7 @@ Source modules are organized into six frontend layers under `src/` and a dedicat
 
 ### Shared UI and Configuration Registry
 
-Reusable presentation primitives reside under `src/view/components/` (`SortableHeader`, `HelpTooltip`, `ConfirmDialog`, `ModalDialog`, `PasswordInput`, `SectionCard`, `StatCard`, `StatusBadge`, `TablePaginationFooter`), and shared rule tooltip strings reside in `src/config/RuleHelpText.ts`. Views consume these shared registries instead of duplicating table sort headers or help copy.
+Reusable presentation primitives reside under `src/view/components/` (`CharacterCount`, `ConfirmDialog`, `DisqualifyItemDialog`, `FormFieldHeader`, `HelpTooltip`, `ModalDialog`, `PasswordInput`, `SectionCard`, `SortableHeader`, `StatCard`, `TablePaginationFooter`, `TooltipWrapper`), and shared rule tooltip strings reside in `src/config/RuleHelpText.ts`. Views consume these shared registries instead of duplicating table sort headers, field headers, tooltips, or help copy.
 
 ---
 

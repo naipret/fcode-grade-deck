@@ -88,7 +88,9 @@ dialog::backdrop {
   .btn-info,
   .btn-success,
   .btn-warning,
-  .btn-error
+  .btn-error,
+  :disabled,
+  .btn-disabled
 ) {
   --btn-border: var(--color-base-300);
   border-color: var(--color-base-300);
@@ -104,14 +106,16 @@ dialog::backdrop {
     .btn-info,
     .btn-success,
     .btn-warning,
-    .btn-error
+    .btn-error,
+    :disabled,
+    .btn-disabled
   ):hover {
   --btn-bg: var(--color-base-200);
   background-color: var(--color-base-200);
   color: var(--color-base-content);
 }
 
-.btn-outline.btn-error {
+.btn-outline.btn-error:not(:disabled, .btn-disabled) {
   --btn-border: color-mix(
     in oklab,
     var(--color-error) 45%,
@@ -128,11 +132,29 @@ dialog::backdrop {
   box-shadow: none;
 }
 
-.btn-outline.btn-error:hover {
+.btn-outline.btn-error:not(:disabled, .btn-disabled):hover {
   --btn-bg: color-mix(in oklab, var(--color-error) 12%, transparent);
   background-color: color-mix(in oklab, var(--color-error) 12%, transparent);
   border-color: var(--color-error);
   color: var(--color-error);
+}
+
+.btn:disabled,
+.btn.btn-disabled,
+.btn:disabled:hover,
+.btn.btn-disabled:hover {
+  --btn-bg: color-mix(in oklab, var(--color-base-content) 6%, transparent);
+  --btn-border: var(--color-base-300);
+  background-color: color-mix(
+    in oklab,
+    var(--color-base-content) 6%,
+    transparent
+  );
+  border-color: var(--color-base-300);
+  color: color-mix(in oklab, var(--color-base-content) 35%, transparent);
+  cursor: not-allowed;
+  box-shadow: none;
+  opacity: 1;
 }
 
 .badge-outline:not(

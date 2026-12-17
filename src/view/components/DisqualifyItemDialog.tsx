@@ -1,8 +1,9 @@
 import { useState, type ReactElement, type SyntheticEvent } from "react";
 import { MAX_DISQUALIFY_REASON_LENGTH } from "../../config/AppLimits";
 import type { SubmissionItem } from "../../model/DomainTypes";
-import { CharacterCount } from "./CharacterCount";
+import { FormFieldHeader } from "./FormFieldHeader";
 import { ModalDialog } from "./ModalDialog";
+import { TooltipWrapper } from "./TooltipWrapper";
 
 interface DisqualifyItemDialogProps {
   readonly item: SubmissionItem | null;
@@ -37,6 +38,13 @@ export function DisqualifyItemDialog({
   const trimmedReason = reason.trim();
   const overLimit = reason.length > MAX_DISQUALIFY_REASON_LENGTH;
   const canSubmit = !busy && trimmedReason.length > 0 && !overLimit;
+  const disabledReason = busy
+    ? "Saving disqualification..."
+    : trimmedReason.length === 0
+      ? "Enter a reason before disqualifying."
+      : overLimit
+        ? `Reason cannot exceed ${String(MAX_DISQUALIFY_REASON_LENGTH)} characters.`
+        : undefined;
 
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -65,18 +73,15 @@ export function DisqualifyItemDialog({
         )}
 
         <div className="form-control">
-          <label htmlFor="disqualify-reason-input" className="label py-1">
-            <span className="label-text text-xs font-medium">
-              Reason{" "}
-              <span className="text-error" aria-hidden="true">
-                *
-              </span>
-            </span>
-            <CharacterCount
-              current={reason.length}
-              max={MAX_DISQUALIFY_REASON_LENGTH}
-            />
-          </label>
+          <FormFieldHeader
+            htmlFor="disqualify-reason-input"
+            label="Reason"
+            required
+            count={{
+              current: reason.length,
+              max: MAX_DISQUALIFY_REASON_LENGTH,
+            }}
+          />
           <textarea
             id="disqualify-reason-input"
             rows={2}
@@ -101,13 +106,15 @@ export function DisqualifyItemDialog({
           >
             Cancel
           </button>
-          <button
-            type="submit"
-            className="btn btn-sm btn-error"
-            disabled={!canSubmit}
-          >
-            {busy ? "Saving..." : "Disqualify"}
-          </button>
+          <TooltipWrapper text={disabledReason} focusable={!canSubmit}>
+            <button
+              type="submit"
+              className="btn btn-sm btn-error"
+              disabled={!canSubmit}
+            >
+              {busy ? "Saving..." : "Disqualify"}
+            </button>
+          </TooltipWrapper>
         </div>
       </form>
     </ModalDialog>

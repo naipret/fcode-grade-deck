@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { ReactElement, ReactNode } from "react";
+import { TooltipWrapper } from "./TooltipWrapper";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -9,6 +10,8 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   destructive?: boolean;
   busy?: boolean;
+  confirmDisabled?: boolean;
+  confirmDisabledReason?: string;
   children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
@@ -28,6 +31,8 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   destructive = false,
   busy = false,
+  confirmDisabled = false,
+  confirmDisabledReason,
   children,
   onConfirm,
   onCancel,
@@ -70,14 +75,19 @@ export function ConfirmDialog({
           >
             {cancelLabel}
           </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${destructive ? "btn-error" : "btn-primary"}`}
-            disabled={busy}
-            onClick={onConfirm}
+          <TooltipWrapper
+            text={confirmDisabled && !busy ? confirmDisabledReason : undefined}
+            focusable={confirmDisabled && !busy}
           >
-            {confirmLabel}
-          </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${destructive ? "btn-error" : "btn-primary"}`}
+              disabled={busy || confirmDisabled}
+              onClick={onConfirm}
+            >
+              {confirmLabel}
+            </button>
+          </TooltipWrapper>
         </div>
       </div>
       <form

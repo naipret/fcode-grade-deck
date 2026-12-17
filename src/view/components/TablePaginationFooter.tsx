@@ -39,18 +39,18 @@ export function TablePaginationFooter({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-      <span className="text-base-content/70">
+      <span className="text-base-content/70 tabular-nums">
         {totalCount === 0
           ? `0 ${itemLabel}`
           : `${String(rangeStart)} to ${String(rangeEnd)} of ${String(totalCount)} ${itemLabel}`}
       </span>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
         <label htmlFor={selectId} className="text-base-content/70">
           Rows
         </label>
         <select
           id={selectId}
-          className="select select-bordered select-xs"
+          className="select select-bordered select-xs w-auto min-w-16"
           value={pageSize}
           onChange={(event) => {
             onPageSizeChange(Number(event.target.value));

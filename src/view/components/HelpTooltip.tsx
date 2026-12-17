@@ -1,22 +1,20 @@
 import type { ReactElement } from "react";
 import { HelpCircleIcon } from "./Icons";
+import { TooltipWrapper } from "./TooltipWrapper";
 
 interface HelpTooltipProps {
-  text: string;
+  readonly text: string;
 }
 
 /**
- * Renders a compact help icon that reveals an explanation tooltip on hover or focus.
+ * Renders a compact help icon that reveals a portal-backed explanation tooltip on hover or focus.
  *
  * @param props tooltip text describing the adjacent field
  * @returns accessible tooltip trigger element
  */
 export function HelpTooltip({ text }: HelpTooltipProps): ReactElement {
   return (
-    <span
-      className="tooltip tooltip-top inline-flex items-center"
-      data-tip={text}
-    >
+    <TooltipWrapper text={text} className="items-center">
       <button
         type="button"
         className="inline-flex text-base-content/50 hover:text-base-content cursor-help"
@@ -24,6 +22,6 @@ export function HelpTooltip({ text }: HelpTooltipProps): ReactElement {
       >
         <HelpCircleIcon className="w-3.5 h-3.5" />
       </button>
-    </span>
+    </TooltipWrapper>
   );
 }
