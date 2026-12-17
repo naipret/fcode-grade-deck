@@ -25,7 +25,7 @@ export function ItemGradeActionButton({
       <button
         type="button"
         className={`btn btn-xs w-14 ${
-          hasExistingGrade ? "btn-outline" : "btn-primary"
+          hasExistingGrade ? "btn-outline btn-primary" : "btn-primary"
         }`}
         disabled={disabled}
         title={title}
