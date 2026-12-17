@@ -795,3 +795,49 @@ export function reconcileGradesForRubricUpdate(
     };
   });
 }
+
+/**
+ * Sorts grade records in ascending chronological order from oldest to most recent.
+ *
+ * @param grades grade records to sort
+ * @returns new array sorted by updated timestamp, then submitted timestamp, then grade ID
+ */
+export function sortGradesChronologically(
+  grades: readonly GradeRecord[],
+): GradeRecord[] {
+  return [...grades].sort((left, right) => {
+    const leftTime = left.updatedAt || left.submittedAt;
+    const rightTime = right.updatedAt || right.submittedAt;
+    if (leftTime !== rightTime) {
+      return leftTime - rightTime;
+    }
+    if (left.submittedAt !== right.submittedAt) {
+      return left.submittedAt - right.submittedAt;
+    }
+    return left.id.localeCompare(right.id);
+  });
+}
+
+/**
+ * Selects visible reviews for compact or expanded display, keeping the most recent entries in ascending order when collapsed.
+ *
+ * @param sortedGrades grade records already sorted oldest to newest
+ * @param expanded whether all reviews should be shown
+ * @param maxCollapsed maximum number of recent reviews shown while collapsed
+ * @returns displayed grade slice and count of hidden older reviews
+ */
+export function selectDisplayedReviews(
+  sortedGrades: readonly GradeRecord[],
+  expanded: boolean,
+  maxCollapsed = 3,
+): { readonly displayed: GradeRecord[]; readonly hiddenCount: number } {
+  const safeLimit = Math.max(1, maxCollapsed);
+  const hiddenCount = Math.max(0, sortedGrades.length - safeLimit);
+  if (expanded || hiddenCount === 0) {
+    return { displayed: [...sortedGrades], hiddenCount };
+  }
+  return {
+    displayed: sortedGrades.slice(-safeLimit),
+    hiddenCount,
+  };
+}

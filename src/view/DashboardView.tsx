@@ -14,6 +14,8 @@ import {
   filterVisibleGrades,
   isPassScore,
   resolveJudgeKey,
+  selectDisplayedReviews,
+  sortGradesChronologically,
 } from "../controller/ScoringEngine";
 import type { RoomSnapshot, SubmissionItem } from "../model/DomainTypes";
 import { toErrorMessage } from "../util/GuardHelper";
@@ -88,6 +90,9 @@ export function DashboardView({
   );
   const [isMutatingDisqualification, setIsMutatingDisqualification] =
     useState<boolean>(false);
+  const [expandedReviewItems, setExpandedReviewItems] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? window.matchMedia("(max-width: 767px)").matches
@@ -150,13 +155,15 @@ export function DashboardView({
             judgeName: grade.judgeName,
           }) === viewerKey,
       );
-      const visibleGrades = filterVisibleGrades(
-        rawGrades,
-        snapshot.config.rules,
-        judgeName,
-        isHost,
-        judgeId,
-        snapshot.config.rubric,
+      const visibleGrades = sortGradesChronologically(
+        filterVisibleGrades(
+          rawGrades,
+          snapshot.config.rules,
+          judgeName,
+          isHost,
+          judgeId,
+          snapshot.config.rubric,
+        ),
       );
       const activeLock = (locksByItemId.get(item.id) ?? []).find(
         (lock) => lock.itemId === item.id && lock.expiresAt > Date.now(),
@@ -322,6 +329,18 @@ export function DashboardView({
     const next = toggleTableSort(sortKey, sortDir, key, "index");
     setSortKey(next.key);
     setSortDir(next.direction);
+  };
+
+  const toggleExpandedReviews = (itemId: string): void => {
+    setExpandedReviewItems((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) {
+        next.delete(itemId);
+      } else {
+        next.add(itemId);
+      }
+      return next;
+    });
   };
 
   const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize));
@@ -568,10 +587,12 @@ export function DashboardView({
             </div>
           )}
           {visibleRows.map((row) => {
-            const formatLabel =
-              row.item.media?.kind ??
-              (row.item.externalUrl.length > 0 ? "link" : "none");
             const isDisqualified = row.item.disqualified === true;
+            const isReviewsExpanded = expandedReviewItems.has(row.item.id);
+            const {
+              displayed: displayedGrades,
+              hiddenCount: hiddenReviewCount,
+            } = selectDisplayedReviews(row.visibleGrades, isReviewsExpanded);
             const hasDiffWarning =
               !isDisqualified && isItemDiffFlagged(row.diff);
             const hasAlertHighlight = shouldHighlightAlertRow(
@@ -626,7 +647,7 @@ export function DashboardView({
                       {row.item.name}
                     </div>
                     <div className="text-xs opacity-70 font-mono truncate mt-0.5">
-                      {row.item.id} · {formatLabel.toUpperCase()}
+                      {row.item.id}
                       {row.item.tag.length > 0 ? ` · ${row.item.tag}` : ""}
                     </div>
                   </div>
@@ -664,7 +685,7 @@ export function DashboardView({
                   row.rawCount > 0 ||
                   (!isConcurrentMode && row.activeLock !== undefined)) && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {row.visibleGrades.map((grade) => {
+                    {displayedGrades.map((grade) => {
                       const label =
                         judgeLabels.get(grade.id) ?? grade.judgeName;
                       const scoredCount =
@@ -686,6 +707,19 @@ export function DashboardView({
                         </span>
                       );
                     })}
+                    {hiddenReviewCount > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs px-1.5 h-5 min-h-0 text-[11px] font-medium"
+                        onClick={() => {
+                          toggleExpandedReviews(row.item.id);
+                        }}
+                      >
+                        {isReviewsExpanded
+                          ? "Show less"
+                          : `+${String(hiddenReviewCount)} more`}
+                      </button>
+                    )}
                     {row.visibleGrades.length === 0 && row.rawCount > 0 && (
                       <span className="text-xs opacity-60">Blind</span>
                     )}
@@ -858,10 +892,15 @@ export function DashboardView({
                 </tr>
               )}
               {visibleRows.map((row) => {
-                const formatLabel =
-                  row.item.media?.kind ??
-                  (row.item.externalUrl.length > 0 ? "link" : "none");
                 const isDisqualified = row.item.disqualified === true;
+                const isReviewsExpanded = expandedReviewItems.has(row.item.id);
+                const {
+                  displayed: displayedGrades,
+                  hiddenCount: hiddenReviewCount,
+                } = selectDisplayedReviews(
+                  row.visibleGrades,
+                  isReviewsExpanded,
+                );
                 const hasDiffWarning =
                   !isDisqualified && isItemDiffFlagged(row.diff);
                 const hasAlertHighlight = shouldHighlightAlertRow(
@@ -915,7 +954,7 @@ export function DashboardView({
                         {row.item.name}
                       </div>
                       <div className="text-xs opacity-70 font-mono truncate">
-                        {row.item.id} · {formatLabel.toUpperCase()}
+                        {row.item.id}
                         {row.item.tag.length > 0 ? ` · ${row.item.tag}` : ""}
                       </div>
                     </td>
@@ -926,7 +965,7 @@ export function DashboardView({
                     </td>
                     <td>
                       <div className="flex flex-col items-start gap-1">
-                        {row.visibleGrades.map((grade) => {
+                        {displayedGrades.map((grade) => {
                           const label =
                             judgeLabels.get(grade.id) ?? grade.judgeName;
                           const scoredCount =
@@ -962,6 +1001,19 @@ export function DashboardView({
                             </div>
                           );
                         })}
+                        {hiddenReviewCount > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs px-1.5 h-5 min-h-0 text-[11px] font-medium"
+                            onClick={() => {
+                              toggleExpandedReviews(row.item.id);
+                            }}
+                          >
+                            {isReviewsExpanded
+                              ? "Show less"
+                              : `+${String(hiddenReviewCount)} more`}
+                          </button>
+                        )}
                         {row.visibleGrades.length === 0 && row.rawCount > 0 && (
                           <span className="text-xs opacity-60">Blind</span>
                         )}
