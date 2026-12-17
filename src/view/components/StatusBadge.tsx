@@ -47,7 +47,7 @@ interface PresenceBadgeProps {
 }
 
 /**
- * Renders a uniform-width online or offline presence badge for room judges.
+ * Renders a fixed-width four-character online or offline presence badge for room judges.
  *
  * @param props online status boolean
  * @returns presence badge element
@@ -57,9 +57,10 @@ export function PresenceBadge({ online }: PresenceBadgeProps): ReactElement {
     <span
       className={`badge badge-xs ${
         online ? "badge-success" : "badge-ghost"
-      } w-16 justify-center font-mono font-semibold text-[11px] tracking-wider uppercase`}
+      } w-12 justify-center font-mono font-semibold text-[11px] tracking-wider uppercase`}
+      title={online ? "Online" : "Offline"}
     >
-      {online ? "ONLINE" : "OFFLINE"}
+      {online ? "ONLN" : "OFFL"}
     </span>
   );
 }
@@ -70,7 +71,7 @@ interface RoleBadgeProps {
 }
 
 /**
- * Renders a consistent Host or Judge role badge across header and management tables.
+ * Renders a uniform-width Host or Judge role badge across header and management tables.
  *
  * @param props host privilege flag and optional badge size
  * @returns role badge element
@@ -82,7 +83,7 @@ export function RoleBadge({
   const sizeClass = size === "sm" ? "badge-sm" : "badge-xs";
   return (
     <span
-      className={`badge ${sizeClass} shrink-0 ${
+      className={`badge ${sizeClass} w-16 justify-center shrink-0 ${
         isHost ? "badge-secondary" : "badge-outline"
       }`}
     >
