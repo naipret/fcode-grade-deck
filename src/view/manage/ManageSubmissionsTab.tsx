@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type JSX } from "react";
+import { useMemo, useRef, useState, type ChangeEvent, type JSX } from "react";
 import type { RoomController } from "../../controller/RoomController";
 import type {
   MediaUploadEntry,
@@ -89,6 +89,7 @@ export function ManageSubmissionsTab({
   const [importSource, setImportSource] = useState<LoadedTabularSource | null>(
     null,
   );
+  const [importError, setImportError] = useState<string | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -96,6 +97,10 @@ export function ManageSubmissionsTab({
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const isGradingLocked = snapshot.config.rules.gradingLocked === true;
+  const existingItemIdSet = useMemo(
+    () => new Set(snapshot.items.map((item) => item.id.trim().toLowerCase())),
+    [snapshot.items],
+  );
 
   const handleRefresh = async (): Promise<void> => {
     onClearFeedback();
@@ -328,6 +333,7 @@ export function ManageSubmissionsTab({
       return;
     }
     onClearFeedback();
+    setImportError(null);
     setImportNotice(null);
     try {
       const loaded = await loadTabularFileForImport(file);
@@ -341,6 +347,7 @@ export function ManageSubmissionsTab({
     result: SubmissionImportResult,
   ): Promise<void> => {
     onClearFeedback();
+    setImportError(null);
     setImportNotice(null);
     const seenIds = new Set(
       snapshot.items.map((item) => item.id.trim().toLowerCase()),
@@ -406,7 +413,7 @@ export function ManageSubmissionsTab({
         `Imported ${String(newItems.length)} new submissions${fileSuffix}${skippedSuffix}.`,
       );
     } catch (error: unknown) {
-      onActionError(toErrorMessage(error));
+      setImportError(toErrorMessage(error));
     } finally {
       onBusyChange(false);
     }
@@ -824,10 +831,13 @@ export function ManageSubmissionsTab({
         source={importSource}
         idPrefix="manage-submission"
         noticeMessage="Only submissions with new IDs will be appended. Existing submissions, reviews, and disqualification states will remain unchanged."
+        existingItemIds={existingItemIdSet}
+        externalError={importError}
         isBusy={isBusy}
         onApply={handleApplyImport}
         onClose={() => {
           setImportSource(null);
+          setImportError(null);
         }}
       />
 

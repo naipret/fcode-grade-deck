@@ -74,6 +74,9 @@ export function DiffView({
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [compareSortKey, setCompareSortKey] = useState<CompareSortKey>("index");
   const [compareSortDir, setCompareSortDir] = useState<SortDir>("asc");
+  const [trackedCompareItemId, setTrackedCompareItemId] = useState<
+    string | null
+  >(selectedItem?.id ?? null);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -81,6 +84,13 @@ export function DiffView({
   const gradingLocked = snapshot.config.rules.gradingLocked === true;
   const allowRegrading = snapshot.config.rules.allowRegrading;
   const assignmentMode = snapshot.config.rules.assignmentMode ?? "random";
+
+  const currentCompareItemId = selectedItem?.id ?? null;
+  if (currentCompareItemId !== trackedCompareItemId) {
+    setTrackedCompareItemId(currentCompareItemId);
+    setCompareSortKey("index");
+    setCompareSortDir("asc");
+  }
 
   const gradesByItemId = useMemo(() => {
     const grouped = new Map<string, GradeRecord[]>();
@@ -192,12 +202,6 @@ export function DiffView({
     const next = toggleTableSort(sortKey, sortDir, key, "index");
     setSortKey(next.key);
     setSortDir(next.direction);
-  };
-
-  const handleCompareSortToggle = (key: CompareSortKey): void => {
-    const next = toggleTableSort(compareSortKey, compareSortDir, key, "index");
-    setCompareSortKey(next.key);
-    setCompareSortDir(next.direction);
   };
 
   const handleRefresh = async (): Promise<void> => {
@@ -541,23 +545,46 @@ export function DiffView({
     gradeById.set(grade.id, grade);
   }
 
+  const hasStaleGradeSort =
+    compareSortKey.startsWith("grade:") &&
+    !gradeById.has(compareSortKey.slice(6));
+  const effectiveCompareSortKey: CompareSortKey = hasStaleGradeSort
+    ? "index"
+    : compareSortKey;
+  const effectiveCompareSortDir: SortDir = hasStaleGradeSort
+    ? "asc"
+    : compareSortDir;
+
+  const handleCompareSortToggle = (key: CompareSortKey): void => {
+    const next = toggleTableSort(
+      effectiveCompareSortKey,
+      effectiveCompareSortDir,
+      key,
+      "index",
+    );
+    setCompareSortKey(next.key);
+    setCompareSortDir(next.direction);
+  };
+
   const sortedCriterionRows = itemDiff.criterionEntries.map((entry, index) => ({
     entry,
     originalIndex: index + 1,
   }));
-  if (!(compareSortKey === "index" && compareSortDir === "asc")) {
-    const factor = compareSortDir === "asc" ? 1 : -1;
+  if (!(
+    effectiveCompareSortKey === "index" && effectiveCompareSortDir === "asc"
+  )) {
+    const factor = effectiveCompareSortDir === "asc" ? 1 : -1;
     sortedCriterionRows.sort((left, right) => {
-      if (compareSortKey === "index") {
+      if (effectiveCompareSortKey === "index") {
         return (left.originalIndex - right.originalIndex) * factor;
       }
-      if (compareSortKey === "criterion") {
+      if (effectiveCompareSortKey === "criterion") {
         return (
           left.entry.criterion.name.localeCompare(right.entry.criterion.name) *
           factor
         );
       }
-      if (compareSortKey === "range") {
+      if (effectiveCompareSortKey === "range") {
         if (left.entry.criterion.maxScore !== right.entry.criterion.maxScore) {
           return (
             (left.entry.criterion.maxScore - right.entry.criterion.maxScore) *
@@ -571,7 +598,7 @@ export function DiffView({
         }
         return left.originalIndex - right.originalIndex;
       }
-      if (compareSortKey === "avg") {
+      if (effectiveCompareSortKey === "avg") {
         const leftVal = left.entry.averageScore;
         const rightVal = right.entry.averageScore;
         if (leftVal === null && rightVal === null) {
@@ -585,11 +612,11 @@ export function DiffView({
         }
         return (leftVal - rightVal) * factor;
       }
-      if (compareSortKey === "diff") {
+      if (effectiveCompareSortKey === "diff") {
         return (left.entry.diff - right.entry.diff) * factor;
       }
-      if (compareSortKey.startsWith("grade:")) {
-        const targetGrade = gradeById.get(compareSortKey.slice(6));
+      if (effectiveCompareSortKey.startsWith("grade:")) {
+        const targetGrade = gradeById.get(effectiveCompareSortKey.slice(6));
         if (targetGrade === undefined) {
           return left.originalIndex - right.originalIndex;
         }
@@ -725,24 +752,24 @@ export function DiffView({
               <SortableHeader
                 label="#"
                 columnKey="index"
-                activeKey={compareSortKey}
-                direction={compareSortDir}
+                activeKey={effectiveCompareSortKey}
+                direction={effectiveCompareSortDir}
                 onToggle={handleCompareSortToggle}
                 className="w-12 min-w-12 max-w-12 sticky left-0 z-20 bg-base-200"
               />
               <SortableHeader
                 label="Criterion"
                 columnKey="criterion"
-                activeKey={compareSortKey}
-                direction={compareSortDir}
+                activeKey={effectiveCompareSortKey}
+                direction={effectiveCompareSortDir}
                 onToggle={handleCompareSortToggle}
                 className="min-w-44 max-w-64 sticky left-12 z-20 bg-base-200 border-r border-base-300"
               />
               <SortableHeader
                 label="Range"
                 columnKey="range"
-                activeKey={compareSortKey}
-                direction={compareSortDir}
+                activeKey={effectiveCompareSortKey}
+                direction={effectiveCompareSortDir}
                 onToggle={handleCompareSortToggle}
                 align="center"
                 className="whitespace-nowrap"
@@ -752,8 +779,8 @@ export function DiffView({
                   key={grade.id}
                   label={judgeLabels.get(grade.id) ?? grade.judgeName}
                   columnKey={`grade:${grade.id}`}
-                  activeKey={compareSortKey}
-                  direction={compareSortDir}
+                  activeKey={effectiveCompareSortKey}
+                  direction={effectiveCompareSortDir}
                   onToggle={handleCompareSortToggle}
                   align="center"
                   className="whitespace-nowrap"
@@ -762,8 +789,8 @@ export function DiffView({
               <SortableHeader
                 label="Avg"
                 columnKey="avg"
-                activeKey={compareSortKey}
-                direction={compareSortDir}
+                activeKey={effectiveCompareSortKey}
+                direction={effectiveCompareSortDir}
                 onToggle={handleCompareSortToggle}
                 align="center"
                 className="whitespace-nowrap"
@@ -771,8 +798,8 @@ export function DiffView({
               <SortableHeader
                 label="Diff"
                 columnKey="diff"
-                activeKey={compareSortKey}
-                direction={compareSortDir}
+                activeKey={effectiveCompareSortKey}
+                direction={effectiveCompareSortDir}
                 onToggle={handleCompareSortToggle}
                 align="center"
                 className="whitespace-nowrap"

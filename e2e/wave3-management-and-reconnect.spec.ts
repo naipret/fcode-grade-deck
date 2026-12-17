@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { hashRoomPassword } from "../src/util/CryptoHelper";
 import {
   attachErrorCollectors,
   completeJudgeNameModal,
@@ -653,6 +654,345 @@ test.describe("Wave 3 mid-session management and reconnection resilience", () =>
       await expect(saveRulesBtn).toBeEnabled();
       await saveRulesBtn.click();
       await expect(saveRulesBtn).toBeDisabled();
+
+      expect(errors.consoleErrors).toEqual([]);
+      expect(errors.pageErrors).toEqual([]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("verifies multi-judge sticky Compare opacity across themes, deleted judge sort reset, mobile +N more cards, badge widths, and folder-matched append import", async ({
+    page,
+  }) => {
+    const errors = attachErrorCollectors(page);
+    const tempDir = mkdtempSync(
+      path.join(os.tmpdir(), "grade-deck-deep-verify-"),
+    );
+    const initialCsvPath = path.join(tempDir, "initial.csv");
+    const appendCsvPath = path.join(tempDir, "append-folder.csv");
+    const mediaFolder = path.join(tempDir, "attachments");
+    mkdirSync(mediaFolder, { recursive: true });
+
+    writeFileSync(
+      initialCsvPath,
+      [
+        "ID,Name,Email,Tag",
+        "DEEP-1,Alpha Team,alpha@example.test,Track A",
+        "DEEP-2,Beta Team,beta@example.test,",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      appendCsvPath,
+      [
+        "ID,Name,Email,Tag,File Reference",
+        "DEEP-1,Overwritten Alpha,alpha2@example.test,Changed,alpha.txt",
+        "DEEP-3,Gamma Team,gamma@example.test,Track C,gamma.txt",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(path.join(mediaFolder, "alpha.txt"), "existing file", "utf8");
+    writeFileSync(path.join(mediaFolder, "gamma.txt"), "new file body", "utf8");
+
+    try {
+      await page.goto("/");
+      await completeJudgeNameModal(page, "Deep Host");
+      await page.getByRole("link", { name: "Create" }).click();
+      await page.locator("#host-room-title").fill("Deep Verify Room");
+      await page.locator("#host-room-password").fill("deep-room-pw");
+      await page.locator("#host-host-password").fill("deep-host-pw");
+
+      await page.getByRole("button", { name: "Add", exact: true }).click();
+      const firstCrit = page.locator("dialog[open]");
+      await firstCrit.locator("#wizard-criterion-name").fill("Architecture");
+      await firstCrit.locator("#wizard-criterion-min").fill("0");
+      await firstCrit.locator("#wizard-criterion-max").fill("20");
+      await firstCrit.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(firstCrit).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Add", exact: true }).click();
+      const secondCrit = page.locator("dialog[open]");
+      await secondCrit.locator("#wizard-criterion-name").fill("Delivery");
+      await secondCrit.locator("#wizard-criterion-min").fill("0");
+      await secondCrit.locator("#wizard-criterion-max").fill("10");
+      await secondCrit
+        .getByRole("button", { name: "Add", exact: true })
+        .click();
+      await expect(secondCrit).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Next" }).click();
+      await page
+        .locator('input[type="file"][accept=".xlsx,.csv"]')
+        .setInputFiles(initialCsvPath);
+      await page.getByRole("button", { name: "Apply", exact: true }).click();
+
+      await page.getByRole("button", { name: "Next" }).click();
+      await page.locator("#rule-judges").fill("2");
+      await page.locator("#rule-assignment").selectOption("manual");
+      await page.locator("#rule-item-lock").selectOption("concurrent");
+      await page.locator("#rule-cutoff").fill("15");
+      await page.locator("#rule-criterion-diff").fill("5");
+      await page.getByRole("button", { name: "Launch" }).click();
+
+      await expect(
+        page.getByRole("heading", { name: "Deep Verify Room" }),
+      ).toBeVisible();
+
+      const roomId = await page.evaluate(() => {
+        const match = /#\/room\/([^/?#]+)/.exec(window.location.hash);
+        return match?.[1] ?? "";
+      });
+      expect(roomId.length).toBeGreaterThan(0);
+
+      const roomPasswordHash = await hashRoomPassword(roomId, "deep-room-pw");
+      const joinHostCheck = await page.request.post(
+        `/api/rooms/${encodeURIComponent(roomId)}/join`,
+        {
+          data: {
+            judgeName: "Judge01",
+            judgeId: "deep-judge-1",
+            passwordHash: roomPasswordHash,
+          },
+        },
+      );
+      expect(joinHostCheck.ok()).toBe(true);
+      const initialJoinBody = (await joinHostCheck.json()) as {
+        token: string;
+        snapshot: {
+          config: { rubric: { criteria: { id: string }[] } };
+        };
+      };
+      const [c1, c2] = initialJoinBody.snapshot.config.rubric.criteria;
+      expect(c1).toBeDefined();
+      expect(c2).toBeDefined();
+      const c1Id = c1?.id ?? "";
+      const c2Id = c2?.id ?? "";
+
+      for (let idx = 1; idx <= 6; idx += 1) {
+        const judgeLabel = `Judge${String(idx).padStart(2, "0")}`;
+        const judgeId = `deep-judge-${String(idx)}`;
+        let token = initialJoinBody.token;
+        if (idx > 1) {
+          const joinResp = await page.request.post(
+            `/api/rooms/${encodeURIComponent(roomId)}/join`,
+            {
+              data: {
+                judgeName: judgeLabel,
+                judgeId,
+                passwordHash: roomPasswordHash,
+              },
+            },
+          );
+          expect(joinResp.ok()).toBe(true);
+          const joinBody = (await joinResp.json()) as { token: string };
+          token = joinBody.token;
+        }
+        const score1 = idx === 1 ? 2 : 10 + (idx % 8);
+        const score2 = 6;
+        const submitResp = await page.request.post(
+          `/api/rooms/${encodeURIComponent(roomId)}/items/DEEP-1/grades`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            data: {
+              judgeName: judgeLabel,
+              judgeId,
+              scores: { [c1Id]: score1, [c2Id]: score2 },
+              comment: `Review ${String(idx)}`,
+            },
+          },
+        );
+        expect(submitResp.ok()).toBe(true);
+      }
+
+      await page.getByRole("button", { name: "Refresh" }).click();
+      const desktopRow1 = page.locator("tbody tr", { hasText: "DEEP-1" });
+      await expect(desktopRow1).toContainText("PASS");
+      await expect(desktopRow1).toContainText("Judge04");
+      await expect(desktopRow1).toContainText("Judge05");
+      await expect(desktopRow1).toContainText("Judge06");
+      await expect(
+        desktopRow1.getByRole("button", { name: "+3 more" }),
+      ).toBeVisible();
+
+      const passBadgeWidth = await desktopRow1
+        .getByText("PASS", { exact: true })
+        .evaluate((el) => el.getBoundingClientRect().width);
+
+      await page.setViewportSize({ width: 820, height: 800 });
+      await desktopRow1.getByRole("button", { name: "Compare" }).click();
+      const compareRegion = page.getByRole("region", {
+        name: "Criterion score comparison across judges",
+      });
+      await expect(compareRegion).toBeVisible();
+
+      const inspectStickyGeometry = async (): Promise<void> => {
+        const metrics = await compareRegion.evaluate((region) => {
+          region.scrollLeft = 400;
+          const isOpaqueColor = (bg: string): boolean => {
+            if (bg === "transparent" || bg === "rgba(0, 0, 0, 0)") {
+              return false;
+            }
+            const rgbaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/.exec(bg);
+            if (rgbaMatch !== null) {
+              return Number(rgbaMatch[1]) >= 0.99;
+            }
+            const slashMatch = /\/\s*([0-9.]+)\)/.exec(bg);
+            if (slashMatch !== null) {
+              return Number(slashMatch[1]) >= 0.99;
+            }
+            return true;
+          };
+          const rows = Array.from(region.querySelectorAll("tr"));
+          const checks = rows.map((row) => {
+            const cells = Array.from(row.children) as HTMLElement[];
+            const first = cells[0];
+            const second = cells[1];
+            if (first === undefined || second === undefined) {
+              return { ok: false, reason: "missing cells" };
+            }
+            const s1 = getComputedStyle(first);
+            const s2 = getComputedStyle(second);
+            const r1 = first.getBoundingClientRect();
+            const r2 = second.getBoundingClientRect();
+            return {
+              ok:
+                s1.position === "sticky" &&
+                s2.position === "sticky" &&
+                Math.abs(r1.right - r2.left) <= 1.5 &&
+                isOpaqueColor(s1.backgroundColor) &&
+                isOpaqueColor(s2.backgroundColor),
+              pos1: s1.position,
+              pos2: s2.position,
+              r1Right: r1.right,
+              r2Left: r2.left,
+              bg1: s1.backgroundColor,
+              bg2: s2.backgroundColor,
+            };
+          });
+          return {
+            scrollLeft: region.scrollLeft,
+            scrollWidth: region.scrollWidth,
+            clientWidth: region.clientWidth,
+            checks,
+          };
+        });
+        expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth);
+        expect(metrics.scrollLeft).toBeGreaterThan(0);
+        for (const check of metrics.checks) {
+          expect(check.ok, JSON.stringify(check)).toBe(true);
+        }
+      };
+
+      await inspectStickyGeometry();
+
+      await page
+        .getByRole("button", { name: /Switch to (dark|light) theme/ })
+        .click();
+      await inspectStickyGeometry();
+
+      const compareTable = compareRegion.locator("table");
+      await compareTable
+        .getByRole("button", { name: "Judge01", exact: true })
+        .click();
+      const judge01Header = compareTable.locator("thead th", {
+        hasText: "Judge01",
+      });
+      await expect(judge01Header).toHaveAttribute("aria-sort", "ascending");
+
+      const actionRow = compareTable.locator("tbody tr", { hasText: "Action" });
+      await actionRow.getByRole("button", { name: "Delete" }).first().click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+      await expect(
+        compareTable.locator("thead th", { hasText: "Judge01" }),
+      ).toHaveCount(0);
+      await expect(compareTable.locator("thead th").first()).toHaveAttribute(
+        "aria-sort",
+        "ascending",
+      );
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.getByRole("button", { name: "Manage" }).click();
+      const onlnBadge = page.getByText("ONLN", { exact: true }).first();
+      await expect(onlnBadge).toBeVisible();
+      const onlnBadgeWidth = await onlnBadge.evaluate(
+        (el) => el.getBoundingClientRect().width,
+      );
+      expect(Math.abs(onlnBadgeWidth - passBadgeWidth)).toBeLessThanOrEqual(
+        0.5,
+      );
+
+      const judgesTable = page.locator("table");
+      const hostRoleWidth = await judgesTable
+        .getByText("Host", { exact: true })
+        .first()
+        .evaluate((el) => el.getBoundingClientRect().width);
+      const judgeRoleWidth = await judgesTable
+        .getByText("Judge", { exact: true })
+        .first()
+        .evaluate((el) => el.getBoundingClientRect().width);
+      expect(Math.abs(hostRoleWidth - judgeRoleWidth)).toBeLessThanOrEqual(0.5);
+
+      await page
+        .getByRole("button", { name: "Submissions", exact: true })
+        .click();
+      await page.getByRole("button", { name: "Lock Grading" }).click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Lock Grading" })
+        .click();
+
+      await page
+        .locator('input[type="file"][accept=".xlsx,.csv"]')
+        .setInputFiles(appendCsvPath);
+      const importDialog = page.locator("dialog[open]");
+      await expect(
+        importDialog.getByRole("heading", { name: "Map Submission Columns" }),
+      ).toBeVisible();
+      await importDialog
+        .locator("#manage-submission-folder-input")
+        .setInputFiles(mediaFolder);
+      await expect(
+        importDialog.getByText("Matched 1 of 1 file references."),
+      ).toBeVisible();
+      await importDialog
+        .getByRole("button", { name: "Apply", exact: true })
+        .click();
+      await expect(importDialog).toHaveCount(0);
+
+      const deep1SubRow = page.locator("tbody tr", { hasText: "DEEP-1" });
+      await expect(deep1SubRow).toContainText("Alpha Team");
+      await expect(deep1SubRow).toContainText("None");
+      const deep3SubRow = page.locator("tbody tr", { hasText: "DEEP-3" });
+      await expect(deep3SubRow).toContainText("Gamma Team");
+      await expect(deep3SubRow).toContainText("gamma.txt");
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.getByRole("button", { name: "Open navigation menu" }).click();
+      await page.getByRole("button", { name: "Dashboard" }).click();
+
+      const mobileCard1 = page.locator("div.rounded-xl.border", {
+        hasText: "DEEP-1",
+      });
+      await expect(mobileCard1).toContainText("DEEP-1 · Track A");
+      await expect(mobileCard1).not.toContainText("NONE");
+      await expect(mobileCard1).toContainText("Judge04");
+      await expect(mobileCard1).toContainText("Judge05");
+      await expect(mobileCard1).toContainText("Judge06");
+      await expect(mobileCard1).not.toContainText("Judge02");
+      await mobileCard1.getByRole("button", { name: "+2 more" }).click();
+      await expect(mobileCard1).toContainText("Judge02");
+      await mobileCard1.getByRole("button", { name: "Show less" }).click();
+      await expect(mobileCard1).not.toContainText("Judge02");
+
+      const mobileCard2 = page.locator("div.rounded-xl.border", {
+        hasText: "DEEP-2",
+      });
+      await expect(mobileCard2).toContainText("DEEP-2");
+      await expect(mobileCard2).not.toContainText("DEEP-2 ·");
 
       expect(errors.consoleErrors).toEqual([]);
       expect(errors.pageErrors).toEqual([]);

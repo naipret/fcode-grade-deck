@@ -35,6 +35,8 @@ export interface SubmissionImportModalProps {
   readonly source: LoadedTabularSource | null;
   readonly idPrefix?: string;
   readonly noticeMessage?: string;
+  readonly existingItemIds?: ReadonlySet<string>;
+  readonly externalError?: string | null;
   readonly isBusy?: boolean;
   readonly onApply: (result: SubmissionImportResult) => void | Promise<void>;
   readonly onClose: () => void;
@@ -63,6 +65,23 @@ function parseHeaderRowInput(raw: string): number | null {
   return parsed;
 }
 
+function filterNewPreviewItems(
+  items: readonly SubmissionItem[],
+  existingItemIds: ReadonlySet<string>,
+): SubmissionItem[] {
+  const seen = new Set(existingItemIds);
+  const filtered: SubmissionItem[] = [];
+  for (const item of items) {
+    const normalized = item.id.trim().toLowerCase();
+    if (normalized.length === 0 || seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    filtered.push(item);
+  }
+  return filtered;
+}
+
 /**
  * Renders the shared submission column-mapping modal with worksheet selection, header-row detection, and optional folder matching.
  *
@@ -73,6 +92,8 @@ export function SubmissionImportModal({
   source,
   idPrefix = "submission",
   noticeMessage,
+  existingItemIds,
+  externalError = null,
   isBusy = false,
   onApply,
   onClose,
@@ -154,7 +175,11 @@ export function SubmissionImportModal({
     ) {
       return null;
     }
-    const previewItems = buildItemsFromRows(rows, mapping);
+    const allPreviewItems = buildItemsFromRows(rows, mapping);
+    const previewItems =
+      existingItemIds !== undefined
+        ? filterNewPreviewItems(allPreviewItems, existingItemIds)
+        : allPreviewItems;
     const referencedCount = previewItems.filter(
       (item) => item.fileReference.trim().length > 0,
     ).length;
@@ -163,7 +188,7 @@ export function SubmissionImportModal({
       matchedCount: result.matched.length,
       referencedCount,
     };
-  }, [folderFiles, folderSelected, mapping, rows, source]);
+  }, [existingItemIds, folderFiles, folderSelected, mapping, rows, source]);
 
   const reparsePreview = async (
     targetSource: LoadedTabularSource,
@@ -233,7 +258,9 @@ export function SubmissionImportModal({
     if (mapping.fileReference.length > 0 && folderSelected) {
       const matched = matchFolderFilesByReference(parsedItems, folderFiles);
       for (const pair of matched.matched) {
-        matchedFilesByItemId.set(pair.itemId, pair.file);
+        if (!matchedFilesByItemId.has(pair.itemId)) {
+          matchedFilesByItemId.set(pair.itemId, pair.file);
+        }
       }
     }
     void onApply({
@@ -318,9 +345,9 @@ export function SubmissionImportModal({
             </div>
           </div>
 
-          {modalError !== null && (
+          {(modalError !== null || externalError !== null) && (
             <div role="alert" className="alert alert-error text-xs py-2">
-              <span>{modalError}</span>
+              <span>{modalError ?? externalError}</span>
             </div>
           )}
 
