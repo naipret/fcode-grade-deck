@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type JSX } from "react";
+import { useRef, useState, type ChangeEvent, type JSX } from "react";
 import type { RoomController } from "../../controller/RoomController";
 import type {
   MediaUploadEntry,
@@ -6,6 +6,7 @@ import type {
   SubmissionItem,
 } from "../../model/DomainTypes";
 import { toErrorMessage } from "../../util/GuardHelper";
+import { formatImportSummary } from "../../util/ImportMergeHelper";
 import { detectMediaKind, resolveMimeType } from "../../util/MediaHelper";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DisqualifyItemDialog } from "../components/DisqualifyItemDialog";
@@ -97,10 +98,6 @@ export function ManageSubmissionsTab({
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const isGradingLocked = snapshot.config.rules.gradingLocked === true;
-  const existingItemIdSet = useMemo(
-    () => new Set(snapshot.items.map((item) => item.id.trim().toLowerCase())),
-    [snapshot.items],
-  );
 
   const handleRefresh = async (): Promise<void> => {
     onClearFeedback();
@@ -349,68 +346,67 @@ export function ManageSubmissionsTab({
     onClearFeedback();
     setImportError(null);
     setImportNotice(null);
-    const seenIds = new Set(
-      snapshot.items.map((item) => item.id.trim().toLowerCase()),
-    );
-    const newItems: SubmissionItem[] = [];
-    const mediaEntries: MediaUploadEntry[] = [];
-    let skippedCount = 0;
+    const changedCount =
+      result.addedCount + result.overwrittenCount + result.copiedCount;
 
-    for (const candidate of result.items) {
-      const normalizedId = candidate.id.trim().toLowerCase();
-      if (normalizedId.length === 0 || seenIds.has(normalizedId)) {
-        skippedCount += 1;
-        continue;
-      }
-      seenIds.add(normalizedId);
-      const matchedFile = result.matchedFilesByItemId.get(candidate.id) ?? null;
-      if (matchedFile !== null) {
-        const fileName = matchedFile.name;
-        const mimeType = resolveMimeType(fileName, matchedFile.type);
-        newItems.push({
-          ...candidate,
-          fileReference: fileName,
-          media: {
-            fileName,
-            mimeType,
-            byteLength: matchedFile.size,
-            kind: detectMediaKind(fileName, mimeType, candidate.externalUrl),
-          },
-        });
-        mediaEntries.push({
-          itemId: candidate.id,
-          file: matchedFile,
-          mimeType,
-          fileName,
-        });
-      } else {
-        newItems.push(candidate);
-      }
-    }
-
-    if (newItems.length === 0) {
+    if (changedCount === 0) {
       setImportSource(null);
       setImportNotice(
-        `No new submissions to import (${String(skippedCount)} existing skipped).`,
+        formatImportSummary({
+          nounSingular: "submission",
+          nounPlural: "submissions",
+          addedCount: result.addedCount,
+          overwrittenCount: result.overwrittenCount,
+          copiedCount: result.copiedCount,
+          skippedCount: result.skippedCount,
+        }),
       );
       return;
     }
 
+    const mediaEntries: MediaUploadEntry[] = [];
+    const finalItems = result.mergedItems.map((item) => {
+      if (!result.affectedItemIds.has(item.id)) {
+        return item;
+      }
+      const matchedFile = result.matchedFilesByItemId.get(item.id) ?? null;
+      if (matchedFile === null) {
+        return item;
+      }
+      const fileName = matchedFile.name;
+      const mimeType = resolveMimeType(fileName, matchedFile.type);
+      mediaEntries.push({
+        itemId: item.id,
+        file: matchedFile,
+        mimeType,
+        fileName,
+      });
+      return {
+        ...item,
+        fileReference: fileName,
+        media: {
+          fileName,
+          mimeType,
+          byteLength: matchedFile.size,
+          kind: detectMediaKind(fileName, mimeType, item.externalUrl),
+        },
+      };
+    });
+
     onBusyChange(true);
     try {
-      await controller.updateItems(
-        [...snapshot.items, ...newItems],
-        mediaEntries,
-      );
+      await controller.updateItems(finalItems, mediaEntries);
       setImportSource(null);
-      const skippedSuffix =
-        skippedCount > 0 ? `, ${String(skippedCount)} existing skipped` : "";
-      const fileSuffix =
-        mediaEntries.length > 0
-          ? `, ${String(mediaEntries.length)} files attached`
-          : "";
       setImportNotice(
-        `Imported ${String(newItems.length)} new submissions${fileSuffix}${skippedSuffix}.`,
+        formatImportSummary({
+          nounSingular: "submission",
+          nounPlural: "submissions",
+          addedCount: result.addedCount,
+          overwrittenCount: result.overwrittenCount,
+          copiedCount: result.copiedCount,
+          skippedCount: result.skippedCount,
+          attachedFileCount: mediaEntries.length,
+        }),
       );
     } catch (error: unknown) {
       setImportError(toErrorMessage(error));
@@ -830,8 +826,7 @@ export function ManageSubmissionsTab({
       <SubmissionImportModal
         source={importSource}
         idPrefix="manage-submission"
-        noticeMessage="Only submissions with new IDs will be appended. Existing submissions, reviews, and disqualification states will remain unchanged."
-        existingItemIds={existingItemIdSet}
+        existingItems={snapshot.items}
         externalError={importError}
         isBusy={isBusy}
         onApply={handleApplyImport}

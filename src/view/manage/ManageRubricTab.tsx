@@ -1,4 +1,4 @@
-import { useState, type JSX } from "react";
+import { useMemo, useRef, useState, type ChangeEvent, type JSX } from "react";
 import type { RoomController } from "../../controller/RoomController";
 import type {
   Criterion,
@@ -7,6 +7,7 @@ import type {
   RubricRescaleMode,
 } from "../../model/DomainTypes";
 import { toErrorMessage } from "../../util/GuardHelper";
+import { formatImportSummary } from "../../util/ImportMergeHelper";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import {
   CriterionFormModal,
@@ -15,6 +16,10 @@ import {
 } from "../components/CriterionFormModal";
 import { exportRubricTabular } from "../components/FileDownloadHelper";
 import { ReorderButtons } from "../components/ReorderButtons";
+import {
+  RubricImportModal,
+  type RubricImportResult,
+} from "../components/RubricImportModal";
 import {
   SortableHeader,
   type SortDirection,
@@ -25,6 +30,10 @@ import {
   TabularExportModal,
   type TabularExportFormat,
 } from "../components/TabularExportModal";
+import {
+  loadTabularFileForImport,
+  type LoadedTabularSource,
+} from "../components/TabularImportHelper";
 import { TooltipWrapper } from "../components/TooltipWrapper";
 
 type RubricSortKey = "index" | "category" | "name" | "range";
@@ -42,6 +51,7 @@ export interface ManageRubricTabProps {
 }
 
 const ADD_LOCKED_TOOLTIP = "Lock grading before adding a criterion.";
+const IMPORT_LOCKED_TOOLTIP = "Lock grading before importing rubric criteria.";
 const DELETE_LOCKED_TOOLTIP = "Lock grading before deleting a criterion.";
 const BOUNDS_LOCKED_TOOLTIP = "Lock grading to change criterion score bounds.";
 
@@ -71,11 +81,29 @@ export function ManageRubricTab({
   const [deletingCriterion, setDeletingCriterion] = useState<Criterion | null>(
     null,
   );
+  const [importSource, setImportSource] = useState<LoadedTabularSource | null>(
+    null,
+  );
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
   const criteria = snapshot.config.rubric.criteria;
   const isGradingLocked = snapshot.config.rules.gradingLocked === true;
+  const scoredCriterionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const grade of snapshot.grades) {
+      for (const [criterionId, score] of Object.entries(grade.scores)) {
+        if (Number.isFinite(score)) {
+          ids.add(criterionId);
+        }
+      }
+    }
+    return ids;
+  }, [snapshot.grades]);
 
   const persistRubric = async (
     nextCriteria: Criterion[],
@@ -193,6 +221,62 @@ export function ManageRubricTab({
     setSortDir(next.direction);
   };
 
+  const handleImportFile = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file === undefined) {
+      return;
+    }
+    onClearFeedback();
+    setImportError(null);
+    setImportNotice(null);
+    try {
+      const loaded = await loadTabularFileForImport(file);
+      setImportSource(loaded);
+    } catch (error: unknown) {
+      onActionError(toErrorMessage(error));
+    }
+  };
+
+  const handleApplyImport = async (
+    result: RubricImportResult,
+  ): Promise<void> => {
+    onClearFeedback();
+    setImportError(null);
+    setImportNotice(null);
+    const changedCount =
+      result.addedCount + result.overwrittenCount + result.copiedCount;
+    const summary = formatImportSummary({
+      nounSingular: "criterion",
+      nounPlural: "criteria",
+      addedCount: result.addedCount,
+      overwrittenCount: result.overwrittenCount,
+      copiedCount: result.copiedCount,
+      skippedCount: result.skippedCount,
+    });
+    if (changedCount === 0) {
+      setImportSource(null);
+      setImportNotice(summary);
+      return;
+    }
+
+    onBusyChange(true);
+    try {
+      await controller.updateRubric(
+        { id: snapshot.config.rubric.id, criteria: result.criteria },
+        result.rescaleMode,
+      );
+      setImportSource(null);
+      setImportNotice(summary);
+    } catch (error: unknown) {
+      setImportError(toErrorMessage(error));
+    } finally {
+      onBusyChange(false);
+    }
+  };
+
   const handleExport = async (format: TabularExportFormat): Promise<void> => {
     onClearFeedback();
     setIsExporting(true);
@@ -279,19 +363,54 @@ export function ManageRubricTab({
 
   return (
     <div className="space-y-4">
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".xlsx,.csv"
+        className="hidden"
+        onChange={(event) => {
+          void handleImportFile(event);
+        }}
+      />
+
+      {importNotice !== null && (
+        <div role="status" className="alert alert-info text-xs py-2">
+          <span>{importNotice}</span>
+        </div>
+      )}
+
       <TableToolbar
         rightExtra={
-          <button
-            type="button"
-            className="btn btn-xs btn-outline"
-            disabled={isBusy || criteria.length === 0}
-            onClick={() => {
-              onClearFeedback();
-              setExportOpen(true);
-            }}
-          >
-            Export
-          </button>
+          <>
+            <TooltipWrapper
+              text={!isGradingLocked ? IMPORT_LOCKED_TOOLTIP : undefined}
+              focusable={!isGradingLocked}
+            >
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                disabled={isBusy || !isGradingLocked}
+                title={!isGradingLocked ? IMPORT_LOCKED_TOOLTIP : undefined}
+                onClick={() => {
+                  onClearFeedback();
+                  importInputRef.current?.click();
+                }}
+              >
+                Import
+              </button>
+            </TooltipWrapper>
+            <button
+              type="button"
+              className="btn btn-xs btn-outline"
+              disabled={isBusy || criteria.length === 0}
+              onClick={() => {
+                onClearFeedback();
+                setExportOpen(true);
+              }}
+            >
+              Export
+            </button>
+          </>
         }
         addButton={{
           onClick: () => {
@@ -480,6 +599,20 @@ export function ManageRubricTab({
         }}
         onCancel={() => {
           setDeletingCriterion(null);
+        }}
+      />
+
+      <RubricImportModal
+        source={importSource}
+        existingCriteria={criteria}
+        scoredCriterionIds={scoredCriterionIds}
+        idPrefix="manage-rubric"
+        externalError={importError}
+        isBusy={isBusy}
+        onApply={handleApplyImport}
+        onClose={() => {
+          setImportSource(null);
+          setImportError(null);
         }}
       />
 

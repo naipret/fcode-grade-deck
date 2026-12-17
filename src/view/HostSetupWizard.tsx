@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ReactElement, SyntheticEvent } from "react";
-import type ExcelJS from "exceljs";
 import {
   MAX_CRITERION_CATEGORY_LENGTH,
   MAX_CRITERION_NAME_LENGTH,
@@ -27,21 +26,14 @@ import type {
   MediaUploadEntry,
   RoomRules,
   Rubric,
-  RubricColumnMapping,
   SubmissionItem,
 } from "../model/DomainTypes";
 import { generateRoomId } from "../util/CryptoHelper";
 import { saveJudgeName } from "../util/DraftStorage";
 import { matchFilesToItems } from "../util/FilenameMatcher";
 import { toErrorMessage } from "../util/GuardHelper";
+import { formatImportSummary } from "../util/ImportMergeHelper";
 import { detectMediaKind, resolveMimeType } from "../util/MediaHelper";
-import {
-  buildRubricFromRows,
-  inferRubricColumnMapping,
-  loadXlsxWorkbook,
-  parseLoadedXlsxWorkbook,
-  parseTabularBytes,
-} from "../util/TabularParser";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import {
   CriterionFormModal,
@@ -54,13 +46,16 @@ import {
   exportSubmissionsTabular,
 } from "./components/FileDownloadHelper";
 import { FormFieldHeader } from "./components/FormFieldHeader";
-import { ModalDialog } from "./components/ModalDialog";
 import { PasswordInput } from "./components/PasswordInput";
 import { ReorderButtons } from "./components/ReorderButtons";
 import {
   RoomRulesFormFields,
   type RoomRulesFieldValues,
 } from "./components/RoomRulesFormFields";
+import {
+  RubricImportModal,
+  type RubricImportResult,
+} from "./components/RubricImportModal";
 import {
   SortableHeader,
   type SortDirection,
@@ -171,29 +166,6 @@ function createInitialRubric(): Rubric {
   };
 }
 
-function createEmptyRubricMapping(): RubricColumnMapping {
-  return {
-    category: "",
-    name: "",
-    description: "",
-    notes: "",
-    maxScore: "",
-    minScore: "",
-  };
-}
-
-function parseHeaderRowInput(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) {
-    return null;
-  }
-  const parsed = Number(trimmed);
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    return null;
-  }
-  return parsed;
-}
-
 function deriveNameFromFilename(fileName: string): {
   id: string;
   name: string;
@@ -265,33 +237,8 @@ export function HostSetupWizard({
     JSON.stringify(createDefaultRoomRules().iceServers, null, 2),
   );
 
-  const [rubricMappingOpen, setRubricMappingOpen] = useState<boolean>(false);
-  const [pendingRubricFileName, setPendingRubricFileName] =
-    useState<string>("");
-  const [pendingRubricBytes, setPendingRubricBytes] =
-    useState<Uint8Array | null>(null);
-  const [pendingRubricWorkbook, setPendingRubricWorkbook] =
-    useState<ExcelJS.Workbook | null>(null);
-  const [pendingRubricSheetNames, setPendingRubricSheetNames] = useState<
-    string[]
-  >([]);
-  const [pendingRubricSheetName, setPendingRubricSheetName] =
-    useState<string>("");
-  const [pendingRubricHeaderRowInput, setPendingRubricHeaderRowInput] =
-    useState<string>("1");
-  const [pendingRubricModalError, setPendingRubricModalError] = useState<
-    string | null
-  >(null);
-  const [isReparsingRubric, setIsReparsingRubric] = useState<boolean>(false);
-  const [pendingRubricHeaders, setPendingRubricHeaders] = useState<string[]>(
-    [],
-  );
-  const [pendingRubricRows, setPendingRubricRows] = useState<
-    Record<string, string>[]
-  >([]);
-  const [pendingRubricMapping, setPendingRubricMapping] =
-    useState<RubricColumnMapping>(() => createEmptyRubricMapping());
-
+  const [rubricImportSource, setRubricImportSource] =
+    useState<LoadedTabularSource | null>(null);
   const [submissionImportSource, setSubmissionImportSource] =
     useState<LoadedTabularSource | null>(null);
 
@@ -316,15 +263,6 @@ export function HostSetupWizard({
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const hostPasswordInputRef = useRef<HTMLInputElement | null>(null);
-  const rubricReparseTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return (): void => {
-      if (rubricReparseTimerRef.current !== null) {
-        window.clearTimeout(rubricReparseTimerRef.current);
-      }
-    };
-  }, []);
 
   const attachedCount = useMemo(
     () => submissionRows.filter((row) => row.attachedFile !== null).length,
@@ -438,50 +376,6 @@ export function HostSetupWizard({
     }));
   };
 
-  const clearRubricReparseTimer = (): void => {
-    if (rubricReparseTimerRef.current !== null) {
-      window.clearTimeout(rubricReparseTimerRef.current);
-      rubricReparseTimerRef.current = null;
-    }
-  };
-
-  const reparseRubricPreview = async (
-    workbook: ExcelJS.Workbook | null,
-    bytes: Uint8Array | null,
-    fileName: string,
-    sheetName: string,
-    headerRowText: string,
-  ): Promise<void> => {
-    const headerRow = parseHeaderRowInput(headerRowText);
-    if (headerRow === null) {
-      setPendingRubricModalError(
-        "Header row must be a whole number of at least 1.",
-      );
-      setPendingRubricHeaders([]);
-      setPendingRubricRows([]);
-      setIsReparsingRubric(false);
-      return;
-    }
-    try {
-      const parsed =
-        workbook !== null
-          ? parseLoadedXlsxWorkbook(workbook, { sheetName, headerRow })
-          : await parseTabularBytes(bytes ?? new Uint8Array(), fileName, {
-              headerRow,
-            });
-      setPendingRubricModalError(null);
-      setPendingRubricHeaders(parsed.headers);
-      setPendingRubricRows(parsed.rows);
-      setPendingRubricMapping(inferRubricColumnMapping(parsed.headers));
-    } catch (error: unknown) {
-      setPendingRubricModalError(toErrorMessage(error));
-      setPendingRubricHeaders([]);
-      setPendingRubricRows([]);
-    } finally {
-      setIsReparsingRubric(false);
-    }
-  };
-
   const handleImportRubricFile = async (
     event: ChangeEvent<HTMLInputElement>,
   ): Promise<void> => {
@@ -490,84 +384,32 @@ export function HostSetupWizard({
     if (file === undefined) {
       return;
     }
-    clearRubricReparseTimer();
-    setIsReparsingRubric(false);
     setErrorMessage(null);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const isCsv = file.name.trim().toLowerCase().endsWith(".csv");
-      setPendingRubricFileName(file.name);
-      setPendingRubricHeaderRowInput("1");
-
-      if (isCsv) {
-        const parsed = await parseTabularBytes(bytes, file.name, {
-          headerRow: 1,
-        });
-        setPendingRubricBytes(bytes);
-        setPendingRubricWorkbook(null);
-        setPendingRubricSheetNames([]);
-        setPendingRubricSheetName("");
-        setPendingRubricModalError(null);
-        setPendingRubricHeaders(parsed.headers);
-        setPendingRubricRows(parsed.rows);
-        setPendingRubricMapping(inferRubricColumnMapping(parsed.headers));
-        setRubricMappingOpen(true);
-        return;
-      }
-
-      const workbook = await loadXlsxWorkbook(bytes);
-      const sheetNames = workbook.worksheets.map((sheet) => sheet.name);
-      if (sheetNames.length === 0) {
-        throw new Error("The spreadsheet contains no worksheets.");
-      }
-      const initialSheet = sheetNames[0] ?? "";
-      setPendingRubricBytes(null);
-      setPendingRubricWorkbook(workbook);
-      setPendingRubricSheetNames(sheetNames);
-      setPendingRubricSheetName(initialSheet);
-      try {
-        const parsed = parseLoadedXlsxWorkbook(workbook, {
-          sheetName: initialSheet,
-          headerRow: 1,
-        });
-        setPendingRubricModalError(null);
-        setPendingRubricHeaders(parsed.headers);
-        setPendingRubricRows(parsed.rows);
-        setPendingRubricMapping(inferRubricColumnMapping(parsed.headers));
-      } catch (parseError: unknown) {
-        setPendingRubricModalError(toErrorMessage(parseError));
-        setPendingRubricHeaders([]);
-        setPendingRubricRows([]);
-        setPendingRubricMapping(createEmptyRubricMapping());
-      }
-      setRubricMappingOpen(true);
+      const loaded = await loadTabularFileForImport(file);
+      setRubricImportSource(loaded);
     } catch (error: unknown) {
       setErrorMessage(toErrorMessage(error));
     }
   };
 
-  const handleApplyRubricColumnMapping = (
-    event: SyntheticEvent<HTMLFormElement>,
-  ): void => {
-    event.preventDefault();
-    if (pendingRubricModalError !== null) {
-      return;
-    }
+  const handleApplyRubricImport = (result: RubricImportResult): void => {
     setErrorMessage(null);
-    try {
-      const imported = buildRubricFromRows(
-        pendingRubricRows,
-        pendingRubricMapping,
-      );
-      setRubric(imported);
-      setRubricMappingOpen(false);
-      setPendingRubricModalError(null);
-      setStatusMessage(
-        `Loaded ${String(imported.criteria.length)} criteria from ${pendingRubricFileName}.`,
-      );
-    } catch (error: unknown) {
-      setPendingRubricModalError(toErrorMessage(error));
-    }
+    setRubric((prev) => ({
+      ...prev,
+      criteria: result.criteria,
+    }));
+    setRubricImportSource(null);
+    setStatusMessage(
+      formatImportSummary({
+        nounSingular: "criterion",
+        nounPlural: "criteria",
+        addedCount: result.addedCount,
+        overwrittenCount: result.overwrittenCount,
+        copiedCount: result.copiedCount,
+        skippedCount: result.skippedCount,
+      }),
+    );
   };
 
   const handleImportDatasetFile = async (
@@ -590,53 +432,67 @@ export function HostSetupWizard({
   const handleApplySubmissionImport = (
     result: SubmissionImportResult,
   ): void => {
-    const hasFileReferenceMapping = result.mapping.fileReference.length > 0;
-
-    if (hasFileReferenceMapping && result.folderSelected) {
-      setSubmissionRows(
-        result.items.map((item) => ({
-          rowKey: createSubmissionRowKey(),
-          item,
-          attachedFile: result.matchedFilesByItemId.get(item.id) ?? null,
-        })),
-      );
-      setSubmissionImportSource(null);
-      setStatusMessage(
-        `Imported ${String(result.items.length)} submissions (${String(result.matchedFilesByItemId.size)} files attached).`,
-      );
-      return;
-    }
-
-    if (hasFileReferenceMapping) {
-      setSubmissionRows(
-        result.items.map((item) => ({
-          rowKey: createSubmissionRowKey(),
-          item,
-          attachedFile: null,
-        })),
-      );
-      setSubmissionImportSource(null);
-      setStatusMessage(`Imported ${String(result.items.length)} submissions.`);
-      return;
+    const existingRowById = new Map<string, EditableSubmissionRow>();
+    for (const row of submissionRows) {
+      existingRowById.set(row.item.id, row);
     }
 
     const existingFiles = submissionRows
       .map((row) => row.attachedFile)
       .filter((file): file is File => file !== null);
-    const matched = matchFilesToItems(result.items, existingFiles);
-    const fileByItemId = new Map<string, File>();
-    for (const pair of matched.matched) {
-      fileByItemId.set(pair.itemId, pair.file);
+    const hasFileReferenceMapping = result.mapping.fileReference.length > 0;
+    const fallbackMatchedById = new Map<string, File>();
+    if (!hasFileReferenceMapping && existingFiles.length > 0) {
+      const newlyAffected = result.mergedItems.filter(
+        (item) =>
+          result.affectedItemIds.has(item.id) && !existingRowById.has(item.id),
+      );
+      const matched = matchFilesToItems(newlyAffected, existingFiles);
+      for (const pair of matched.matched) {
+        fallbackMatchedById.set(pair.itemId, pair.file);
+      }
     }
-    setSubmissionRows(
-      result.items.map((item) => ({
+
+    let attachedFileCount = 0;
+    const nextRows: EditableSubmissionRow[] = result.mergedItems.map((item) => {
+      const existingRow = existingRowById.get(item.id);
+      const matchedFolderFile = result.matchedFilesByItemId.get(item.id);
+      if (matchedFolderFile !== undefined) {
+        attachedFileCount += 1;
+        return {
+          rowKey: existingRow?.rowKey ?? createSubmissionRowKey(),
+          item,
+          attachedFile: matchedFolderFile,
+        };
+      }
+      if (existingRow !== undefined) {
+        return {
+          rowKey: existingRow.rowKey,
+          item,
+          attachedFile: existingRow.attachedFile,
+        };
+      }
+      const fallbackFile = fallbackMatchedById.get(item.id) ?? null;
+      return {
         rowKey: createSubmissionRowKey(),
         item,
-        attachedFile: fileByItemId.get(item.id) ?? null,
-      })),
-    );
+        attachedFile: fallbackFile,
+      };
+    });
+
+    setSubmissionRows(nextRows);
     setSubmissionImportSource(null);
-    setStatusMessage(`Imported ${String(result.items.length)} submissions.`);
+    setStatusMessage(
+      formatImportSummary({
+        nounSingular: "submission",
+        nounPlural: "submissions",
+        addedCount: result.addedCount,
+        overwrittenCount: result.overwrittenCount,
+        copiedCount: result.copiedCount,
+        skippedCount: result.skippedCount,
+        attachedFileCount,
+      }),
+    );
   };
 
   const handleExportFormat = async (
@@ -2258,169 +2114,20 @@ export function HostSetupWizard({
         onSubmit={handleSubmissionModalSubmit}
       />
 
-      <ModalDialog
-        open={rubricMappingOpen}
-        title="Map Rubric Columns"
-        subtitle={`Review detected spreadsheet columns for ${String(pendingRubricRows.length)} imported rows.`}
-        maxWidthClass="max-w-lg"
+      <RubricImportModal
+        source={rubricImportSource}
+        existingCriteria={rubric.criteria}
+        idPrefix="rubric"
+        onApply={handleApplyRubricImport}
         onClose={() => {
-          clearRubricReparseTimer();
-          setIsReparsingRubric(false);
-          setRubricMappingOpen(false);
+          setRubricImportSource(null);
         }}
-      >
-        <form onSubmit={handleApplyRubricColumnMapping} className="space-y-4">
-          {rubric.criteria.length > 0 && (
-            <p className="text-xs text-secondary">
-              Applying this import will replace the current{" "}
-              {rubric.criteria.length} criteria.
-            </p>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {pendingRubricSheetNames.length >= 2 && (
-              <div className="form-control">
-                <label htmlFor="rubric-worksheet-select" className="label py-1">
-                  <span className="label-text text-xs">Worksheet</span>
-                </label>
-                <select
-                  id="rubric-worksheet-select"
-                  className="select select-bordered select-sm w-full"
-                  value={pendingRubricSheetName}
-                  onChange={(event) => {
-                    const nextSheet = event.target.value;
-                    setPendingRubricSheetName(nextSheet);
-                    clearRubricReparseTimer();
-                    setIsReparsingRubric(true);
-                    void reparseRubricPreview(
-                      pendingRubricWorkbook,
-                      pendingRubricBytes,
-                      pendingRubricFileName,
-                      nextSheet,
-                      pendingRubricHeaderRowInput,
-                    );
-                  }}
-                >
-                  {pendingRubricSheetNames.map((sheetName) => (
-                    <option key={sheetName} value={sheetName}>
-                      {sheetName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div className="form-control">
-              <label htmlFor="rubric-header-row-input" className="label py-1">
-                <span className="label-text text-xs">Header Row</span>
-              </label>
-              <input
-                id="rubric-header-row-input"
-                type="number"
-                min={1}
-                step={1}
-                className="input input-bordered input-sm w-full"
-                value={pendingRubricHeaderRowInput}
-                onChange={(event) => {
-                  const nextValue = event.target.value;
-                  setPendingRubricHeaderRowInput(nextValue);
-                  setIsReparsingRubric(true);
-                  clearRubricReparseTimer();
-                  rubricReparseTimerRef.current = window.setTimeout(() => {
-                    rubricReparseTimerRef.current = null;
-                    void reparseRubricPreview(
-                      pendingRubricWorkbook,
-                      pendingRubricBytes,
-                      pendingRubricFileName,
-                      pendingRubricSheetName,
-                      nextValue,
-                    );
-                  }, 150);
-                }}
-              />
-            </div>
-          </div>
-
-          {pendingRubricModalError !== null && (
-            <div role="alert" className="alert alert-error text-xs py-2">
-              <span>{pendingRubricModalError}</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {(
-              [
-                ["category", "Category"],
-                ["name", "Name"],
-                ["description", "Description"],
-                ["notes", "Notes"],
-                ["maxScore", "Max Score"],
-                ["minScore", "Min Score"],
-              ] as const
-            ).map(([fieldKey, label]) => (
-              <div key={fieldKey} className="form-control">
-                <label
-                  htmlFor={`map-rubric-${fieldKey}`}
-                  className="label py-1"
-                >
-                  <span className="label-text text-xs">{label}</span>
-                </label>
-                <select
-                  id={`map-rubric-${fieldKey}`}
-                  className="select select-bordered select-sm w-full"
-                  value={pendingRubricMapping[fieldKey]}
-                  onChange={(event) => {
-                    setPendingRubricMapping((prev) => ({
-                      ...prev,
-                      [fieldKey]: event.target.value,
-                    }));
-                  }}
-                >
-                  <option value="">Unmapped</option>
-                  {pendingRubricHeaders.map((header) => (
-                    <option key={header} value={header}>
-                      {header}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-outline"
-              onClick={() => {
-                clearRubricReparseTimer();
-                setIsReparsingRubric(false);
-                setRubricMappingOpen(false);
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-sm btn-primary"
-              disabled={
-                isReparsingRubric ||
-                pendingRubricModalError !== null ||
-                pendingRubricHeaders.length === 0
-              }
-            >
-              Apply
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
+      />
 
       <SubmissionImportModal
         source={submissionImportSource}
         idPrefix="submission"
-        noticeMessage={
-          submissionRows.length > 0
-            ? `Applying this import will replace the current ${String(submissionRows.length)} submissions.`
-            : undefined
-        }
+        existingItems={submissionRows.map((row) => row.item)}
         onApply={handleApplySubmissionImport}
         onClose={() => {
           setSubmissionImportSource(null);

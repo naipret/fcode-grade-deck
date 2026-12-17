@@ -8,6 +8,11 @@ import {
 } from "../../util/FilenameMatcher";
 import { toErrorMessage } from "../../util/GuardHelper";
 import {
+  countSubmissionDuplicates,
+  mergeImportedSubmissions,
+  type ImportDuplicateMode,
+} from "../../util/ImportMergeHelper";
+import {
   buildItemsFromRows,
   inferColumnMapping,
   parseLoadedXlsxWorkbook,
@@ -18,11 +23,18 @@ import { ModalDialog } from "./ModalDialog";
 import type { LoadedTabularSource } from "./TabularImportHelper";
 
 /**
- * Output produced when a host applies submission column mapping.
+ * Output produced when a host applies submission column mapping and duplicate handling.
  */
 export interface SubmissionImportResult {
   readonly fileName: string;
   readonly items: SubmissionItem[];
+  readonly mergedItems: SubmissionItem[];
+  readonly affectedItemIds: ReadonlySet<string>;
+  readonly duplicateMode: ImportDuplicateMode;
+  readonly addedCount: number;
+  readonly overwrittenCount: number;
+  readonly copiedCount: number;
+  readonly skippedCount: number;
   readonly mapping: ColumnMapping;
   readonly folderSelected: boolean;
   readonly matchedFilesByItemId: ReadonlyMap<string, File>;
@@ -34,8 +46,7 @@ export interface SubmissionImportResult {
 export interface SubmissionImportModalProps {
   readonly source: LoadedTabularSource | null;
   readonly idPrefix?: string;
-  readonly noticeMessage?: string;
-  readonly existingItemIds?: ReadonlySet<string>;
+  readonly existingItems?: readonly SubmissionItem[];
   readonly externalError?: string | null;
   readonly isBusy?: boolean;
   readonly onApply: (result: SubmissionImportResult) => void | Promise<void>;
@@ -65,34 +76,16 @@ function parseHeaderRowInput(raw: string): number | null {
   return parsed;
 }
 
-function filterNewPreviewItems(
-  items: readonly SubmissionItem[],
-  existingItemIds: ReadonlySet<string>,
-): SubmissionItem[] {
-  const seen = new Set(existingItemIds);
-  const filtered: SubmissionItem[] = [];
-  for (const item of items) {
-    const normalized = item.id.trim().toLowerCase();
-    if (normalized.length === 0 || seen.has(normalized)) {
-      continue;
-    }
-    seen.add(normalized);
-    filtered.push(item);
-  }
-  return filtered;
-}
-
 /**
- * Renders the shared submission column-mapping modal with worksheet selection, header-row detection, and optional folder matching.
+ * Renders the shared submission column-mapping modal with worksheet selection, header-row detection, duplicate handling, and optional folder matching.
  *
- * @param props loaded tabular source, optional notice banner, busy flag, and apply or close handlers
+ * @param props loaded tabular source, existing items, busy flag, and apply or close handlers
  * @returns submission import modal element
  */
 export function SubmissionImportModal({
   source,
   idPrefix = "submission",
-  noticeMessage,
-  existingItemIds,
+  existingItems = [],
   externalError = null,
   isBusy = false,
   onApply,
@@ -119,6 +112,8 @@ export function SubmissionImportModal({
       ? inferColumnMapping(source.initialHeaders)
       : createEmptySubmissionMapping(),
   );
+  const [duplicateMode, setDuplicateMode] =
+    useState<ImportDuplicateMode>("skip");
   const [folderFiles, setFolderFiles] = useState<File[]>([]);
   const [folderName, setFolderName] = useState<string>("");
   const [folderSelected, setFolderSelected] = useState<boolean>(false);
@@ -139,6 +134,7 @@ export function SubmissionImportModal({
         ? inferColumnMapping(source.initialHeaders)
         : createEmptySubmissionMapping(),
     );
+    setDuplicateMode("skip");
     setFolderFiles([]);
     setFolderName("");
     setFolderSelected(false);
@@ -167,6 +163,23 @@ export function SubmissionImportModal({
     }
   };
 
+  const parsedItems = useMemo((): SubmissionItem[] => {
+    if (source === null || modalError !== null || rows.length === 0) {
+      return [];
+    }
+    return buildItemsFromRows(rows, mapping);
+  }, [mapping, modalError, rows, source]);
+
+  const duplicateCount = useMemo(
+    () => countSubmissionDuplicates(existingItems, parsedItems),
+    [existingItems, parsedItems],
+  );
+
+  const mergedPreview = useMemo(
+    () => mergeImportedSubmissions(existingItems, parsedItems, duplicateMode),
+    [duplicateMode, existingItems, parsedItems],
+  );
+
   const folderMatchPreview = useMemo(() => {
     if (
       source === null ||
@@ -175,11 +188,7 @@ export function SubmissionImportModal({
     ) {
       return null;
     }
-    const allPreviewItems = buildItemsFromRows(rows, mapping);
-    const previewItems =
-      existingItemIds !== undefined
-        ? filterNewPreviewItems(allPreviewItems, existingItemIds)
-        : allPreviewItems;
+    const previewItems = mergedPreview.affectedItems;
     const referencedCount = previewItems.filter(
       (item) => item.fileReference.trim().length > 0,
     ).length;
@@ -188,7 +197,13 @@ export function SubmissionImportModal({
       matchedCount: result.matched.length,
       referencedCount,
     };
-  }, [existingItemIds, folderFiles, folderSelected, mapping, rows, source]);
+  }, [
+    folderFiles,
+    folderSelected,
+    mapping.fileReference.length,
+    mergedPreview.affectedItems,
+    source,
+  ]);
 
   const reparsePreview = async (
     targetSource: LoadedTabularSource,
@@ -253,10 +268,18 @@ export function SubmissionImportModal({
     if (source === null || modalError !== null || isBusy) {
       return;
     }
-    const parsedItems = buildItemsFromRows(rows, mapping);
+    const items = buildItemsFromRows(rows, mapping);
+    const merged = mergeImportedSubmissions(
+      existingItems,
+      items,
+      duplicateMode,
+    );
     const matchedFilesByItemId = new Map<string, File>();
     if (mapping.fileReference.length > 0 && folderSelected) {
-      const matched = matchFolderFilesByReference(parsedItems, folderFiles);
+      const matched = matchFolderFilesByReference(
+        merged.affectedItems,
+        folderFiles,
+      );
       for (const pair of matched.matched) {
         if (!matchedFilesByItemId.has(pair.itemId)) {
           matchedFilesByItemId.set(pair.itemId, pair.file);
@@ -265,7 +288,14 @@ export function SubmissionImportModal({
     }
     void onApply({
       fileName: source.fileName,
-      items: parsedItems,
+      items,
+      mergedItems: merged.items,
+      affectedItemIds: new Set(merged.affectedItems.map((item) => item.id)),
+      duplicateMode,
+      addedCount: merged.addedCount,
+      overwrittenCount: merged.overwrittenCount,
+      copiedCount: merged.copiedCount,
+      skippedCount: merged.skippedCount,
       mapping,
       folderSelected,
       matchedFilesByItemId,
@@ -284,10 +314,6 @@ export function SubmissionImportModal({
     >
       {source !== null && (
         <form onSubmit={handleSubmit} className="space-y-4">
-          {noticeMessage !== undefined && (
-            <p className="text-xs text-secondary">{noticeMessage}</p>
-          )}
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {source.sheetNames.length >= 2 && (
               <div className="form-control">
@@ -402,6 +428,37 @@ export function SubmissionImportModal({
               );
             })}
           </div>
+
+          {duplicateCount > 0 && (
+            <div className="form-control border-t border-base-300 pt-3">
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <label
+                  htmlFor={`${idPrefix}-duplicate-mode`}
+                  className="label-text text-xs font-medium"
+                >
+                  Duplicate Handling
+                </label>
+                <span className="text-xs text-warning font-medium tabular-nums">
+                  {duplicateCount}{" "}
+                  {duplicateCount === 1
+                    ? "duplicate found"
+                    : "duplicates found"}
+                </span>
+              </div>
+              <select
+                id={`${idPrefix}-duplicate-mode`}
+                className="select select-bordered select-sm w-full"
+                value={duplicateMode}
+                onChange={(event) => {
+                  setDuplicateMode(event.target.value as ImportDuplicateMode);
+                }}
+              >
+                <option value="skip">Skip duplicates</option>
+                <option value="overwrite">Overwrite existing</option>
+                <option value="copy">Keep as copy</option>
+              </select>
+            </div>
+          )}
 
           {mapping.fileReference.length > 0 && (
             <div className="form-control border-t border-base-300 pt-3">
